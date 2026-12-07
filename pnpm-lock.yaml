@@ -193,7 +193,7 @@ importers:
         version: 8.2.0
       mailparser:
         specifier: ^3.15.0
-        version: 3.15.1
+        version: 3.15.2
       zod:
         specifier: ^4.6.7
         version: 4.6.7
@@ -4983,12 +4983,8 @@ packages:
     engines: {node: '>=20.18.1'}
     hasBin: true
 
-  mailparser@3.15.0:
-    resolution: {integrity: sha512-vGKvLx7Hp9GEl0u+C/7V0v+ryYqwUksZSfNTvIqB8MM39AzQ5jrFgSxGXbpU9rVcDkt4hgRDVGneIme9oxLe3A==}
-    engines: {node: '>=20.0.0'}
-
-  mailparser@3.15.1:
-    resolution: {integrity: sha512-88WQ6MfDw9HNEs3LylYFGf7IrKulLt5ErmLxybwrnGIoK+ZUhUDbfNCzkVcMXpfdyrTcvB9S+APC4IyzlqGPEQ==}
+  mailparser@3.15.2:
+    resolution: {integrity: sha512-tS6nQnVwMGmoUhfkIERk/5K30I2pI0TjhiTKMnXTT+UVWuGF43OUIrOh09L+tGeW2iWXgnAIZwktgFNu7o5u5g==}
     engines: {node: '>=20.0.0'}
 
   markdown-extensions@2.0.0:
@@ -5357,14 +5353,6 @@ packages:
 
   nodemailer@10.5.0:
     resolution: {integrity: sha512-L/w/HH5MqpzMDuZD7fQdt/+KqymuvrpaApaIjAH2XA3ILePwlcvXCVVvP75xVrXCEt2ggK2marrrHHFB5Qu0kA==}
-    engines: {node: '>=20.0.0'}
-
-  nodemailer@10.6.1:
-    resolution: {integrity: sha512-d7kfFfS/tR4Aca+SBvRaQ+MXKNv7d2JiRe5TxaRcFT/kYMh4GGPnW9aKksTIEvyEbA7d/7HYWE4YPDEHxzJj/g==}
-    engines: {node: '>=20.0.0'}
-
-  nodemailer@10.6.2:
-    resolution: {integrity: sha512-YZFYjE+wUnu1/lCmB/maoHrU2S1WEsHX+1+91CBX4YCEuvr+Gh/ZJ0GWlaaUJ0iMfzKwYEBXfOK4YO5QLEbRMw==}
     engines: {node: '>=20.0.0'}
 
   nodemailer@10.6.3:
@@ -10231,7 +10219,7 @@ snapshots:
     dependencies:
       kysely: 0.29.9
       mailauth: 8.2.0
-      mailparser: 3.15.0
+      mailparser: 3.15.2
       react: 19.3.1
       react-dom: 19.3.1(react@19.3.1)
       zod: 4.6.7
@@ -11478,18 +11466,7 @@ snapshots:
       tldts: 7.4.19
       undici: 7.30.2
 
-  mailparser@3.15.0:
-    dependencies:
-      '@zone-eu/mailsplit': 5.4.31
-      he: 1.2.0
-      html-to-text: 10.0.1
-      libmime: 5.6.5
-      linkify-it: 6.1.0
-      nodemailer: 10.6.1
-      punycode.js: 2.3.1
-      tlds: 1.261.0
-
-  mailparser@3.15.1:
+  mailparser@3.15.2:
     dependencies:
       '@zone-eu/mailsplit': 5.4.31
       he: 1.2.0
@@ -11497,7 +11474,7 @@ snapshots:
       htmlparser2: 10.1.0
       libmime: 5.6.5
       linkify-it: 6.1.0
-      nodemailer: 10.6.2
+      nodemailer: 10.6.3
       punycode.js: 2.3.1
       tlds: 1.261.0
 
@@ -12219,10 +12196,6 @@ snapshots:
   node-releases@2.0.65: {}
 
   nodemailer@10.5.0: {}
-
-  nodemailer@10.6.1: {}
-
-  nodemailer@10.6.2: {}
 
   nodemailer@10.6.3: {}
 
