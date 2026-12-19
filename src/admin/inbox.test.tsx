@@ -122,6 +122,20 @@ it('leaves j to the text in an element made editable without the attribute', () 
   expect(container.querySelectorAll('tr[data-active="true"]')).toHaveLength(0);
 });
 
+it('ignores a keydown without a key, as autofill sends to the field it fills', () => {
+  render(table([row('a')], vi.fn()));
+  const field = document.createElement('input');
+  document.body.append(field);
+  onTestFinished(() => field.remove());
+  const errors: unknown[] = [];
+  const onError = (e: ErrorEvent) => errors.push(e.error);
+  window.addEventListener('error', onError);
+  onTestFinished(() => window.removeEventListener('error', onError));
+
+  field.dispatchEvent(new Event('keydown', { bubbles: true }));
+  expect(errors).toEqual([]);
+});
+
 it('marks the open conversation and moves on from it with j', () => {
   const onOpen = vi.fn();
   const { container } = render(
