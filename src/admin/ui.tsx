@@ -436,6 +436,8 @@ export function useShortcuts(
   // Bound before paint, so a key pressed as the page shows is not lost.
   useLayoutEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      // Browser autofill sends a plain Event named keydown, which has no key.
+      if (!e.key) return;
       const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
       const run = latest.current[key];
       // The event is retargeted to the host element when the admin sits in a shadow root.
