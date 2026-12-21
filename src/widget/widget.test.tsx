@@ -724,7 +724,7 @@ describe('Widget', () => {
     const message = screen.getByRole('textbox', { name: 'What happened?' });
     message.innerHTML = 'Export fails';
     fireEvent.input(message);
-    fireEvent.change(screen.getByLabelText(/Attach/), {
+    fireEvent.change(document.querySelector('input[type="file"]')!, {
       target: {
         files: [new File(['x'], 'log.txt', { type: 'text/plain' })],
       },
@@ -1215,7 +1215,8 @@ describe('Widget', () => {
     fireEvent.click(
       await screen.findByRole('button', { name: 'Send us a message' })
     );
-    fireEvent.change(await screen.findByLabelText('Attach file'), {
+    await screen.findByRole('button', { name: 'Attach file' });
+    fireEvent.change(document.querySelector('input[type="file"]')!, {
       target: { files: [new File(['x'], 'picked.png', { type: 'image/png' })] },
     });
     expect(await screen.findByAltText('picked.png')).toBeTruthy();

@@ -1316,7 +1316,9 @@ function NewMessage({
     return () => clearTimeout(timer);
   }, [subject, body, session.help, technical, api, locale]);
 
-  const addFile = (blob: Blob, fileName: string) =>
+  // submit uploads the list it started with, so a file added meanwhile would be lost.
+  const addFile = (blob: Blob, fileName: string) => {
+    if (state === 'sending') return;
     setFiles(list => [
       ...list,
       {
@@ -1328,6 +1330,7 @@ function NewMessage({
           : undefined,
       },
     ]);
+  };
 
   // A dropped file can be of any type; the picker and a paste already narrow theirs.
   const [refused, setRefused] = useState(false);
@@ -1344,11 +1347,19 @@ function NewMessage({
     />
   );
 
+  const picker = useRef<HTMLInputElement>(null);
   const attachButton = session.uploads && (
-    <label className="secondary attach">
-      <Svg d={Icon.clip} />
-      {t('form.attach')}
+    <>
+      <button
+        type="button"
+        className="secondary attach"
+        disabled={state === 'sending'}
+        onClick={() => picker.current?.click()}>
+        <Svg d={Icon.clip} />
+        {t('form.attach')}
+      </button>
       <input
+        ref={picker}
         type="file"
         accept={ATTACHABLE}
         multiple
@@ -1360,7 +1371,7 @@ function NewMessage({
           e.target.value = '';
         }}
       />
-    </label>
+    </>
   );
 
   async function submit(event: React.FormEvent) {
