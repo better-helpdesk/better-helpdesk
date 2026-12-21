@@ -453,8 +453,7 @@ type NodeSqliteStatement = {
 
 /** A database from `node:sqlite` or `better-sqlite3`. */
 export type SqliteDatabaseInput =
-  | SqliteDatabase
-  | { prepare(sql: string): NodeSqliteStatement; close(): void };
+  SqliteDatabase | { prepare(sql: string): NodeSqliteStatement; close(): void };
 
 // node:sqlite spreads parameters and has no `reader`; Kysely expects better-sqlite3's shape.
 function asSqliteDatabase(database: SqliteDatabaseInput): SqliteDatabase {
