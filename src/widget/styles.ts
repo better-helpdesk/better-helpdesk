@@ -415,6 +415,7 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--s-focus); o
 .contents { display: contents; }
 .send-row { display: flex; align-items: center; justify-content: flex-end; gap: 12px; }
 .send-row .fine { flex: 1; }
+.footer .attach { margin-inline-end: auto; }
 `;
 
 /** `<helpdesk-conversations>`: the same panel, in the page's flow instead of floating. */

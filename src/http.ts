@@ -369,10 +369,15 @@ export function createHandler(support: Helpdesk) {
       if (!customer.contact && customer.identity) {
         customer = await support.resolveCustomer(request, { create: true });
       }
+      // A reply may be only files, as an emailed one already can be.
       const data = z
         .object({
-          body: z.string().trim().min(1).max(20_000),
+          body: z.string().trim().max(20_000).default(''),
           attachments: z.array(uuid).max(MAX_ATTACHMENTS).default([]),
+        })
+        .refine(d => d.body || d.attachments.length > 0, {
+          message: 'A reply needs text or a file',
+          path: ['body'],
         })
         .parse(await body());
       if (
