@@ -143,6 +143,7 @@ const en = {
   'form.remove': 'Remove',
   'form.attachFailed':
     'The file could not be attached. It may be too large, or neither an image, a PDF nor plain text.',
+  'form.attachLimit': 'A message can carry up to {max} files.',
   'context.url': 'Page',
   'context.title': 'Page title',
   'context.userAgent': 'Browser',
@@ -802,6 +803,7 @@ const de: Record<MessageKey, string> = {
   'form.remove': 'Entfernen',
   'form.attachFailed':
     'Die Datei konnte nicht angehängt werden. Möglicherweise ist sie zu gross oder weder ein Bild noch ein PDF noch reiner Text.',
+  'form.attachLimit': 'Eine Nachricht kann höchstens {max} Dateien enthalten.',
   'context.url': 'Seite',
   'context.title': 'Seitentitel',
   'context.userAgent': 'Browser',
@@ -1471,6 +1473,7 @@ const fr: Record<MessageKey, string> = {
   'form.remove': 'Retirer',
   'form.attachFailed':
     'Le fichier n’a pas pu être joint. Il est peut-être trop volumineux, ou ce n’est ni une image, ni un PDF, ni du texte brut.',
+  'form.attachLimit': 'Un message peut contenir jusqu’à {max} fichiers.',
   'context.url': 'Page',
   'context.title': 'Titre de la page',
   'context.userAgent': 'Navigateur',
@@ -2129,6 +2132,7 @@ const it: Record<MessageKey, string> = {
   'form.remove': 'Rimuovi',
   'form.attachFailed':
     'Non è stato possibile allegare il file. Forse è troppo grande, oppure non è né un’immagine, né un PDF, né testo semplice.',
+  'form.attachLimit': 'Un messaggio può contenere al massimo {max} file.',
   'context.url': 'Pagina',
   'context.title': 'Titolo della pagina',
   'context.userAgent': 'Browser',
