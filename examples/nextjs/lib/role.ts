@@ -3,12 +3,7 @@ import { cookies } from 'next/headers';
 export const ROLE_COOKIE = 'demo-role';
 
 export type DemoRole =
-  | 'visitor'
-  | 'customer'
-  | 'platinum'
-  | 'agent'
-  | 'supervisor'
-  | 'viewer';
+  'visitor' | 'customer' | 'platinum' | 'agent' | 'supervisor' | 'viewer';
 
 export const ROLES = [
   {
