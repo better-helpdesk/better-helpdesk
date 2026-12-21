@@ -26,6 +26,9 @@ export const isInlineImage = (file: { contentType?: string }) =>
 export const ATTACHABLE =
   'image/png,image/jpeg,image/gif,image/webp,application/pdf,text/plain';
 
+/** The most files a new message takes; the server's `MAX_ATTACHMENTS` holds a customer to it. */
+export const MAX_FILES = 20;
+
 export const isAttachable = (file: { type: string }) =>
   ATTACHABLE.split(',').includes(file.type);
 

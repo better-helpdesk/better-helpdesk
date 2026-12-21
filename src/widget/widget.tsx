@@ -24,6 +24,7 @@ import {
   filesByMessage,
   isAttachable,
   isInlineImage,
+  MAX_FILES,
   pastedFiles,
   useFileDrop,
   useStagedFiles,
@@ -1316,51 +1317,68 @@ function NewMessage({
     return () => clearTimeout(timer);
   }, [subject, body, session.help, technical, api, locale]);
 
-  const addFile = (blob: Blob, fileName: string) =>
+  const [refused, setRefused] = useState<
+    'form.attachFailed' | 'form.attachLimit' | null
+  >(null);
+  const addFiles = (added: File[]) => {
+    // submit uploads the list it started with, so a file added meanwhile would be lost.
+    if (state === 'sending') return;
+    const attachable = added.filter(isAttachable);
+    const taken = attachable.slice(0, MAX_FILES - files.length);
+    setRefused(
+      taken.length < attachable.length
+        ? 'form.attachLimit'
+        : attachable.length < added.length
+          ? 'form.attachFailed'
+          : null
+    );
     setFiles(list => [
       ...list,
-      {
+      ...taken.map(file => ({
         id: crypto.randomUUID(),
-        blob,
-        name: fileName,
-        url: blob.type.startsWith('image/')
-          ? URL.createObjectURL(blob)
+        blob: file,
+        name: file.name || 'pasted.png',
+        url: file.type.startsWith('image/')
+          ? URL.createObjectURL(file)
           : undefined,
-      },
+      })),
     ]);
-
-  // A dropped file can be of any type; the picker and a paste already narrow theirs.
-  const [refused, setRefused] = useState(false);
-  const drop = useFileDrop(session.uploads, dropped => {
-    const taken = dropped.filter(isAttachable);
-    setRefused(taken.length < dropped.length);
-    for (const file of taken) addFile(file, file.name);
-  });
+  };
+  const drop = useFileDrop(session.uploads, addFiles);
   const thumbs = files.length > 0 && (
     <Thumbs
       files={files}
       t={t}
-      onRemove={id => setFiles(list => list.filter(f => f.id !== id))}
+      onRemove={id => {
+        setFiles(list => list.filter(f => f.id !== id));
+        setRefused(null);
+      }}
     />
   );
 
+  const picker = useRef<HTMLInputElement>(null);
   const attachButton = session.uploads && (
-    <label className="secondary attach">
-      <Svg d={Icon.clip} />
-      {t('form.attach')}
+    <>
+      <button
+        type="button"
+        className="secondary attach"
+        disabled={state === 'sending'}
+        onClick={() => picker.current?.click()}>
+        <Svg d={Icon.clip} />
+        {t('form.attach')}
+      </button>
       <input
+        ref={picker}
         type="file"
         accept={ATTACHABLE}
         multiple
         hidden
         onChange={e => {
-          for (const file of e.target.files ?? []) {
-            addFile(file, file.name);
-          }
+          addFiles([...(e.target.files ?? [])]);
           e.target.value = '';
         }}
       />
-    </label>
+    </>
   );
 
   async function submit(event: React.FormEvent) {
@@ -1535,12 +1553,11 @@ function NewMessage({
       onSubmit={submit}
       onPaste={event => {
         if (!session.uploads) return;
-        for (const item of event.clipboardData.items) {
-          const file = item.getAsFile();
-          if (file?.type.startsWith('image/')) {
-            addFile(file, file.name || 'pasted.png');
-          }
-        }
+        const images = [...event.clipboardData.items]
+          .map(item => item.getAsFile())
+          .filter(file => file !== null)
+          .filter(file => file.type.startsWith('image/'));
+        if (images.length > 0) addFiles(images);
       }}>
       <div className="body">
         <fieldset className="sent-fields" disabled={sent}>
@@ -1706,6 +1723,7 @@ function NewMessage({
                 <button
                   type="button"
                   className="secondary"
+                  disabled={state === 'sending'}
                   onClick={async () => {
                     try {
                       setRedacting(await captureScreen());
@@ -1794,7 +1812,7 @@ function NewMessage({
         {!technical && thumbs}
         {refused && (
           <p className="error" role="alert">
-            {t('form.attachFailed')}
+            {t(refused, { max: String(MAX_FILES) })}
           </p>
         )}
         {session.captcha && !sent && (
@@ -1844,7 +1862,7 @@ function NewMessage({
           t={t}
           onCancel={() => setRedacting(null)}
           onDone={blob => {
-            addFile(blob, 'screenshot.png');
+            addFiles([new File([blob], 'screenshot.png', { type: blob.type })]);
             setRedacting(null);
           }}
         />

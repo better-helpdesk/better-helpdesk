@@ -687,6 +687,15 @@ export function createHelpdesk(input: HelpdeskConfig) {
     }
   }
 
+  async function append(values: Insert<'message'>, files: Attachment[] = []) {
+    const message = await store.appendMessage(
+      values,
+      files.map(f => f.id)
+    );
+    if (!message) throw new HelpdeskError(400, 'Unknown attachment');
+    return message;
+  }
+
   async function addCustomerMessage(
     request: Request,
     customer: Customer,
@@ -701,15 +710,17 @@ export function createHelpdesk(input: HelpdeskConfig) {
       throw new HelpdeskError(409, 'Conversation merged');
     }
     await limitCustomer(request, customer);
-    const message = await store.appendMessage({
-      conversationId: conversation.id,
-      authorType: 'contact',
-      contactId: customer.contact.id,
-      body,
-      // A host user's words are theirs only if the host proved their address.
-      verified: Boolean(customer.identity?.user.emailVerified),
-    });
-    await sendWith(message, files);
+    const message = await append(
+      {
+        conversationId: conversation.id,
+        authorType: 'contact',
+        contactId: customer.contact.id,
+        body,
+        // A host user's words are theirs only if the host proved their address.
+        verified: Boolean(customer.identity?.user.emailVerified),
+      },
+      files
+    );
     await afterCustomerMessage(conversation, message);
     return message;
   }
@@ -807,14 +818,16 @@ export function createHelpdesk(input: HelpdeskConfig) {
     /** `claim: false` leaves an unassigned conversation so, for a bulk change that set the assignee itself. */
     { claim = true, files = [] }: { claim?: boolean; files?: Attachment[] } = {}
   ) {
-    const message = await store.appendMessage({
-      conversationId: conversation.id,
-      authorType: 'agent',
-      agentId,
-      body,
-      internal,
-    });
-    await sendWith(message, files);
+    const message = await append(
+      {
+        conversationId: conversation.id,
+        authorType: 'agent',
+        agentId,
+        body,
+        internal,
+      },
+      files
+    );
     const claimed =
       claim && !internal && !conversation.assigneeId
         ? await store.updateConversation(conversation.id, {
@@ -1427,7 +1440,7 @@ export function createHelpdesk(input: HelpdeskConfig) {
           conversation.inbox,
           mail
         );
-        const message = await store.appendMessage({
+        const message = await append({
           conversationId: conversation.id,
           authorType: 'contact',
           contactId: contact.id,
@@ -1535,16 +1548,6 @@ export function createHelpdesk(input: HelpdeskConfig) {
       });
     }
     return files;
-  }
-
-  /** Before the message is announced, so whoever reloads on it finds the files. */
-  async function sendWith(message: Message, files: Attachment[]) {
-    for (const file of files) {
-      await store.updateAttachment(file.id, {
-        messageId: message.id,
-        uploaded: true,
-      });
-    }
   }
 
   async function recordAttachments(
@@ -2477,7 +2480,7 @@ export function createHelpdesk(input: HelpdeskConfig) {
     if (agent) {
       return addAgentMessage(agent.id, conversation, text, internal, notify);
     }
-    const message = await store.appendMessage({
+    const message = await append({
       conversationId: conversation.id,
       authorType: 'system',
       body: text,

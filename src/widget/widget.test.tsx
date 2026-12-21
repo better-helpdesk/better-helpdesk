@@ -10,6 +10,7 @@ import {
 } from '@testing-library/react';
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
+import { MAX_ATTACHMENTS } from '../service';
 import { widgetCss } from './styles';
 import { type OpenRequest, Widget } from './widget';
 
@@ -724,7 +725,7 @@ describe('Widget', () => {
     const message = screen.getByRole('textbox', { name: 'What happened?' });
     message.innerHTML = 'Export fails';
     fireEvent.input(message);
-    fireEvent.change(screen.getByLabelText(/Attach/), {
+    fireEvent.change(document.querySelector('input[type="file"]')!, {
       target: {
         files: [new File(['x'], 'log.txt', { type: 'text/plain' })],
       },
@@ -1215,10 +1216,60 @@ describe('Widget', () => {
     fireEvent.click(
       await screen.findByRole('button', { name: 'Send us a message' })
     );
-    fireEvent.change(await screen.findByLabelText('Attach file'), {
+    await screen.findByRole('button', { name: 'Attach file' });
+    fireEvent.change(document.querySelector('input[type="file"]')!, {
       target: { files: [new File(['x'], 'picked.png', { type: 'image/png' })] },
     });
     expect(await screen.findByAltText('picked.png')).toBeTruthy();
+  });
+
+  it('keeps a new message to the files the server takes, and takes none while sending', async () => {
+    mockApi({ 'widget/session': session });
+    const { createObjectURL } = URL;
+    Object.assign(URL, { createObjectURL: () => 'blob:picked' });
+    onTestFinished(() => {
+      Object.assign(URL, { createObjectURL });
+    });
+    render(
+      <Widget
+        api="/api/support"
+        inbox="support"
+        locale="en"
+        errors={() => []}
+      />
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Open support' }));
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Send us a message' })
+    );
+    await screen.findByRole('button', { name: 'Attach file' });
+    const pick = (count: number) =>
+      fireEvent.change(document.querySelector('input[type="file"]')!, {
+        target: {
+          files: Array.from(
+            { length: count },
+            (_, i) => new File(['x'], `${i}.png`, { type: 'image/png' })
+          ),
+        },
+      });
+    const form = document.querySelector('form.form') as HTMLElement;
+
+    pick(MAX_ATTACHMENTS + 1);
+    expect(within(form).getAllByRole('img')).toHaveLength(MAX_ATTACHMENTS);
+    expect(screen.getByRole('alert').textContent).toBe(
+      `A message can carry up to ${MAX_ATTACHMENTS} files.`
+    );
+
+    fireEvent.click(screen.getAllByRole('button', { name: /^Remove/ })[0]!);
+    expect(within(form).getAllByRole('img')).toHaveLength(MAX_ATTACHMENTS - 1);
+    expect(screen.queryByRole('alert')).toBeNull();
+
+    const box = within(form).getByRole('textbox');
+    box.innerHTML = 'See the pictures';
+    fireEvent.input(box);
+    fireEvent.submit(form);
+    pick(1);
+    expect(within(form).getAllByRole('img')).toHaveLength(MAX_ATTACHMENTS - 1);
   });
 
   it('lets the author mark a thread resolved and says so when that fails', async () => {
