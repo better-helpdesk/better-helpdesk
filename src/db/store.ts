@@ -2040,14 +2040,37 @@ export function createStore(
     /**
      * A customer message reopens a resolved thread and starts the waiting
      * clock; a public agent reply stops it. The SLA clock follows the status.
+     * The message takes its staged files with it; null, with nothing written,
+     * when another message took one first.
      */
-    async appendMessage(values: Insert<'message'>): Promise<Message> {
+    async appendMessage(
+      values: Insert<'message'>,
+      fileIds: string[] = []
+    ): Promise<Message | null> {
       return adapter.transaction(async tx => {
         const conversation = await tx.findOne<Row<'conversation'>>(
           'conversation',
           { where: eq('id', values.conversationId), forUpdate: true }
         );
+        const staged = and(
+          oneOf('id', fileIds),
+          eq('conversationId', values.conversationId),
+          eq('messageId', null),
+          eq('uploaded', false)
+        );
+        if (
+          fileIds.length > 0 &&
+          (await tx.count('attachment', staged)) !== fileIds.length
+        ) {
+          return null;
+        }
         const message = await tx.create<Message>('message', values);
+        if (fileIds.length > 0) {
+          await tx.updateMany('attachment', staged, {
+            messageId: message.id,
+            uploaded: true,
+          });
+        }
         const now = message.createdAt;
         // A note is not a message to the customer: it must not mark their
         // thread unread or lift it in their list.

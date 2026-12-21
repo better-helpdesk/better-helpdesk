@@ -1,4 +1,12 @@
-import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  afterAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from 'vitest';
 
 import { signIdentityToken } from '../src';
 import {
@@ -795,6 +803,59 @@ describe('attachments', () => {
         .filter((a: { messageId: string }) => a.messageId === last.id)
         .map((a: { filename: string }) => a.filename)
     ).toEqual(['shot.png']);
+  });
+
+  it('gives a file sent with two replies at once to one, and writes nothing of the other', async () => {
+    h.addUser('ada');
+    const conversation = await openBug('ada');
+    const start = await h.call(
+      'POST',
+      `widget/conversations/${conversation.id}/attachments`,
+      {
+        user: 'ada',
+        body: { filename: 'shot.png', contentType: 'image/png', size: 1000 },
+      }
+    );
+    const id = start.data.id as string;
+    h.objects.set(start.data.upload.fields.key, new Uint8Array([1]));
+
+    // Holds both replies past the check that the file is free.
+    const { exists } = h.storage;
+    let checked = 0;
+    let release = () => {};
+    const both = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    h.storage.exists = async key => {
+      if (++checked === 2) release();
+      await both;
+      return exists(key);
+    };
+    onTestFinished(() => {
+      h.storage.exists = exists;
+    });
+    const reply = () =>
+      h.call('POST', `widget/conversations/${conversation.id}/messages`, {
+        user: 'ada',
+        body: { attachments: [id] },
+      });
+    const replies = await Promise.all([reply(), reply()]);
+    expect(replies.map(r => r.status).sort()).toEqual([201, 400]);
+
+    const thread = await h.call(
+      'GET',
+      `widget/conversations/${conversation.id}`,
+      { user: 'ada' }
+    );
+    const sent = replies.find(r => r.status === 201)?.data.id;
+    expect(
+      thread.data.messages
+        .filter((m: { body: string }) => m.body === '')
+        .map((m: { id: string }) => m.id)
+    ).toEqual([sent]);
+    expect(
+      thread.data.attachments.map((a: { messageId: string }) => a.messageId)
+    ).toEqual([sent]);
   });
 
   it('refuses an executable content type', async () => {
