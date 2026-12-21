@@ -1127,6 +1127,14 @@ describe('Widget', () => {
       expect(sent).toEqual([{ body: 'Here it is', attachments: ['f1'] }])
     );
     await waitFor(() => expect(screen.queryByAltText('shot.png')).toBeNull());
+
+    drop('only.png');
+    const only = (await screen.findByAltText('only.png')).closest('.thumb');
+    await waitFor(() => expect(only?.getAttribute('aria-busy')).toBe('false'));
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    await waitFor(() =>
+      expect(sent[1]).toEqual({ body: '', attachments: ['f1'] })
+    );
   });
 
   it('takes an image dropped on a new message, and says so of a file it cannot take', async () => {
@@ -1186,6 +1194,31 @@ describe('Widget', () => {
           .map(c => c.body)
       ).toEqual([{ filename: 'shot.png', contentType: 'image/png', size: 1 }])
     );
+  });
+
+  it('offers Attach file on a new chat message', async () => {
+    mockApi({ 'widget/session': session });
+    const { createObjectURL } = URL;
+    Object.assign(URL, { createObjectURL: () => 'blob:picked' });
+    onTestFinished(() => {
+      Object.assign(URL, { createObjectURL });
+    });
+    render(
+      <Widget
+        api="/api/support"
+        inbox="support"
+        locale="en"
+        errors={() => []}
+      />
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Open support' }));
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Send us a message' })
+    );
+    fireEvent.change(await screen.findByLabelText('Attach file'), {
+      target: { files: [new File(['x'], 'picked.png', { type: 'image/png' })] },
+    });
+    expect(await screen.findByAltText('picked.png')).toBeTruthy();
   });
 
   it('lets the author mark a thread resolved and says so when that fails', async () => {

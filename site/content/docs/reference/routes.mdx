@@ -39,7 +39,7 @@ A customer **can see** a conversation they opened, one they were added to as a p
 | `GET` | `widget/form` | Anyone | A form token, `{ token, minSeconds }`, for a visitor's first message; see [Keep bots out of the widget](/docs/widget/bot-protection). |
 | `POST` | `widget/conversations` | Customer, or a visitor on a `public` inbox | Opens a conversation; see [the body](#opening-a-conversation). |
 | `GET` | `widget/conversations/{id}` | Can see | The conversation, its public messages and its attachments. |
-| `POST` | `widget/conversations/{id}/messages` | Can see | Adds a message. From the author, `attachments` takes up to 20 ids of uploads started below; each file must be in storage (409 otherwise) and on no message yet (400 otherwise). |
+| `POST` | `widget/conversations/{id}/messages` | Can see | Adds a message: `body`, `attachments` or both (400 for neither). From the author, `attachments` takes up to 20 ids of uploads started below; each file must be in storage (409 otherwise) and on no message yet (400 otherwise). |
 | `PATCH` | `widget/conversations/{id}` | Author | Shares it with the company, or marks it resolved. |
 | `POST` | `widget/conversations/{id}/rating` | Author | Rates it `good` or `bad`, with an optional comment. |
 | `POST` | `widget/conversations/{id}/seen` | Can see | Marks it read by its author. |

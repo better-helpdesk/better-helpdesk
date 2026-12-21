@@ -761,6 +761,42 @@ describe('attachments', () => {
     expect((await agent(conversation.id, 'ada')).status).toBe(403);
   });
 
+  it('takes a reply that is only files, and refuses one with neither', async () => {
+    h.addUser('ada');
+    const conversation = await openBug('ada');
+    const start = await h.call(
+      'POST',
+      `widget/conversations/${conversation.id}/attachments`,
+      {
+        user: 'ada',
+        body: { filename: 'shot.png', contentType: 'image/png', size: 1000 },
+      }
+    );
+    const id = start.data.id as string;
+    h.objects.set(start.data.upload.fields.key, new Uint8Array([1]));
+    const reply = (body: object) =>
+      h.call('POST', `widget/conversations/${conversation.id}/messages`, {
+        user: 'ada',
+        body,
+      });
+
+    expect((await reply({ body: '  ' })).status).toBe(400);
+    expect((await reply({ attachments: [id] })).status).toBe(201);
+
+    const thread = await h.call(
+      'GET',
+      `widget/conversations/${conversation.id}`,
+      { user: 'ada' }
+    );
+    const last = thread.data.messages.at(-1);
+    expect(last.body).toBe('');
+    expect(
+      thread.data.attachments
+        .filter((a: { messageId: string }) => a.messageId === last.id)
+        .map((a: { filename: string }) => a.filename)
+    ).toEqual(['shot.png']);
+  });
+
   it('refuses an executable content type', async () => {
     h.addUser('ada');
     const conversation = await openBug('ada');

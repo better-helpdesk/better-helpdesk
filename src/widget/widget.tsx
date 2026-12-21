@@ -1344,6 +1344,25 @@ function NewMessage({
     />
   );
 
+  const attachButton = session.uploads && (
+    <label className="secondary attach">
+      <Svg d={Icon.clip} />
+      {t('form.attach')}
+      <input
+        type="file"
+        accept={ATTACHABLE}
+        multiple
+        hidden
+        onChange={e => {
+          for (const file of e.target.files ?? []) {
+            addFile(file, file.name);
+          }
+          e.target.value = '';
+        }}
+      />
+    </label>
+  );
+
   async function submit(event: React.FormEvent) {
     event.preventDefault();
     // The editor is not a form control, so an empty message is caught here.
@@ -1697,21 +1716,7 @@ function NewMessage({
                   <Svg d={Icon.camera} />
                   {t('form.screenshot')}
                 </button>
-                <label className="secondary">
-                  <Svg d={Icon.clip} />
-                  {t('form.attach')}
-                  <input
-                    type="file"
-                    accept={ATTACHABLE}
-                    hidden
-                    onChange={e => {
-                      for (const file of e.target.files ?? []) {
-                        addFile(file, file.name);
-                      }
-                      e.target.value = '';
-                    }}
-                  />
-                </label>
+                {attachButton}
               </div>
             )}
             {thumbs}
@@ -1824,6 +1829,7 @@ function NewMessage({
           {pinned && kind === 'ticket' && (
             <span className="fine">{t('form.referenceHint')}</span>
           )}
+          {!technical && attachButton}
           <button
             type="submit"
             className="primary"
@@ -2016,8 +2022,9 @@ function Thread({
     );
   }, [count, id, api, onSeen]);
 
+  const empty = !reply.trim() && files.staged.length === 0;
   const send = async () => {
-    if (!reply.trim() || sending || files.uploading) return;
+    if (empty || sending || files.uploading) return;
     setSending(true);
     setFailed(false);
     try {
@@ -2301,7 +2308,7 @@ function Thread({
           type="submit"
           className="send"
           aria-label={failed ? t('thread.retry') : t('thread.send')}
-          disabled={sending || !reply.trim() || files.uploading}>
+          disabled={sending || empty || files.uploading}>
           <Svg d={Icon.send} />
         </button>
       </form>
