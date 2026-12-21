@@ -93,6 +93,7 @@ jobs:
           }
           seen=
           changed=
+          updates=
           firsts=
           while IFS=$'\t' read -r sha subject; do
             if is_the_release "$subject"; then continue; fi
@@ -118,7 +119,12 @@ jobs:
             if is_the_release "$title"; then continue; fi
             case " $seen " in *" $number "*) continue ;; esac
             seen="$seen $number"
+            if [ "$author" = 'dependabot[bot]' ]; then
+              updates=$updates"- $title (#$number)."$'\n'
+              continue
+            fi
             changed=$changed"- $title (#$number)${author:+ by @$author}."$'\n'
+            case "$author" in *'[bot]') continue ;; esac
             case " $firsts " in *" $author:"*) ;; *) [ -n "$author" ] && firsts="$firsts $author:$number" ;; esac
           done < "$commits"
           # First-time authors: nobody with a pull request merged before the
@@ -146,6 +152,12 @@ jobs:
               printf '%s' "$changed"
             else
               echo '- Maintenance release.'
+            fi
+            if [ -n "$updates" ]; then
+              echo
+              echo '**Dependency updates**'
+              echo
+              printf '%s' "$updates"
             fi
             if [ -n "$new" ]; then
               echo
