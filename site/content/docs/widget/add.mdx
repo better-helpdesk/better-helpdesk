@@ -114,6 +114,14 @@ A widget on `www.example.com` that calls a handler on `app.example.com` is cross
 
 The browser sends no cookies with the widget's requests to another origin, so `identify` sees no session there. Anonymous visitors can write in when the inbox is `public`. For signed-in customers, follow [Sign customers in from another origin](/docs/identity/other-origin). [Security model](/docs/operations/security#requests-from-browsers) explains why the agent routes never answer another origin.
 
+## Show a notice before customers write
+
+When maintenance is planned or part of your product is slow, tell customers before they ask. In the agent UI, under **Settings**, **Notice before a message** takes a title, a text with the same formatting as a reply, an optional end, and the inboxes it is for. It shows once **Show in the widget** is ticked and saved, and nothing in your code changes. Once a [supervisor](/docs/inbox/team#roles) exists, only supervisors can change it.
+
+The widget shows the notice on Home and above the form of a new message or ticket, never inside an open conversation. A long one scrolls in place, so the message box stays in view. A notice has one version per language. A customer whose language has none sees the English one, or else the German, French or Italian one. An open widget picks up a change within a minute, any other the next time it loads.
+
+The helpdesk runs inside your app, so when the app is down the notice is down with it. Use it for planned work and partial problems, and for an outage link to a status page hosted elsewhere. [Keep support reachable](/docs/operations/production#keep-support-reachable-when-your-product-is-down) has more on that case.
+
 ## Listen to what the widget does
 
 The widget dispatches DOM events that bubble out of its shadow root, so analytics can listen on `document` without touching the package:

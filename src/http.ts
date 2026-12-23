@@ -101,6 +101,19 @@ const previewOf = (body: string | undefined, length: number) =>
     : null;
 /** What the widget says after a first message, per locale; `{email}` and `{reference}` are filled in. */
 type ConfirmationSetting = Partial<Record<Locale, string>>;
+/** What the widget says before anyone writes. A language has a version once it has a title or a text. */
+type NoticeSetting = {
+  enabled: boolean;
+  until: string | null;
+  /** Empty for every inbox. */
+  inboxes: string[];
+  title: Partial<Record<Locale, string>>;
+  text: Partial<Record<Locale, string>>;
+};
+const perLocale = (max: number) => {
+  const text = z.string().trim().max(max).optional();
+  return z.object({ en: text, de: text, fr: text, it: text });
+};
 const MAX_TAGS = 50;
 const MAX_VIEWS = 50;
 /** The inbox filters a saved view keeps, in the order it stores them. */
@@ -183,6 +196,24 @@ export function createHandler(support: Helpdesk) {
     createdAt: c.createdAt,
   });
 
+  /** Another language is better than silence, so it comes with the one it is in. */
+  const noticeFor = async (inbox: string, locale: Locale) => {
+    const notice = await store.getSetting<NoticeSetting>('notice');
+    if (
+      !notice?.enabled ||
+      (notice.until && new Date(notice.until) <= clock()) ||
+      (notice.inboxes.length > 0 && !notice.inboxes.includes(inbox))
+    )
+      return null;
+    const { title, text } = notice;
+    const lang = ([locale, 'en', 'de', 'fr', 'it'] as const).find(
+      l => title[l] || text[l]
+    );
+    return lang
+      ? { lang, title: title[lang] ?? '', text: text[lang] ?? '' }
+      : null;
+  };
+
   // Widget ------------------------------------------------------------------
 
   define('GET', 'widget/session', async ({ request, url }) => {
@@ -202,6 +233,7 @@ export function createHandler(support: Helpdesk) {
         : []
     );
     const awayUntil = await support.teamAwayUntil();
+    const locale = support.toLocale(url.searchParams.get('locale'));
     const confirmation =
       await store.getSetting<ConfirmationSetting>('confirmation');
     // The widget names the organization it files under; else the first one.
@@ -230,17 +262,13 @@ export function createHandler(support: Helpdesk) {
         : null,
       awayUntil: awayUntil?.toISOString() ?? null,
       nextOpening: support.reopensAt(key, awayUntil)?.toISOString() ?? null,
-      confirmation:
-        confirmation?.[support.toLocale(url.searchParams.get('locale'))] ||
-        null,
+      confirmation: confirmation?.[locale] || null,
+      notice: inbox ? await noticeFor(key, locale) : null,
       inbox: inbox
         ? {
             title: inbox.title ?? null,
             replyPromise: inbox.replyPromise ?? null,
-            privacyUrl:
-              inbox.privacyUrl?.[
-                support.toLocale(url.searchParams.get('locale'))
-              ] ?? null,
+            privacyUrl: inbox.privacyUrl?.[locale] ?? null,
             qualify: inbox.qualify ?? null,
             priorities: support.offeredPriorities(key, customer.identity, tier),
             bookingUrl: inbox.bookingUrl ?? null,
@@ -249,9 +277,7 @@ export function createHandler(support: Helpdesk) {
       priorityLabels: config.priorityLabels ?? {},
       ratingScale: config.ratingScale,
       team,
-      teamName:
-        config.teamName?.[support.toLocale(url.searchParams.get('locale'))] ??
-        null,
+      teamName: config.teamName?.[locale] ?? null,
       identified: Boolean(customer.identity),
       name: customer.identity?.user.name ?? customer.contact?.name ?? null,
       email: customer.identity?.user.email ?? customer.contact?.email ?? null,
@@ -794,6 +820,7 @@ export function createHandler(support: Helpdesk) {
     json({
       confirmation:
         (await store.getSetting<ConfirmationSetting>('confirmation')) ?? {},
+      notice: await store.getSetting<NoticeSetting>('notice'),
       ai: await support.aiSettings(),
       recipients: (await store.getSetting<string[]>('recipients')) ?? [],
       closed: (await store.getSetting<ClosedDay[]>('closed')) ?? [],
@@ -801,11 +828,17 @@ export function createHandler(support: Helpdesk) {
   );
 
   agentRoute('PUT', 'settings', async ({ body }) => {
-    const text = z.string().trim().max(1000).optional();
     const data = z
       .object({
-        confirmation: z
-          .object({ en: text, de: text, fr: text, it: text })
+        confirmation: perLocale(1000).optional(),
+        notice: z
+          .object({
+            enabled: z.boolean(),
+            until: z.iso.datetime({ offset: true }).nullable(),
+            inboxes: z.array(z.enum(Object.keys(config.inboxes))),
+            title: perLocale(120),
+            text: perLocale(1000),
+          })
           .optional(),
         ai: z
           .object(
@@ -837,6 +870,10 @@ export function createHandler(support: Helpdesk) {
       await store.setSetting('recipients', [...new Set(data.recipients)]);
     if (data.confirmation)
       await store.setSetting('confirmation', data.confirmation);
+    if (data.notice) {
+      const inboxes = [...new Set(data.notice.inboxes)];
+      await store.setSetting('notice', { ...data.notice, inboxes });
+    }
     if (data.ai) {
       const stored = (await store.getSetting<Partial<AiSettings>>('ai')) ?? {};
       await store.setSetting('ai', { ...stored, ...data.ai });

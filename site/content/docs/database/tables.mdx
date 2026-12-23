@@ -237,6 +237,7 @@ One row per agent request that is not a `GET` and succeeded, except the typing i
 | `key` | Holds |
 | --- | --- |
 | `confirmation` | What the widget says after a first message, per locale. |
+| `notice` | What the widget says before anyone writes: `enabled`, `until` (a time or `null`), `inboxes` (empty means all), and `title` and `text` per locale. |
 | `ai` | The AI switches the team turned off or on; a missing one is on. |
 | `closed` | The days closed in the agent UI's settings, each `{ date, name? }`, in date order. |
 | `recipients` | The agent ids chosen to receive emails about new requests; empty means everyone seen in the last 30 days. |

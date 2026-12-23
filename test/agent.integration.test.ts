@@ -1998,6 +1998,83 @@ describe('settings', () => {
     const saved = await h.call('GET', 'agent/settings', { user: 'agent' });
     expect(saved.data.confirmation).toEqual({ fr: 'Merci !', it: 'Grazie!' });
   });
+
+  const notice = {
+    enabled: true,
+    until: null,
+    inboxes: [],
+    title: { en: 'Maintenance tonight' },
+    text: { en: 'We are offline from **22:00**.' },
+  };
+  const saveNotice = (change: object) =>
+    h.call('PUT', 'agent/settings', {
+      user: 'agent',
+      body: { notice: { ...notice, ...change } },
+    });
+  const noticeIn = async (inbox: string, locale = 'en') =>
+    (await h.call('GET', `widget/session?inbox=${inbox}&locale=${locale}`)).data
+      .notice;
+
+  it('shows the notice in the inboxes it is for, and in all of them when none are named', async () => {
+    h.addUser('agent', { isAgent: true });
+    expect(await noticeIn('support')).toBeNull();
+
+    await saveNotice({ inboxes: ['sales'] });
+    expect(await noticeIn('sales')).toEqual({
+      lang: 'en',
+      title: 'Maintenance tonight',
+      text: 'We are offline from **22:00**.',
+    });
+    expect(await noticeIn('support')).toBeNull();
+
+    await saveNotice({ inboxes: [] });
+    expect(await noticeIn('sales')).not.toBeNull();
+    expect(await noticeIn('support')).not.toBeNull();
+    expect(await noticeIn('nowhere')).toBeNull();
+  });
+
+  it('keeps a notice from the widget once it is off, past its end or empty', async () => {
+    h.addUser('agent', { isAgent: true });
+    await saveNotice({ until: ago(-HOUR).toISOString() });
+    expect(await noticeIn('support')).not.toBeNull();
+
+    await saveNotice({ until: ago(HOUR).toISOString() });
+    expect(await noticeIn('support')).toBeNull();
+    await saveNotice({ enabled: false });
+    expect(await noticeIn('support')).toBeNull();
+    await saveNotice({ title: { en: ' ' }, text: {} });
+    expect(await noticeIn('support')).toBeNull();
+  });
+
+  it('gives a visitor the notice in their language, or else in one it has', async () => {
+    h.addUser('agent', { isAgent: true });
+    await saveNotice({ title: { de: 'Wartung' }, text: { fr: 'Entretien.' } });
+    expect(await noticeIn('support', 'fr')).toEqual({
+      lang: 'fr',
+      title: '',
+      text: 'Entretien.',
+    });
+    expect(await noticeIn('support', 'it')).toEqual({
+      lang: 'de',
+      title: 'Wartung',
+      text: '',
+    });
+  });
+
+  it('refuses a notice for an unknown inbox or over the length, and keeps the one it had', async () => {
+    h.addUser('agent', { isAgent: true });
+    await saveNotice({});
+    for (const wrong of [
+      { inboxes: ['nowhere'] },
+      { title: { en: 'x'.repeat(121) } },
+      { text: { en: 'x'.repeat(1001) } },
+      { until: 'tomorrow' },
+    ]) {
+      expect((await saveNotice(wrong)).status).toBe(400);
+    }
+    const saved = await h.call('GET', 'agent/settings', { user: 'agent' });
+    expect(saved.data.notice).toEqual(notice);
+  });
 });
 
 describe('canned replies', () => {

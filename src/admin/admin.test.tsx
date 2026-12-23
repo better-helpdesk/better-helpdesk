@@ -2104,6 +2104,129 @@ describe('HelpdeskAdmin', () => {
     );
   });
 
+  describe('the notice in Settings', () => {
+    const stored = {
+      enabled: false,
+      until: null,
+      inboxes: ['sales'],
+      title: { en: 'Maintenance' },
+      text: {},
+    };
+    const openNotice = async (notice: object | null) => {
+      const puts: { notice: object }[] = [];
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (input: string, init?: RequestInit) => {
+          if (init?.method === 'PUT') {
+            puts.push(JSON.parse(String(init.body)));
+            return new Response('{"ok":true}');
+          }
+          const url = String(input);
+          return url.includes('agent/settings')
+            ? new Response(JSON.stringify({ confirmation: {}, notice }))
+            : respond(url);
+        })
+      );
+      window.history.replaceState(null, '', '/support/settings/');
+      render(<HelpdeskAdmin basePath="/support" locale="en" />);
+      const heading = await screen.findByRole('heading', {
+        name: 'Notice before a message',
+      });
+      const card = within(heading.closest('form') as HTMLElement);
+      return {
+        puts,
+        card,
+        tick: (name: string) =>
+          fireEvent.click(card.getByRole('checkbox', { name })),
+        write: (text: string) => {
+          const box = card.getByRole('textbox', { name: 'Text' });
+          box.textContent = text;
+          fireEvent.input(box);
+        },
+        save: () => fireEvent.click(card.getByRole('button', { name: 'Save' })),
+      };
+    };
+
+    it('saves a version per language, the inboxes and the end, and then says until when it shows', async () => {
+      const { puts, card, tick, write, save } = await openNotice(null);
+      expect(card.getByText('Not showing')).toBeTruthy();
+      fireEvent.change(card.getByRole('textbox', { name: 'Title' }), {
+        target: { value: 'Maintenance tonight' },
+      });
+      fireEvent.click(card.getByRole('button', { name: 'Deutsch' }));
+      write('Heute ab 22 Uhr.');
+      fireEvent.change(card.getByLabelText('Show until (optional)'), {
+        target: { value: '2099-05-04T22:30' },
+      });
+      tick('Support');
+      tick('Show in the widget');
+      save();
+      await card.findByText('Showing until Mon 4 May, 22:30');
+      expect(puts).toEqual([
+        {
+          notice: {
+            enabled: true,
+            until: new Date('2099-05-04T22:30').toISOString(),
+            inboxes: ['sales'],
+            title: { en: 'Maintenance tonight' },
+            text: { de: 'Heute ab 22 Uhr.' },
+          },
+        },
+      ]);
+    });
+
+    it('stores every inbox ticked as no list, so an inbox added later is in it', async () => {
+      const { puts, card, tick, save } = await openNotice(stored);
+      tick('Support');
+      tick('Show in the widget');
+      save();
+      await card.findByText('Showing now');
+      expect(puts).toMatchObject([{ notice: { inboxes: [], enabled: true } }]);
+    });
+
+    it('says when a notice has ended', async () => {
+      const { card } = await openNotice({
+        ...stored,
+        enabled: true,
+        until: new Date('2020-05-04T22:30').toISOString(),
+      });
+      expect(card.getByText('Ended Mon 4 May, 22:30')).toBeTruthy();
+    });
+
+    it('saves nothing without an inbox, without words, or with a text over the limit, whose language it opens', async () => {
+      const { puts, card, tick, write, save } = await openNotice(stored);
+      tick('Sales');
+      save();
+      expect(card.getByRole('alert').textContent).toBe(
+        'Choose at least one inbox.'
+      );
+      tick('Sales');
+
+      fireEvent.click(card.getByRole('button', { name: 'Deutsch' }));
+      write('x'.repeat(1001));
+      fireEvent.click(card.getByRole('button', { name: /English/ }));
+      save();
+      expect(card.getByRole('alert').textContent).toMatch(/up to 1000/);
+      expect(
+        card
+          .getByRole('button', { name: /Deutsch/ })
+          .getAttribute('aria-pressed')
+      ).toBe('true');
+      write('');
+
+      fireEvent.click(card.getByRole('button', { name: /English/ }));
+      fireEvent.change(card.getByRole('textbox', { name: 'Title' }), {
+        target: { value: ' ' },
+      });
+      tick('Show in the widget');
+      save();
+      expect(card.getByRole('alert').textContent).toBe(
+        'Write a title or a text first.'
+      );
+      expect(puts).toEqual([]);
+    });
+  });
+
   it('adds and removes the days the team is closed, and saves them in date order', async () => {
     const puts: unknown[] = [];
     vi.stubGlobal(
