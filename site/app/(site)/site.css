@@ -2334,10 +2334,25 @@ dd.err {
   }
 }
 
-/* The agent inbox at /helpdesk/ */
+/* The agent inbox at /helpdesk/ and in the demo, as wide as the window with the bars around it. */
 .inbox-page {
   min-height: 70dvh;
   padding-block: 40px 96px;
+}
+.inbox-page,
+.inbox-page ~ .foot {
+  max-width: none;
+}
+body:has(.inbox-page) .nav {
+  --w: calc(100% + 2 * min(20px, var(--g) - 12px));
+}
+/* The pixel headlines are the site's, not the inbox's. */
+:where(.sa) :is(h1, h2) {
+  font-family: inherit;
+  font-weight: 600;
+  letter-spacing: normal;
+  line-height: inherit;
+  text-transform: none;
 }
 
 /* 404 */
