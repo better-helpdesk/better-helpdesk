@@ -1,7 +1,9 @@
 import {
   type ClipboardEvent,
+  type CSSProperties,
   type KeyboardEvent,
   type Ref,
+  useEffect,
   useImperativeHandle,
   useLayoutEffect,
   useRef,
@@ -14,6 +16,7 @@ import { fence, type Inline, parseRich, safeHref } from './rich';
 type Format = 'bold' | 'italic' | 'underline' | 'ul' | 'ol' | 'pre' | 'link';
 
 const URL_ONLY = /^(https?:\/\/|mailto:)\S+$/i;
+const BARE_HOST = /^[\w-]+(\.[\w-]+)+(:\d+)?([/?#]\S*)?$/;
 
 // ponytail: an indentation sniff for plain-text pastes (a terminal, a console),
 // so traces, JSON and YAML arrive as code; unindented log lines, and a reply
@@ -22,8 +25,8 @@ export const looksLikeCode = (text: string) =>
   text.trim().split('\n').length >= 3 &&
   (text.match(/^(\t| {2,})(?![-*•]\s|\d+[.)]\s)\S/gm)?.length ?? 0) >= 2;
 
-const inCode = (node: Node | null | undefined) =>
-  !!(node instanceof Element ? node : node?.parentElement)?.closest('pre');
+const closest = (node: Node | null | undefined, selector: string) =>
+  (node instanceof Element ? node : node?.parentElement)?.closest(selector);
 
 // Markdown → editor HTML ------------------------------------------------------
 
@@ -172,7 +175,11 @@ export function htmlToRich(html: string) {
 
 // The editor -----------------------------------------------------------------
 
-export type RichEditorHandle = { focus(): void };
+export type RichEditorHandle = {
+  focus(): void;
+  /** Puts text where the caret is, or last was, and the focus back behind it. */
+  insert(text: string): void;
+};
 
 /** The selection, which inside a shadow root only the root itself knows. */
 export function selectionIn(el: HTMLElement) {
@@ -180,6 +187,63 @@ export function selectionIn(el: HTMLElement) {
     getSelection?: () => Selection | null;
   };
   return root.getSelection?.() ?? document.getSelection();
+}
+
+/** The selected range or the caret, when it is inside the element. */
+function rangeIn(el: HTMLElement) {
+  const selection = selectionIn(el);
+  if (!selection?.rangeCount) return null;
+  const range = selection.getRangeAt(0).cloneRange();
+  const root = el.getRootNode();
+  if (
+    !el.contains(range.commonAncestorContainer) &&
+    root instanceof ShadowRoot &&
+    'getComposedRanges' in selection
+  ) {
+    // Safari's range stops at the shadow root's host; only this one goes inside.
+    const composed = selection.getComposedRanges as (
+      from: ShadowRoot | { shadowRoots: ShadowRoot[] }
+    ) => StaticRange[];
+    let found: StaticRange | undefined;
+    try {
+      [found] = composed.call(selection, { shadowRoots: [root] });
+    } catch {
+      // Safari 17 takes the root itself.
+      [found] = composed.call(selection, root);
+    }
+    if (found) {
+      range.setStart(found.startContainer, found.startOffset);
+      range.setEnd(found.endContainer, found.endOffset);
+    }
+  }
+  return el.contains(range.commonAncestorContainer) ? range : null;
+}
+
+/** Not `addRange`: Safari ignores it for a range inside a shadow root. */
+const select = (el: HTMLElement, range: Range) =>
+  selectionIn(el)?.setBaseAndExtent(
+    range.startContainer,
+    range.startOffset,
+    range.endContainer,
+    range.endOffset
+  );
+
+/** Where the range is in the editor's box, as the custom properties the floating toolbar reads. */
+function placeOf(el: HTMLElement, range: Range) {
+  const box = el.getBoundingClientRect();
+  const text = range.getBoundingClientRect();
+  // A caret on an empty line has no box of its own.
+  const at = text.height ? text : box;
+  return {
+    '--x': `${at.left - box.left - 8}px`,
+    '--from': `${Math.max(at.top - box.top, 0)}px`,
+    '--to': `${Math.min(at.bottom, box.bottom) - box.top}px`,
+  } as CSSProperties;
+}
+
+function selectedPlace(el: HTMLElement) {
+  const range = rangeIn(el);
+  return range?.toString().trim() ? placeOf(el, range) : null;
 }
 
 export const isMac = () =>
@@ -209,6 +273,9 @@ export const SHORTCUT: Partial<Record<Format, string>> = {
   link: 'k',
 };
 
+/** What floats over selected text; the rest is on the docked toolbar. */
+const FLOATING: Format[] = ['bold', 'italic', 'ul', 'ol', 'link'];
+
 /**
  * A formatted text field whose value is the message format. Formatting shows
  * as it will be sent; the Markdown only exists in `value`.
@@ -220,7 +287,7 @@ export function RichEditor({
   label,
   placeholder,
   toolbar = true,
-  className,
+  className = '',
   onKeyDown,
   readOnly = false,
   ref,
@@ -230,17 +297,20 @@ export function RichEditor({
   t: Translate;
   label: string;
   placeholder?: string;
-  toolbar?: boolean;
-  className: string;
+  /** Docked below the text, floating over what is selected, or none. */
+  toolbar?: boolean | 'selection';
+  className?: string;
   onKeyDown?: (event: KeyboardEvent<HTMLDivElement>) => void;
   readOnly?: boolean;
   ref?: Ref<RichEditorHandle>;
 }) {
   const el = useRef<HTMLDivElement>(null);
   const emitted = useRef<string | null>(null);
-  const saved = useRef<Range | null>(null);
+  const caret = useRef<Range | null>(null);
   const [linking, setLinking] = useState(false);
   const [url, setUrl] = useState('');
+  const floating = toolbar === 'selection';
+  const [at, setAt] = useState<CSSProperties | null>(null);
 
   // Content set from outside (a canned reply, a draft, a reset) replaces what
   // is shown; the editor's own edits come back round unchanged and are skipped.
@@ -251,6 +321,44 @@ export function RichEditor({
     node.innerHTML = richToHtml(value);
     emitted.current = value;
   }, [value]);
+
+  useEffect(() => {
+    const node = el.current;
+    if (!floating || !node) return;
+    let pressed = false;
+    const track = () => {
+      caret.current = rangeIn(node) ?? caret.current;
+      const active = (node.getRootNode() as Document | ShadowRoot)
+        .activeElement;
+      // The toolbar and its link field keep the selection they opened for.
+      const within = active !== node && node.parentElement?.contains(active);
+      if (pressed || within) return;
+      setLinking(false);
+      setAt(active === node ? selectedPlace(node) : null);
+    };
+    // While the pointer is still selecting, a toolbar would be in its way.
+    const press = () => {
+      pressed = true;
+      setAt(null);
+    };
+    const release = () => {
+      if (!pressed) return;
+      pressed = false;
+      track();
+    };
+    node.addEventListener('pointerdown', press);
+    node.addEventListener('scroll', track);
+    document.addEventListener('pointerup', release);
+    document.addEventListener('pointercancel', release);
+    document.addEventListener('selectionchange', track);
+    return () => {
+      node.removeEventListener('pointerdown', press);
+      node.removeEventListener('scroll', track);
+      document.removeEventListener('pointerup', release);
+      document.removeEventListener('pointercancel', release);
+      document.removeEventListener('selectionchange', track);
+    };
+  }, [floating]);
 
   const emit = () => {
     const node = el.current;
@@ -267,36 +375,50 @@ export function RichEditor({
     const range = document.createRange();
     range.selectNodeContents(node);
     range.collapse(false);
-    const selection = selectionIn(node);
-    selection?.removeAllRanges();
-    selection?.addRange(range);
+    select(node, range);
   };
 
-  useImperativeHandle(ref, () => ({ focus: focusEnd }));
+  const keepCaret = () => {
+    caret.current = (el.current && rangeIn(el.current)) ?? caret.current;
+  };
+
+  /** Focuses the text with the caret or the selection where it was left. */
+  const resume = () => {
+    keepCaret();
+    focusEnd();
+    if (el.current && caret.current) select(el.current, caret.current);
+  };
+
+  const insert = (text: string) => {
+    resume();
+    document.execCommand('insertText', false, text);
+    emit();
+  };
+
+  useImperativeHandle(ref, () => ({ focus: focusEnd, insert }));
 
   const openLink = () => {
     const node = el.current;
-    const selection = node && selectionIn(node);
-    saved.current =
-      selection && selection.rangeCount > 0
-        ? selection.getRangeAt(0).cloneRange()
-        : null;
+    keepCaret();
+    if (floating && node && caret.current) setAt(placeOf(node, caret.current));
     setUrl('');
     setLinking(true);
   };
 
-  const applyLink = () => {
-    const node = el.current;
-    const href = safeHref(url.trim());
+  const closeLink = () => {
     setLinking(false);
-    if (!node || !href) return;
-    node.focus();
-    const selection = selectionIn(node);
-    if (saved.current && selection) {
-      selection.removeAllRanges();
-      selection.addRange(saved.current);
-    }
-    if (!saved.current || saved.current.collapsed) {
+    resume();
+    if (floating && el.current) setAt(selectedPlace(el.current));
+  };
+
+  const applyLink = () => {
+    const typed = url.trim();
+    const href =
+      safeHref(typed) ??
+      (BARE_HOST.test(typed) ? safeHref(`https://${typed}`) : null);
+    closeLink();
+    if (!href) return;
+    if (!caret.current || caret.current.collapsed) {
       document.execCommand(
         'insertHTML',
         false,
@@ -304,7 +426,10 @@ export function RichEditor({
       );
     } else {
       document.execCommand('createLink', false, href);
+      // Typing goes on behind the link instead of over it.
+      if (floating && el.current) selectionIn(el.current)?.collapseToEnd();
     }
+    setAt(null);
     emit();
   };
 
@@ -313,7 +438,7 @@ export function RichEditor({
       openLink();
       return;
     }
-    el.current?.focus();
+    resume();
     if (f === 'pre') {
       const inCode = document.queryCommandValue('formatBlock') === 'pre';
       document.execCommand('formatBlock', false, inCode ? 'div' : 'pre');
@@ -322,9 +447,80 @@ export function RichEditor({
   };
 
   const mac = isMac();
+  const formats = floating ? FLOATING : (Object.keys(ICONS) as Format[]);
+
+  const tools = linking ? (
+    <div className="rt-link">
+      <input
+        type="url"
+        aria-label={t('rich.linkUrl')}
+        placeholder="https://…"
+        // biome-ignore lint/a11y/noAutofocus: opened by the link button to type the address.
+        autoFocus
+        value={url}
+        onChange={e => setUrl(e.target.value)}
+        onKeyDown={e => {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            applyLink();
+          }
+          if (e.key === 'Escape') {
+            e.preventDefault();
+            closeLink();
+          }
+        }}
+      />
+      <button type="button" onClick={applyLink}>
+        {floating ? t('rich.save') : t('rich.addLink')}
+      </button>
+    </div>
+  ) : (
+    <div className="rt-toolbar" role="toolbar" aria-label={t('rich.toolbar')}>
+      {formats.map(f => {
+        const name = t(`rich.${f}`);
+        const key = SHORTCUT[f]?.toUpperCase();
+        return (
+          <button
+            key={f}
+            type="button"
+            aria-label={name}
+            title={key ? `${name} (${mac ? '⌘' : 'Ctrl+'}${key})` : name}
+            // Keep focus, and with it the selection, in the editor.
+            onMouseDown={e => e.preventDefault()}
+            onClick={() => format(f)}>
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true">
+              <path d={ICONS[f]} />
+            </svg>
+          </button>
+        );
+      })}
+    </div>
+  );
 
   return (
-    <div className={`rt ${className}`}>
+    // biome-ignore lint/a11y/noStaticElementInteractions: Escape and focus bubble here from the text and its toolbar.
+    <div
+      className={`rt ${className}`.trim()}
+      onKeyDown={event => {
+        if (event.key !== 'Escape' || !floating || !at) return;
+        if (event.defaultPrevented) return;
+        event.preventDefault();
+        setAt(null);
+        el.current?.focus();
+      }}
+      onBlur={event => {
+        const to = event.relatedTarget;
+        if (!floating || !to || event.currentTarget.contains(to)) return;
+        setLinking(false);
+        setAt(null);
+      }}>
       {/* biome-ignore lint/a11y/useSemanticElements: formatted text needs contentEditable, which a textarea cannot show. */}
       <div
         ref={el}
@@ -354,21 +550,32 @@ export function RichEditor({
             format(shortcut);
             return;
           }
+          if (
+            event.key === 'Enter' &&
+            event.shiftKey &&
+            el.current &&
+            closest(rangeIn(el.current)?.startContainer, 'li')
+          ) {
+            // The message format has no line break inside a list item.
+            event.preventDefault();
+            document.execCommand('insertParagraph');
+            emit();
+            return;
+          }
           onKeyDown?.(event);
         }}
         onPaste={(event: ClipboardEvent<HTMLDivElement>) => {
           event.preventDefault();
           const text = event.clipboardData.getData('text/plain');
-          const node = el.current;
-          const selection = node && selectionIn(node);
+          const range = el.current && rangeIn(el.current);
           if (
             URL_ONLY.test(text.trim()) &&
-            selection &&
-            !selection.isCollapsed &&
-            !URL_ONLY.test(selection.toString().trim())
+            range &&
+            !range.collapsed &&
+            !URL_ONLY.test(range.toString().trim())
           ) {
             document.execCommand('createLink', false, text.trim());
-          } else if (inCode(selection?.anchorNode)) {
+          } else if (closest(range?.startContainer, 'pre')) {
             document.execCommand('insertText', false, text);
           } else {
             const html = event.clipboardData.getData('text/html');
@@ -389,65 +596,12 @@ export function RichEditor({
           emit();
         }}
       />
-      {toolbar &&
-        (linking ? (
-          <div className="rt-link">
-            <input
-              type="url"
-              aria-label={t('rich.linkUrl')}
-              placeholder="https://"
-              // biome-ignore lint/a11y/noAutofocus: opened by the link button to type the address.
-              autoFocus
-              value={url}
-              onChange={e => setUrl(e.target.value)}
-              onKeyDown={e => {
-                if (e.key === 'Enter') {
-                  e.preventDefault();
-                  applyLink();
-                }
-                if (e.key === 'Escape') {
-                  e.preventDefault();
-                  setLinking(false);
-                  el.current?.focus();
-                }
-              }}
-            />
-            <button type="button" onClick={applyLink}>
-              {t('rich.addLink')}
-            </button>
-          </div>
-        ) : (
-          <div
-            className="rt-toolbar"
-            role="toolbar"
-            aria-label={t('rich.toolbar')}>
-            {(Object.keys(ICONS) as Format[]).map(f => {
-              const name = t(`rich.${f}`);
-              const key = SHORTCUT[f]?.toUpperCase();
-              return (
-                <button
-                  key={f}
-                  type="button"
-                  aria-label={name}
-                  title={key ? `${name} (${mac ? '⌘' : 'Ctrl+'}${key})` : name}
-                  // Keep focus, and with it the selection, in the editor.
-                  onMouseDown={e => e.preventDefault()}
-                  onClick={() => format(f)}>
-                  <svg
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    aria-hidden="true">
-                    <path d={ICONS[f]} />
-                  </svg>
-                </button>
-              );
-            })}
-          </div>
-        ))}
+      {floating && (linking || at) && (
+        <div className="rt-pop" style={at ?? undefined}>
+          {tools}
+        </div>
+      )}
+      {toolbar === true && tools}
     </div>
   );
 }

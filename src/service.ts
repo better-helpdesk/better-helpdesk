@@ -41,7 +41,7 @@ import { plainText } from './rich';
 import { deadline, hoursBetween, slaPatch, targetHours } from './sla';
 import { nextOpening, openCutoff } from './ui/hours';
 import { nextWorkday } from './ui/i18n';
-import { unlabelLinks } from './ui/rich';
+import { clip, unlabelLinks } from './ui/rich';
 
 export type Customer = {
   identity: Identity | null;
@@ -2582,7 +2582,7 @@ export function deriveSubject(body: string) {
     plainText(body.slice(0, 2000)).trim().split(/\n/)[0]?.trim() ?? '';
   if (!line) return null;
   if (line.length <= 70) return line;
-  const cut = line.slice(0, 70);
+  const cut = clip(line, 70);
   const space = cut.lastIndexOf(' ');
   return `${(space > 40 ? cut.slice(0, space) : cut).replace(/[\s,.;:–-]+$/, '')}…`;
 }
@@ -2596,5 +2596,5 @@ function boundedRecord(maxValue: number) {
 }
 
 function truncate(text: string, max: number) {
-  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+  return text.length > max ? `${clip(text, max - 1)}…` : text;
 }

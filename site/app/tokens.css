@@ -15,6 +15,7 @@
   --helpdesk-danger: #f0907f;
   --helpdesk-radius: 0;
   --helpdesk-shadow: none;
+  --helpdesk-panel-border: 1px solid var(--helpdesk-border);
   --helpdesk-panel-header-bg: #2a312d;
   --helpdesk-panel-header-fg: #eef3f0;
   --helpdesk-header-bg: #202623;

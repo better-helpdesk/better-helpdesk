@@ -5,7 +5,15 @@ description: Put the support launcher on your pages, in React or with a script t
 
 The widget is a launcher and a panel in the corner of the page. Customers open conversations from it and follow the replies. It talks to the `widget/*` routes of the handler you mounted in the [quickstart](/docs/quickstart).
 
-When the inbox offers more than one type, the panel has three tabs. **Home** greets the customer and offers a search of your documentation (when you configured [`help`](/docs/reference/configuration#adapters-and-host-hooks)), **Send us a message** for a quick question, **Submit a ticket** for a bug report or a feature request, picked in the form itself, and their latest conversations and searches. **Messages** lists every conversation, chats and tickets together. **Help** is the documentation search, with a way to write to a person when nothing matches. An inbox with a single type, such as a sales inbox that only takes leads, opens straight on its form.
+When the inbox offers more than one type, the panel has three tabs. **Home** greets the customer and offers a search of your documentation (when you configured [`help`](/docs/reference/configuration#adapters-and-host-hooks)), **Send us a message** for a quick question, **Submit a ticket** for a bug report or a feature request, picked in the form itself, and their two latest conversations and their recent searches. **Messages** lists every conversation, chats and tickets together. **Help** is the documentation search, with a way to write to a person when nothing matches. An inbox with a single type, such as a sales inbox that only takes leads, opens straight on its form.
+
+The menu in an open conversation (**More options**) searches its messages and file names, and downloads it as a text file that names its attachments without containing them. It also expands the window, except on a phone, where the panel already fills the screen. A signed-in customer with an organization finds the switch that shares the conversation there too.
+
+Text selected in the message box of a chat, a ticket or a reply gets a small toolbar: bold, italic, the two kinds of list, and a link. An address typed without `https://` gets it added. Mod `U` underlines, and pasted code becomes a code block.
+
+The message box has an emoji picker with about 150 common emoji, searched by name in the widget's language. The device draws them, so they load nothing. Any other emoji can be typed or pasted as text.
+
+A click on the reference at the top of a conversation, such as `ACME-1042`, copies a link to it: the address of the current page with `?helpdesk=` and the conversation's id. The page's own query string is left out, since it can carry a sign-in or reset token. Opening the link opens the widget on that conversation. The link grants nothing: the customer who wrote it can read it once signed in, and so can their colleagues when it is shared with their organization. An agent who follows it gets a button to the conversation in the inbox. If your sign-in sends people back to the page they came for, keep the query string.
 
 ## In a React app
 

@@ -176,6 +176,7 @@ A message sent with **Send us a message** is a `chat` and carries the page URL a
 | `helpdesk-landing` | `sessionStorage` | The first page of the visit. |
 | `helpdesk-referrer` | `sessionStorage` | The external referrer of the visit, or an empty string. |
 | `helpdesk-searches:{api}` | `localStorage` | The last five documentation searches, shown on Home. |
+| `helpdesk-emoji` | `localStorage` | How often each emoji was picked, for the picker's first row. |
 
 ## CSS custom properties
 
@@ -189,18 +190,18 @@ Set on the element or any ancestor; the values inherit into the shadow root.
 | `--helpdesk-muted` | `#486581` | Secondary text |
 | `--helpdesk-border` | `#d9e2ec` | Borders |
 | `--helpdesk-subtle` | `#f0f4f8` | Quiet backgrounds |
-| `--helpdesk-accent` | `#0c2034` | Buttons, links, unread dots |
+| `--helpdesk-accent` | `#0c2034` | Buttons, links, unread dots, and the glow in Home's header |
 | `--helpdesk-accent-hover` | `#243b53` | Accent on hover |
 | `--helpdesk-accent-fg` | `#f0f4f8` | Text on the accent |
 | `--helpdesk-danger` | `#cf1124` | Errors |
 | `--helpdesk-focus` | `#f55068` | Focus ring |
-| `--helpdesk-radius` | `12px` | Corners; controls step down from it and dialogs step up |
+| `--helpdesk-radius` | `12px` | Corners; controls step down from it, and dialogs, messages and the panel step up |
 | `--helpdesk-launcher-bg` | the accent | Launcher background |
 | `--helpdesk-launcher-fg` | the accent foreground | Launcher icon and label |
-| `--helpdesk-panel-header-bg` | the accent | Panel header background |
+| `--helpdesk-panel-header-bg` | the accent | Panel header background; on Home it fades into the panel background |
 | `--helpdesk-panel-header-fg` | the accent foreground | Panel header text |
-| `--helpdesk-panel-border` | `1px solid` the border color | Panel border |
-| `--helpdesk-shadow` | a soft shadow tinted from the text color | Shadows of the launcher, the panel and pop-ups; `none` removes them |
+| `--helpdesk-panel-border` | none; `1px solid` the border color on `<helpdesk-conversations>` | Panel border |
+| `--helpdesk-shadow` | a soft shadow tinted from the text color | Shadows of the launcher, the panel, the cards on Home, the message box, the tab bar and pop-ups; `none` removes them |
 | `--helpdesk-offset-bottom` | `20px` | Distance of the widget from the bottom of the viewport |
 | `--helpdesk-page-height` | `640px` | Height of `<helpdesk-conversations>` |
 

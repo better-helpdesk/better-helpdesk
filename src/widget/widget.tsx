@@ -1,5 +1,6 @@
 import {
   Fragment,
+  type ReactNode,
   useCallback,
   useEffect,
   useId,
@@ -31,14 +32,23 @@ import {
 } from '../ui/files';
 import {
   dateLocale,
+  duration,
   nextWorkday,
   relativeTime,
   type Translate,
   translated,
   translator,
 } from '../ui/i18n';
-import { plainText, RichText } from '../ui/rich';
+import { findPattern, plainText, RichText, unlabelLinks } from '../ui/rich';
 import { RichEditor, type RichEditorHandle } from '../ui/rich-editor';
+import {
+  EMOJI_COLUMNS,
+  EMOJI_GROUPS,
+  emojiName,
+  frequentEmoji,
+  rememberEmoji,
+  searchEmoji,
+} from './emoji';
 import { captureScreen, Redactor } from './redact';
 
 export type WidgetEvent =
@@ -149,7 +159,8 @@ type View =
   | { name: 'chat'; prefill?: Prefill }
   | { name: 'list' }
   | { name: 'help'; query: string }
-  | { name: 'thread'; id: string };
+  // `query` is set while the conversation is being searched.
+  | { name: 'thread'; id: string; query?: string };
 
 // Keyed by API so two helpdesks on one origin keep separate visitors. The bare
 // key is what earlier versions wrote, read once so nobody loses a conversation.
@@ -197,6 +208,18 @@ export function pageAddress(href: string) {
   }
 }
 
+const LINK_PARAM = 'helpdesk';
+
+/** This page with a conversation open on it; the page's own query stays out, as above. */
+const linkTo = (id: string) =>
+  `${location.origin}${location.pathname}?${LINK_PARAM}=${id}`;
+
+/** The conversation the page was opened with a link to. */
+function linkedConversation() {
+  const id = new URLSearchParams(location.search).get(LINK_PARAM) ?? '';
+  return /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id) ? id : null;
+}
+
 function externalReferrer() {
   try {
     const ref = document.referrer;
@@ -237,21 +260,34 @@ const Icon = {
   chat: 'M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z',
   close: 'M18 6 6 18M6 6l12 12',
   back: 'M15 18l-6-6 6-6',
-  more: 'M12 6v.01M12 12v.01M12 18v.01',
-  send: 'M22 2 11 13M22 2l-7 20-4-9-9-4z',
+  next: 'M9 18l6-6-6-6',
+  more: 'M6 12h.01M12 12h.01M18 12h.01',
+  up: 'M18 15l-6-6-6 6',
+  down: 'M6 9l6 6 6-6',
+  expand: 'M15 3h6v6M21 3l-7 7M9 21H3v-6M3 21l7-7',
+  shrink: 'M20 10h-6V4M21 3l-7 7M4 14h6v6M3 21l7-7',
+  download: 'M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3',
+  send: 'M12 19V5M5 12l7-7 7 7',
+  smile:
+    'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM8 14s1.5 2 4 2 4-2 4-2M9 9h.01M15 9h.01',
   camera:
     'M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2zM12 17a4 4 0 1 0 0-8 4 4 0 0 0 0 8z',
   clip: 'M21.4 11.1l-9.2 9.2a6 6 0 0 1-8.5-8.5l9.2-9.2a4 4 0 0 1 5.7 5.7l-9.2 9.2a2 2 0 0 1-2.8-2.8l8.5-8.5',
   home: 'M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z',
   messages:
     'M17 8h2a2 2 0 0 1 2 2v10l-4-4h-6a2 2 0 0 1-2-2v-1M15 4H5a2 2 0 0 0-2 2v10l4-4h8a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2z',
-  help: 'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3M12 17h.01',
+  help: 'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20z',
   search: 'M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16zM21 21l-4.3-4.3',
   ticket:
     'M3 8V6a1 1 0 0 1 1-1h16a1 1 0 0 1 1 1v2a2 2 0 0 0 0 4v2a2 2 0 0 0 0 4v0a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-2a2 2 0 0 0 0-4V8zM9 5v14',
   external:
     'M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6',
 };
+
+const HELP_MARK = 'M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3M12 17h.01';
+/** Filled, the outline's two bubbles would merge, so the active tab parts them. */
+const MESSAGES_SOLID =
+  'M14 4H5a2 2 0 0 0-2 2v9.5L7.5 11H14a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2zM19.5 8.1A2 2 0 0 1 21 10v10l-4-4h-6a2 2 0 0 1-1.7-1H15a4.5 4.5 0 0 0 4.5-4.5z';
 
 /** What this browser searched the docs for last, newest first; per API, like the visitor. */
 function recentSearches(api: string): string[] {
@@ -295,6 +331,38 @@ function useMediaQuery(query: string) {
   return matches;
 }
 
+/** Closes a pop-up on a press elsewhere, on Escape, and once focus has moved on. */
+function useDismiss(open: boolean, setOpen: (open: boolean) => void) {
+  const inside = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (event: MouseEvent) => {
+      // Outside the shadow root the event's target is the widget itself.
+      if (inside.current && !event.composedPath().includes(inside.current))
+        setOpen(false);
+    };
+    document.addEventListener('mousedown', onDown);
+    return () => document.removeEventListener('mousedown', onDown);
+  }, [open, setOpen]);
+  return {
+    trigger,
+    inside: {
+      ref: inside,
+      onKeyDown: (e: React.KeyboardEvent) => {
+        if (e.key !== 'Escape' || !open) return;
+        e.preventDefault();
+        setOpen(false);
+        trigger.current?.focus();
+      },
+      onBlur: (e: React.FocusEvent) => {
+        if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget))
+          setOpen(false);
+      },
+    },
+  };
+}
+
 /** Keeps Tab inside the full-screen sheet on phones. */
 function trapFocus(event: React.KeyboardEvent<HTMLElement>) {
   const focusable = [
@@ -315,22 +383,27 @@ function trapFocus(event: React.KeyboardEvent<HTMLElement>) {
   }
 }
 
-function initialsOf(name: string) {
-  return name
-    .split(/\s+/)
-    .map(part => part[0] ?? '')
-    .join('')
-    .slice(0, 2)
-    .toUpperCase();
-}
-
-function timeAgo(date: string, locale: Locale, t: Translate) {
+function timeAgo(
+  date: string,
+  locale: Locale,
+  t: Translate,
+  format = relativeTime
+) {
   return Date.now() - new Date(date).getTime() < 60_000
     ? t('time.justNow')
-    : relativeTime(date, locale);
+    : format(date, locale);
 }
 
-function Svg({ d }: { d: string }) {
+/** A chat's subject is its first words, so its preview can say them twice. */
+function previewOf(c: Summary) {
+  const repeats =
+    c.kind === 'chat' &&
+    c.subject &&
+    c.preview?.startsWith(c.subject.replace(/…$/, ''));
+  return repeats ? null : c.preview;
+}
+
+function Svg({ d, mark }: { d: string; mark?: string }) {
   return (
     <svg
       viewBox="0 0 24 24"
@@ -341,6 +414,7 @@ function Svg({ d }: { d: string }) {
       strokeLinejoin="round"
       aria-hidden="true">
       <path d={d} />
+      {mark && <path className="mark" fill="none" d={mark} />}
     </svg>
   );
 }
@@ -412,9 +486,15 @@ export function Widget(props: WidgetProps) {
     [props.api]
   );
   const inline = Boolean(props.inline);
-  const [open, setOpen] = useState(inline);
-  const [view, setView] = useState<View>({ name: 'home' });
+  const [linked] = useState(linkedConversation);
+  const [open, setOpen] = useState(inline || linked !== null);
+  const [view, setView] = useState<View>(
+    linked ? { name: 'thread', id: linked } : { name: 'home' }
+  );
+  // The list holds the latest conversations only, and a link may be to an older one.
+  const [reference, setReference] = useState('');
   const [menuOpen, setMenuOpen] = useState(false);
+  const [expanded, setExpanded] = useState(false);
   // Closed, it only needs to notice a reply to a thread the team still holds,
   // or, for an agent, a customer who wrote in.
   const [awaitingTeam, setAwaitingTeam] = useState(false);
@@ -454,16 +534,20 @@ export function Widget(props: WidgetProps) {
   useLayoutEffect(() => {
     if (!inline || listed.current || !session.data) return;
     listed.current = true;
-    if (session.data.conversations.length > 0) setView({ name: 'list' });
+    if (session.data.conversations.length > 0)
+      setView(v => (v.name === 'thread' ? v : { name: 'list' }));
   }, [inline, session.data]);
   // Another person's thread is not theirs to read, so a sign-in, sign-out or
-  // switch of user leaves it for the list.
+  // switch of user leaves it for the list. A linked one stays, to load again as
+  // whoever a late sign-in turns out to be.
   const shownSubject = useRef(subject);
   useEffect(() => {
     if (shownSubject.current === subject) return;
     shownSubject.current = subject;
-    setView(v => (v.name === 'thread' ? { name: 'list' } : v));
-  }, [subject]);
+    setView(v =>
+      v.name === 'thread' && v.id !== linked ? { name: 'list' } : v
+    );
+  }, [subject, linked]);
   const launcher = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const data = session.data;
@@ -572,7 +656,8 @@ export function Widget(props: WidgetProps) {
       : view.name === 'form' && !single
         ? t(`type.${view.type}`)
         : view.name === 'thread'
-          ? (data?.conversations.find(c => c.id === view.id)?.reference ?? '')
+          ? (data?.conversations.find(c => c.id === view.id)?.reference ??
+            reference)
           : view.name === 'chat'
             ? t('widget.sendMessage')
             : view.name === 'types'
@@ -629,12 +714,29 @@ export function Widget(props: WidgetProps) {
     !single &&
     data !== null &&
     (view.name === 'home' || view.name === 'list' || view.name === 'help');
+  // Home greets in a hero that scrolls with its cards, so the header keeps only Close.
+  const hero = data !== null && view.name === 'home' && !single;
   const formType =
     view.name === 'form'
       ? view.type
       : view.name === 'home'
         ? single
         : undefined;
+
+  const agentNote = agentWaiting > 0 &&
+    view.name !== 'thread' &&
+    view.name !== 'form' &&
+    data?.agent && (
+      <a className="agent-note" href={data.agent.url}>
+        <span className="agent-dot" aria-hidden="true" />
+        <span className="agent-note-text">
+          {agentWaiting === 1
+            ? t('widget.agentWaitingOne')
+            : t('widget.agentWaiting', { count: String(agentWaiting) })}
+        </span>
+        <span className="agent-note-link">{t('widget.agentOpenInbox')}</span>
+      </a>
+    );
 
   return (
     <>
@@ -651,6 +753,8 @@ export function Widget(props: WidgetProps) {
             undefined
           }
           data-inline={inline || undefined}
+          // Only a conversation has the menu that undoes it.
+          data-expanded={(expanded && view.name === 'thread') || undefined}
           role={inline ? 'region' : 'dialog'}
           aria-modal={(!inline && mobile) || undefined}
           aria-label={title}
@@ -658,7 +762,7 @@ export function Widget(props: WidgetProps) {
             if (e.key === 'Escape' && !e.defaultPrevented) close();
             if (e.key === 'Tab' && mobile && !inline) trapFocus(e);
           }}>
-          <div className="head">
+          <div className="head" data-hero={hero || undefined}>
             <div className="head-row">
               {showBack && (
                 <button
@@ -669,13 +773,25 @@ export function Widget(props: WidgetProps) {
                   <Svg d={Icon.back} />
                 </button>
               )}
-              <span className="head-title">{title}</span>
-              {view.name === 'thread' && (
+              {data && view.name === 'thread' && <Avatars team={data.team} />}
+              {view.name === 'thread' && title ? (
+                <ReferenceLink t={t} id={view.id} reference={title} />
+              ) : (
+                !hero && <span className="head-title">{title}</span>
+              )}
+              {view.name === 'thread' && title && (
                 <ThreadMenu
                   api={api}
                   t={t}
+                  locale={locale}
                   id={view.id}
                   canShare={(data?.orgs.length ?? 0) > 0}
+                  expanded={expanded}
+                  // A phone's sheet and a page's region are as large as they get.
+                  onExpand={
+                    inline || mobile ? undefined : () => setExpanded(!expanded)
+                  }
+                  onSearch={() => setView({ ...view, query: '' })}
                   open={menuOpen}
                   setOpen={setMenuOpen}
                   onChanged={refreshSession}
@@ -692,46 +808,14 @@ export function Widget(props: WidgetProps) {
                 </button>
               )}
             </div>
-            <div className="presence">
-              {data && data.team.length > 0 && (
-                <span className="avatars" aria-hidden="true">
-                  {data.team.map(m =>
-                    m.avatarUrl ? (
-                      <img
-                        key={m.name}
-                        className="avatar"
-                        src={m.avatarUrl}
-                        alt=""
-                      />
-                    ) : (
-                      <span key={m.name} className="avatar" title={m.name}>
-                        {m.initials}
-                      </span>
-                    )
-                  )}
-                </span>
-              )}
-              <span>{promise}</span>
-            </div>
-          </div>
-          {agentWaiting > 0 &&
-            view.name !== 'thread' &&
-            view.name !== 'form' &&
-            data?.agent && (
-              <a className="agent-note" href={data.agent.url}>
-                <span className="agent-dot" aria-hidden="true" />
-                <span className="agent-note-text">
-                  {agentWaiting === 1
-                    ? t('widget.agentWaitingOne')
-                    : t('widget.agentWaiting', {
-                        count: String(agentWaiting),
-                      })}
-                </span>
-                <span className="agent-note-link">
-                  {t('widget.agentOpenInbox')}
-                </span>
-              </a>
+            {!hero && view.name !== 'thread' && (
+              <div className="presence">
+                {data && <Avatars team={data.team} />}
+                <span>{promise}</span>
+              </div>
             )}
+          </div>
+          {!hero && agentNote}
           {single && view.name !== 'thread' && hasConversations && (
             <Tabs
               t={t}
@@ -745,11 +829,14 @@ export function Widget(props: WidgetProps) {
           {!data && session.error && (
             <LoadFailed t={t} onRetry={refreshSession} />
           )}
-          {data && view.name === 'home' && !single && (
+          {hero && (
             <Home
               t={t}
               locale={locale}
               session={data}
+              title={title}
+              promise={promise}
+              note={agentNote}
               searches={recentSearches(props.api)}
               onSearch={query => setView({ name: 'help', query })}
               onChat={() => setView({ name: 'chat' })}
@@ -876,13 +963,9 @@ export function Widget(props: WidgetProps) {
                           {timeAgo(c.lastMessageAt, locale, t)}
                         </span>
                       </span>
-                      {c.preview &&
-                        // A chat's subject is its first words, so the preview would say them twice.
-                        !(
-                          c.kind === 'chat' &&
-                          c.subject &&
-                          c.preview.startsWith(c.subject.replace(/…$/, ''))
-                        ) && <span className="preview">{c.preview}</span>}
+                      {previewOf(c) && (
+                        <span className="preview">{previewOf(c)}</span>
+                      )}
                       <span className="fine">
                         {c.reference} ·{' '}
                         <span
@@ -925,6 +1008,17 @@ export function Widget(props: WidgetProps) {
               t={t}
               locale={locale}
               id={view.id}
+              onReference={setReference}
+              agentUrl={data?.agent?.url}
+              query={view.query}
+              onQuery={query => {
+                setView({ ...view, query });
+                if (query === undefined) {
+                  panel.current
+                    ?.querySelector<HTMLElement>('.menu .icon-btn')
+                    ?.focus();
+                }
+              }}
               email={data?.email ?? null}
               bookingUrl={data?.inbox?.bookingUrl ?? null}
               confirmation={data?.confirmation ?? null}
@@ -1049,6 +1143,171 @@ const CONTEXT_KEYS = [
 ] as const;
 
 const TECHNICAL = new Set(['bug', 'feature', 'question']);
+
+function AttachButton({
+  t,
+  disabled,
+  onFiles,
+}: {
+  t: Translate;
+  disabled?: boolean;
+  onFiles: (files: File[]) => void;
+}) {
+  const picker = useRef<HTMLInputElement>(null);
+  return (
+    <>
+      <button
+        type="button"
+        className="icon-btn"
+        aria-label={t('form.attach')}
+        title={t('form.attach')}
+        disabled={disabled}
+        onClick={() => picker.current?.click()}>
+        <Svg d={Icon.clip} />
+      </button>
+      <input
+        ref={picker}
+        type="file"
+        accept={ATTACHABLE}
+        multiple
+        hidden
+        onChange={e => {
+          onFiles([...(e.target.files ?? [])]);
+          e.target.value = '';
+        }}
+      />
+    </>
+  );
+}
+
+const EMOJI_STEPS: Record<string, number> = {
+  ArrowRight: 1,
+  ArrowLeft: -1,
+  ArrowDown: EMOJI_COLUMNS,
+  ArrowUp: -EMOJI_COLUMNS,
+};
+
+const reveal = (el: HTMLElement | null) =>
+  el?.scrollIntoView({ block: 'nearest' });
+
+function EmojiButton({
+  t,
+  disabled,
+  onPick,
+}: {
+  t: Translate;
+  disabled?: boolean;
+  onPick: (emoji: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  const { trigger, inside } = useDismiss(open, setOpen);
+  const field = useRef<HTMLInputElement>(null);
+  // On a touch screen, focus in the field would raise the keyboard over the emoji.
+  const touch = useMediaQuery('(pointer: coarse)');
+  const found = query.trim() ? searchEmoji(query, t) : null;
+  const groups: (readonly [string, string[]])[] = !open
+    ? []
+    : found
+      ? [['', found]]
+      : [['frequent', frequentEmoji()], ...EMOJI_GROUPS];
+
+  const pick = (emoji: string) => {
+    rememberEmoji(emoji);
+    setOpen(false);
+    onPick(emoji);
+  };
+
+  return (
+    <div {...inside} className="emoji">
+      <button
+        ref={trigger}
+        type="button"
+        className="icon-btn"
+        aria-label={t('emoji.add')}
+        title={t('emoji.add')}
+        aria-expanded={open}
+        disabled={disabled}
+        onClick={() => {
+          setQuery('');
+          setOpen(!open);
+        }}>
+        <Svg d={Icon.smile} />
+      </button>
+      {open && (
+        <div
+          // Where the box scrolls with its form, the picker can open below the fold.
+          ref={reveal}
+          className="emoji-pop"
+          role="dialog"
+          aria-label={t('emoji.add')}
+          onKeyDown={e => {
+            const from = e.target;
+            const typing = from === field.current;
+            if (e.key === 'Enter' && typing) {
+              // Left alone, it would submit the message this sits in.
+              e.preventDefault();
+              if (found?.[0]) pick(found[0]);
+              return;
+            }
+            const by = EMOJI_STEPS[e.key];
+            if (!by || (typing && e.key !== 'ArrowDown')) return;
+            e.preventDefault();
+            const buttons = [
+              ...e.currentTarget.querySelectorAll<HTMLElement>('button'),
+            ];
+            const to = typing ? 0 : buttons.indexOf(from as HTMLElement) + by;
+            (to < 0
+              ? field.current
+              : buttons[Math.min(to, buttons.length - 1)]
+            )?.focus();
+          }}>
+          <label className="search">
+            <Svg d={Icon.search} />
+            <span className="sr-only">{t('emoji.search')}</span>
+            <input
+              ref={field}
+              type="search"
+              placeholder={t('emoji.search')}
+              value={query}
+              // biome-ignore lint/a11y/noAutofocus: opened by the emoji button to pick or type a name.
+              autoFocus={!touch}
+              onChange={e => setQuery(e.target.value)}
+            />
+          </label>
+          <div className="emoji-list">
+            {found?.length === 0 && (
+              <span className="fine" role="status">
+                {t('thread.searchNone')}
+              </span>
+            )}
+            {groups.map(([group, list], first) => (
+              <Fragment key={group}>
+                {group && (
+                  <span className="emoji-group">{t(`emoji.${group}`)}</span>
+                )}
+                <div className="emoji-grid">
+                  {list.map((emoji, index) => (
+                    <button
+                      key={emoji}
+                      type="button"
+                      // One stop for Tab; the arrow keys go on from there.
+                      tabIndex={first === 0 && index === 0 ? 0 : -1}
+                      aria-label={emojiName(emoji, t)}
+                      title={emojiName(emoji, t)}
+                      onClick={() => pick(emoji)}>
+                      {emoji}
+                    </button>
+                  ))}
+                </div>
+              </Fragment>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
 
 function Thumbs({
   files,
@@ -1263,10 +1522,6 @@ function NewMessage({
     { title: string; url: string; excerpt?: string }[]
   >([]);
   const technical = kind === 'ticket' && TECHNICAL.has(type);
-  // A message, a bug or a feature report is rarely formatted; the toolbar waits behind a toggle.
-  const plain =
-    kind === 'chat' || (technical && (type === 'bug' || type === 'feature'));
-  const [formatting, setFormatting] = useState(false);
   const qualify = session.inbox?.qualify;
 
   // Read once per form: the checkboxes refer to these entries, and the page
@@ -1345,41 +1600,6 @@ function NewMessage({
     ]);
   };
   const drop = useFileDrop(session.uploads, addFiles);
-  const thumbs = files.length > 0 && (
-    <Thumbs
-      files={files}
-      t={t}
-      onRemove={id => {
-        setFiles(list => list.filter(f => f.id !== id));
-        setRefused(null);
-      }}
-    />
-  );
-
-  const picker = useRef<HTMLInputElement>(null);
-  const attachButton = session.uploads && (
-    <>
-      <button
-        type="button"
-        className="secondary attach"
-        disabled={state === 'sending'}
-        onClick={() => picker.current?.click()}>
-        <Svg d={Icon.clip} />
-        {t('form.attach')}
-      </button>
-      <input
-        ref={picker}
-        type="file"
-        accept={ATTACHABLE}
-        multiple
-        hidden
-        onChange={e => {
-          addFiles([...(e.target.files ?? [])]);
-          e.target.value = '';
-        }}
-      />
-    </>
-  );
 
   async function submit(event: React.FormEvent) {
     event.preventDefault();
@@ -1512,36 +1732,83 @@ function NewMessage({
 
   // A message and a ticket keep the box being written in at the panel's floor,
   // beside the button that sends it; what qualifies it scrolls above.
-  const pinned = kind === 'chat' || Boolean(typeChoices);
-  const messageField = (
-    <div className="field">
-      <div className="field-head">
-        <span aria-hidden="true">{messageLabel}</span>
-        {plain && (
-          <button
-            type="button"
-            className="format-toggle"
-            aria-pressed={formatting}
-            onClick={() => setFormatting(on => !on)}>
-            {t('rich.toolbar')}
-          </button>
-        )}
-      </div>
+  const chat = kind === 'chat';
+  const pinned = chat || Boolean(typeChoices);
+  const busy = state === 'sending';
+  const box = (
+    <div className="composer-box">
+      {files.length > 0 && (
+        <Thumbs
+          files={files}
+          t={t}
+          onRemove={id => {
+            setFiles(list => list.filter(f => f.id !== id));
+            setRefused(null);
+          }}
+        />
+      )}
       <RichEditor
         ref={message}
-        className="rt-form"
         label={messageLabel}
-        placeholder={
-          kind === 'chat'
-            ? t('form.placeholder.chat')
-            : t(`form.placeholder.${type}`)
-        }
+        placeholder={t(`form.placeholder.${chat ? 'chat' : type}`)}
         value={body}
         onChange={setBody}
         t={t}
-        toolbar={!plain || formatting}
+        toolbar="selection"
         readOnly={sent}
       />
+      <div className="composer-bar">
+        {session.uploads && (
+          <AttachButton t={t} disabled={busy} onFiles={addFiles} />
+        )}
+        {/* A phone's browser cannot capture the screen. */}
+        {session.uploads &&
+          technical &&
+          'getDisplayMedia' in (navigator.mediaDevices ?? {}) && (
+            <button
+              type="button"
+              className="icon-btn"
+              aria-label={t('form.screenshot')}
+              title={t('form.screenshot')}
+              disabled={busy}
+              onClick={async () => {
+                try {
+                  setRedacting(await captureScreen());
+                } catch {
+                  // The user declined the browser's capture prompt.
+                }
+              }}>
+              <Svg d={Icon.camera} />
+            </button>
+          )}
+        <EmojiButton
+          t={t}
+          disabled={busy || sent}
+          onPick={emoji => message.current?.insert(emoji)}
+        />
+        {pinned && (
+          <>
+            <span className="fine" role="status">
+              {busy && t('form.sending')}
+            </span>
+            <button
+              type="submit"
+              className="send"
+              aria-label={t('form.send')}
+              disabled={busy}>
+              <Svg d={Icon.send} />
+            </button>
+          </>
+        )}
+      </div>
+    </div>
+  );
+  const messageField = chat ? (
+    box
+  ) : (
+    <div className="field">
+      <span aria-hidden="true">{messageLabel}</span>
+      {box}
     </div>
   );
 
@@ -1561,6 +1828,11 @@ function NewMessage({
       }}>
       <div className="body">
         <fieldset className="sent-fields" disabled={sent}>
+          {pinned && (
+            <p className="fine">
+              {t(chat ? 'form.chatHint' : 'form.referenceHint')}
+            </p>
+          )}
           {technical && (
             <label className="field">
               {t('form.subjectOptional')}
@@ -1619,7 +1891,6 @@ function NewMessage({
               ))}
             </fieldset>
           )}
-          {kind === 'chat' && <p className="fine">{t('form.chatHint')}</p>}
           {!pinned && messageField}
           {help.length > 0 && (
             <div className="box help">
@@ -1716,100 +1987,76 @@ function NewMessage({
             </label>
           )}
         </fieldset>
-        {technical && (
-          <>
-            {session.uploads && (
-              <div className="row">
-                <button
-                  type="button"
-                  className="secondary"
-                  disabled={state === 'sending'}
-                  onClick={async () => {
-                    try {
-                      setRedacting(await captureScreen());
-                    } catch {
-                      // The user declined the browser's capture prompt.
-                    }
-                  }}>
-                  <Svg d={Icon.camera} />
-                  {t('form.screenshot')}
-                </button>
-                {attachButton}
+        {technical && contextKeys.length > 0 && (
+          <fieldset className="sent-fields" disabled={sent}>
+            <details className="box context">
+              <summary>
+                {t('form.contextSummary', {
+                  count: String(
+                    contextKeys.filter(key =>
+                      key === 'errors'
+                        ? (context.errors ?? []).some(
+                            (_, i) => !excluded.has(`errors:${i}`)
+                          )
+                        : !excluded.has(key)
+                    ).length
+                  ),
+                })}
+                <span className="muted">{t('form.review')}</span>
+              </summary>
+              <div className="box-body">
+                <span className="fine">{t('form.contextHint')}</span>
+                {contextKeys.map(key => {
+                  const value = context[key as keyof typeof context];
+                  if (key === 'errors') {
+                    return (context.errors ?? []).map((error, i) => (
+                      // biome-ignore lint/suspicious/noArrayIndexKey: the list is fixed while the form is open, and the index is what `excluded` keeps.
+                      <label key={`error-${i}`} className="check">
+                        <input
+                          type="checkbox"
+                          checked={!excluded.has(`errors:${i}`)}
+                          onChange={e =>
+                            toggle(`errors:${i}`, e.target.checked)
+                          }
+                        />
+                        <span>
+                          {t('context.errors')}:{' '}
+                          <span className="context-value">{error}</span>
+                        </span>
+                      </label>
+                    ));
+                  }
+                  const label =
+                    key === 'host'
+                      ? Object.keys(value as object).join(', ')
+                      : t(`context.${key}`);
+                  const shown = Array.isArray(value)
+                    ? `${value.length}`
+                    : typeof value === 'object'
+                      ? Object.values(value as object).join(', ')
+                      : String(value);
+                  return (
+                    <label key={key} className="check">
+                      <input
+                        type="checkbox"
+                        checked={!excluded.has(key)}
+                        onChange={e => toggle(key, e.target.checked)}
+                      />
+                      <span>
+                        {label}: <span className="context-value">{shown}</span>
+                      </span>
+                    </label>
+                  );
+                })}
               </div>
-            )}
-            {thumbs}
-            {contextKeys.length > 0 && (
-              <fieldset className="sent-fields" disabled={sent}>
-                <details className="box context">
-                  <summary>
-                    {t('form.contextSummary', {
-                      count: String(
-                        contextKeys.filter(key =>
-                          key === 'errors'
-                            ? (context.errors ?? []).some(
-                                (_, i) => !excluded.has(`errors:${i}`)
-                              )
-                            : !excluded.has(key)
-                        ).length
-                      ),
-                    })}
-                    <span className="muted">{t('form.review')}</span>
-                  </summary>
-                  <div className="box-body">
-                    <span className="fine">{t('form.contextHint')}</span>
-                    {contextKeys.map(key => {
-                      const value = context[key as keyof typeof context];
-                      if (key === 'errors') {
-                        return (context.errors ?? []).map((error, i) => (
-                          // biome-ignore lint/suspicious/noArrayIndexKey: the list is fixed while the form is open, and the index is what `excluded` keeps.
-                          <label key={`error-${i}`} className="check">
-                            <input
-                              type="checkbox"
-                              checked={!excluded.has(`errors:${i}`)}
-                              onChange={e =>
-                                toggle(`errors:${i}`, e.target.checked)
-                              }
-                            />
-                            <span>
-                              {t('context.errors')}:{' '}
-                              <span className="context-value">{error}</span>
-                            </span>
-                          </label>
-                        ));
-                      }
-                      const label =
-                        key === 'host'
-                          ? Object.keys(value as object).join(', ')
-                          : t(`context.${key}`);
-                      const shown = Array.isArray(value)
-                        ? `${value.length}`
-                        : typeof value === 'object'
-                          ? Object.values(value as object).join(', ')
-                          : String(value);
-                      return (
-                        <label key={key} className="check">
-                          <input
-                            type="checkbox"
-                            checked={!excluded.has(key)}
-                            onChange={e => toggle(key, e.target.checked)}
-                          />
-                          <span>
-                            {label}:{' '}
-                            <span className="context-value">{shown}</span>
-                          </span>
-                        </label>
-                      );
-                    })}
-                  </div>
-                </details>
-              </fieldset>
-            )}
-          </>
+            </details>
+          </fieldset>
         )}
       </div>
-      <div className="footer">
-        {pinned && messageField}
-        {!technical && thumbs}
+      <div
+        className="footer"
+        data-pinned={pinned || undefined}
+        data-chat={chat || undefined}>
         {refused && (
           <p className="error" role="alert">
             {t(refused, { max: String(MAX_FILES) })}
@@ -1835,6 +2082,7 @@ function NewMessage({
             {t(sent ? 'form.attachmentsError' : 'form.error')}
           </p>
         )}
+        {pinned && messageField}
         {!session.identified && session.inbox?.privacyUrl && (
           <p className="fine">
             {t('form.privacy')}{' '}
@@ -1843,18 +2091,11 @@ function NewMessage({
             </a>
           </p>
         )}
-        <div className={pinned ? 'send-row' : 'contents'}>
-          {pinned && kind === 'ticket' && (
-            <span className="fine">{t('form.referenceHint')}</span>
-          )}
-          {!technical && attachButton}
-          <button
-            type="submit"
-            className="primary"
-            disabled={state === 'sending'}>
-            {state === 'sending' ? t('form.sending') : t('form.send')}
+        {!pinned && (
+          <button type="submit" className="primary" disabled={busy}>
+            {busy ? t('form.sending') : t('form.send')}
           </button>
-        </div>
+        )}
       </div>
       {redacting && (
         <Redactor
@@ -1889,11 +2130,114 @@ type ThreadData = {
   }[];
 };
 
+type Message = ThreadData['messages'][number];
+
+const nameOf = (m: Message, t: Translate) =>
+  m.own
+    ? t('thread.you')
+    : m.author === 'agent'
+      ? (m.name ?? t('thread.support'))
+      : m.name;
+
+const JOIN_WITHIN = 5 * 60_000;
+
+/** Messages one person sends in a row read as one, with one line about them below the last. */
+function joins(a: Message | undefined, b: Message | undefined) {
+  return (
+    a !== undefined &&
+    b !== undefined &&
+    a.own === b.own &&
+    a.author === b.author &&
+    a.name === b.name &&
+    new Date(a.createdAt).toDateString() ===
+      new Date(b.createdAt).toDateString() &&
+    Date.parse(b.createdAt) - Date.parse(a.createdAt) < JOIN_WITHIN
+  );
+}
+
+function dayOf(date: string, locale: Locale) {
+  const day = new Date(date);
+  return new Intl.DateTimeFormat(dateLocale(locale), {
+    day: 'numeric',
+    month: 'long',
+    ...(day.getFullYear() !== new Date().getFullYear() && { year: 'numeric' }),
+  }).format(day);
+}
+
+/** The conversation as a text file's content. */
+function transcriptOf(data: ThreadData, t: Translate, locale: Locale) {
+  const files = filesByMessage(data.messages, data.attachments);
+  const at = new Intl.DateTimeFormat(dateLocale(locale), {
+    dateStyle: 'long',
+    timeStyle: 'short',
+  });
+  return `${[
+    [data.conversation.reference, data.conversation.subject]
+      .filter(Boolean)
+      .join(' · '),
+    ...data.messages.map(m =>
+      [
+        [m.name ?? nameOf(m, t), at.format(new Date(m.createdAt))]
+          .filter(Boolean)
+          .join(' · '),
+        plainText(unlabelLinks(m.body)),
+        ...(files.get(m.id) ?? []).map(f => `[${f.filename}]`),
+      ]
+        .filter(Boolean)
+        .join('\n')
+    ),
+  ].join('\n\n')}\n`;
+}
+
+/** Looks like the title it is; a click copies it, and as a link it also opens in a new tab. */
+function ReferenceLink({
+  t,
+  id,
+  reference,
+}: {
+  t: Translate;
+  id: string;
+  reference: string;
+}) {
+  const [status, setStatus] = useState<'linkCopied' | 'linkFailed' | null>(
+    null
+  );
+  useEffect(() => {
+    if (!status) return;
+    const timer = setTimeout(() => setStatus(null), 2000);
+    return () => clearTimeout(timer);
+  }, [status]);
+  return (
+    <span className="head-title">
+      <a
+        href={linkTo(id)}
+        title={t('thread.copyLink')}
+        onClick={async e => {
+          if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+          e.preventDefault();
+          try {
+            await navigator.clipboard.writeText(linkTo(id));
+            setStatus('linkCopied');
+          } catch {
+            setStatus('linkFailed');
+          }
+        }}>
+        {reference}
+      </a>
+      <span role="status">{status && t(`thread.${status}`)}</span>
+    </span>
+  );
+}
+
 function ThreadMenu({
   api,
   t,
+  locale,
   id,
   canShare,
+  expanded,
+  onExpand,
+  onSearch,
   conversation,
   open,
   setOpen,
@@ -1901,42 +2245,107 @@ function ThreadMenu({
 }: {
   api: Api;
   t: Translate;
+  locale: Locale;
   id: string;
   canShare: boolean;
+  expanded: boolean;
+  /** Left out where the panel cannot grow. */
+  onExpand?: () => void;
+  onSearch: () => void;
   conversation: Summary | undefined;
   open: boolean;
   setOpen: (open: boolean) => void;
   onChanged: () => void;
 }) {
-  if (!canShare || !conversation?.own) return null;
+  const { trigger, inside } = useDismiss(open, setOpen);
+  const [failed, setFailed] = useState(false);
+
+  const download = async () => {
+    setFailed(false);
+    try {
+      const data = await api<ThreadData>(`widget/conversations/${id}`);
+      const url = URL.createObjectURL(
+        new Blob([transcriptOf(data, t, locale)], {
+          type: 'text/plain;charset=utf-8',
+        })
+      );
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `${data.conversation.reference}.txt`;
+      link.click();
+      // Safari reads the file after the click returns.
+      setTimeout(() => URL.revokeObjectURL(url), 10_000);
+      setOpen(false);
+      trigger.current?.focus();
+    } catch {
+      setFailed(true);
+    }
+  };
+
   return (
-    <div className="menu">
+    <div {...inside} className="menu">
       <button
+        ref={trigger}
         type="button"
         className="icon-btn"
         aria-label={t('widget.more')}
         aria-expanded={open}
-        onClick={() => setOpen(!open)}>
+        onClick={() => {
+          setFailed(false);
+          setOpen(!open);
+        }}>
         <Svg d={Icon.more} />
       </button>
       {open && (
         <div className="menu-pop">
-          <label className="switch">
-            {t('form.share')}
-            <input
-              type="checkbox"
-              role="switch"
-              aria-checked={conversation.sharedWithCompany}
-              checked={conversation.sharedWithCompany}
-              onChange={async e => {
-                await api(`widget/conversations/${id}`, {
-                  method: 'PATCH',
-                  body: { sharedWithCompany: e.target.checked },
-                }).catch(() => {});
-                onChanged();
-              }}
-            />
-          </label>
+          {onExpand && (
+            <button
+              type="button"
+              onClick={() => {
+                onExpand();
+                setOpen(false);
+                trigger.current?.focus();
+              }}>
+              <Svg d={expanded ? Icon.shrink : Icon.expand} />
+              {t(expanded ? 'thread.shrink' : 'thread.expand')}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              onSearch();
+              setOpen(false);
+            }}>
+            <Svg d={Icon.search} />
+            {t('thread.search')}
+          </button>
+          <button type="button" onClick={() => void download()}>
+            <Svg d={Icon.download} />
+            {t('thread.transcript')}
+          </button>
+          {failed && (
+            <p className="error" role="alert">
+              {t('thread.transcriptFailed')}
+            </p>
+          )}
+          {canShare && conversation?.own && (
+            <label className="switch">
+              {t('form.share')}
+              <input
+                type="checkbox"
+                role="switch"
+                aria-checked={conversation.sharedWithCompany}
+                checked={conversation.sharedWithCompany}
+                onChange={async e => {
+                  await api(`widget/conversations/${id}`, {
+                    method: 'PATCH',
+                    body: { sharedWithCompany: e.target.checked },
+                  }).catch(() => {});
+                  onChanged();
+                }}
+              />
+            </label>
+          )}
         </div>
       )}
     </div>
@@ -1950,6 +2359,10 @@ function Thread({
   t,
   locale,
   id,
+  onReference,
+  agentUrl,
+  query,
+  onQuery,
   email,
   bookingUrl,
   confirmation,
@@ -1967,6 +2380,12 @@ function Thread({
   t: Translate;
   locale: Locale;
   id: string;
+  onReference: (reference: string) => void;
+  /** The inbox's conversations, when an agent is looking. */
+  agentUrl: string | undefined;
+  /** Undefined unless the conversation is being searched. */
+  query: string | undefined;
+  onQuery: (query: string | undefined) => void;
   email: string | null;
   bookingUrl: string | null;
   /** An agent-set text replacing the default confirmation. */
@@ -1999,6 +2418,8 @@ function Thread({
     return () => changes.removeEventListener('change', onChange);
   }, [changes, id, refresh]);
   const loaded = thread.data;
+  const reference = loaded?.conversation.reference;
+  useEffect(() => onReference(reference ?? ''), [reference, onReference]);
   const typing = Boolean(loaded?.conversation.typing);
   // Typing lapses on the server without an event, so the thread looks again
   // once it would have, after every load that still shows it.
@@ -2029,7 +2450,6 @@ function Thread({
     thread.data?.conversation.uploads && thread.data.conversation.own
   );
   const drop = useFileDrop(canAttach, files.attach);
-  const picker = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (count === 0) return;
@@ -2039,6 +2459,31 @@ function Thread({
       () => {}
     );
   }, [count, id, api, onSeen]);
+
+  const find = findPattern(query ?? '');
+  const attached = filesByMessage(
+    loaded?.messages ?? [],
+    loaded?.attachments ?? []
+  );
+  const matches = find
+    ? (loaded?.messages ?? []).filter(m =>
+        [plainText(m.body), ...(attached.get(m.id) ?? []).map(f => f.filename)]
+          .join('\n')
+          .match(find)
+      )
+    : [];
+  // The newest match, where the reader already is, until they step away from it.
+  const [stepped, setStepped] = useState<string | null>(null);
+  const picked = matches.findIndex(m => m.id === stepped);
+  const at = picked === -1 ? matches.length - 1 : picked;
+  const current = matches[at]?.id;
+  const step = (by: number) =>
+    setStepped(matches.at((at + by) % matches.length)?.id ?? null);
+  const hit = useRef<HTMLDivElement>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a longer query can stay on the same message and still has to bring it into view.
+  useEffect(() => {
+    if (current) hit.current?.scrollIntoView({ block: 'nearest' });
+  }, [current, query]);
 
   const empty = !reply.trim() && files.staged.length === 0;
   const send = async () => {
@@ -2086,6 +2531,21 @@ function Thread({
 
   const data = thread.data;
   if (!data) {
+    if (thread.error instanceof ApiError && thread.error.status === 404) {
+      return (
+        <div className="body empty" role="alert">
+          <Svg d={Icon.messages} />
+          <strong>{t('thread.unavailable')}</strong>
+          {agentUrl ? (
+            <a className="secondary" href={`${agentUrl}${id}/`}>
+              {t('widget.agentOpenInbox')}
+            </a>
+          ) : (
+            <span className="fine">{t('thread.unavailableHint')}</span>
+          )}
+        </div>
+      );
+    }
     return thread.error ? (
       <LoadFailed t={t} onRetry={() => void thread.refresh()} />
     ) : (
@@ -2093,7 +2553,6 @@ function Thread({
     );
   }
   const answered = data.messages.some(m => m.author === 'agent');
-  const attached = filesByMessage(data.messages, data.attachments);
   const typed = t(`thread.thanks.${data.conversation.type}`);
   // An unknown type falls back to its own key's last part.
   const thanks = typed === data.conversation.type ? t('thread.thanks') : typed;
@@ -2106,7 +2565,7 @@ function Thread({
     )
       ? subject
       : null;
-  // Before anyone answers, the header and the receipt notice already say what happens next.
+  // Before anyone answers, the receipt notice already says what happens next.
   const status =
     answered || data.conversation.status === 'resolved'
       ? t(`status.${data.conversation.status}`)
@@ -2114,6 +2573,67 @@ function Thread({
 
   return (
     <>
+      {query !== undefined && (
+        <search
+          className="find"
+          onKeyDown={e => {
+            if (e.key !== 'Escape') return;
+            e.preventDefault();
+            onQuery(undefined);
+          }}>
+          <label className="search">
+            <Svg d={Icon.search} />
+            <span className="sr-only">{t('thread.search')}</span>
+            <input
+              type="search"
+              placeholder={t('thread.search')}
+              value={query}
+              // biome-ignore lint/a11y/noAutofocus: the menu's search item hands the typing over to this field.
+              autoFocus
+              onChange={e => {
+                setStepped(null);
+                onQuery(e.target.value);
+              }}
+              onKeyDown={e => {
+                if (e.key === 'Enter' && matches.length > 0)
+                  step(e.shiftKey ? 1 : -1);
+              }}
+            />
+            <span className="fine" role="status">
+              {find &&
+                (matches.length > 0
+                  ? t('thread.searchCount', {
+                      n: String(at + 1),
+                      total: String(matches.length),
+                    })
+                  : t('thread.searchNone'))}
+            </span>
+          </label>
+          <button
+            type="button"
+            className="icon-btn"
+            aria-label={t('thread.searchPrevious')}
+            disabled={matches.length < 2}
+            onClick={() => step(-1)}>
+            <Svg d={Icon.up} />
+          </button>
+          <button
+            type="button"
+            className="icon-btn"
+            aria-label={t('thread.searchNext')}
+            disabled={matches.length < 2}
+            onClick={() => step(1)}>
+            <Svg d={Icon.down} />
+          </button>
+          <button
+            type="button"
+            className="icon-btn"
+            aria-label={t('thread.searchClose')}
+            onClick={() => onQuery(undefined)}>
+            <Svg d={Icon.close} />
+          </button>
+        </search>
+      )}
       {/* A file dropped on the thread is attached; the composer's button is the keyboard's way. */}
       <div className="body" {...drop.zone}>
         {(typedSubject || status) && (
@@ -2134,114 +2654,126 @@ function Thread({
           </div>
         )}
         <div className="msgs">
-          {data.messages.map((m, index, all) => (
-            <Fragment key={m.id}>
-              <div className={m.own ? 'msg-row mine' : 'msg-row theirs'}>
-                {!m.own && m.author === 'agent' && (
-                  <span className="avatar" aria-hidden="true">
-                    {initialsOf(m.name ?? t('thread.support'))}
-                  </span>
+          {data.messages.map((m, index, all) => {
+            const day = dayOf(m.createdAt, locale);
+            const previous = all[index - 1];
+            // The receipt notice stands between the first message and the next.
+            const above = (answered || index !== 1) && joins(previous, m);
+            const below = (answered || index !== 0) && joins(m, all[index + 1]);
+            return (
+              <Fragment key={m.id}>
+                {(!previous || dayOf(previous.createdAt, locale) !== day) && (
+                  <span className="day">{day}</span>
                 )}
-                <div className="msg">
-                  <span className="msg-meta">
-                    {m.own
-                      ? t('thread.you')
-                      : m.author === 'agent'
-                        ? (m.name ?? t('thread.support'))
-                        : m.name}{' '}
-                    · {timeAgo(m.createdAt, locale, t)}
-                  </span>
-                  <RichText
-                    text={m.body}
-                    hosts={!m.own}
-                    code={text => <CodeBlock text={text} t={t} />}
-                  />
-                  {attached.has(m.id) && (
-                    <div className="msg-files">
-                      {attached.get(m.id)?.map(a => {
-                        if (!linkFiles)
-                          return <span key={a.id}>{a.filename}</span>;
-                        const file = `${apiBase}/widget/conversations/${id}/attachments/${a.id}/`;
-                        return (
-                          <a
-                            key={a.id}
-                            href={file}
-                            target="_blank"
-                            rel="noreferrer"
-                            title={a.filename}>
-                            {isInlineImage(a) ? (
-                              <img
-                                className="msg-image"
-                                src={file}
-                                alt={a.filename}
-                                loading="lazy"
-                              />
-                            ) : (
-                              a.filename
-                            )}
-                          </a>
-                        );
-                      })}
-                    </div>
+                <div
+                  className={m.own ? 'msg-row mine' : 'msg-row theirs'}
+                  data-above={above || undefined}
+                  data-below={below || undefined}>
+                  <div
+                    className="msg"
+                    ref={m.id === current ? hit : undefined}
+                    data-hit={m.id === current || undefined}>
+                    {m.body && (
+                      <RichText
+                        text={m.body}
+                        hosts={!m.own}
+                        find={find ?? undefined}
+                        code={text => <CodeBlock text={text} t={t} />}
+                      />
+                    )}
+                    {attached.has(m.id) && (
+                      <div className="msg-files">
+                        {attached.get(m.id)?.map(a => {
+                          if (!linkFiles)
+                            return <span key={a.id}>{a.filename}</span>;
+                          const file = `${apiBase}/widget/conversations/${id}/attachments/${a.id}/`;
+                          return (
+                            <a
+                              key={a.id}
+                              href={file}
+                              target="_blank"
+                              rel="noreferrer"
+                              title={a.filename}>
+                              {isInlineImage(a) ? (
+                                <img
+                                  className="msg-image"
+                                  src={file}
+                                  alt={a.filename}
+                                  loading="lazy"
+                                />
+                              ) : (
+                                a.filename
+                              )}
+                            </a>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                  {!below && (
+                    <span className="msg-meta">
+                      {nameOf(m, t)} · {timeAgo(m.createdAt, locale, t)}
+                      {index === all.length - 1 &&
+                        m.author === 'contact' &&
+                        data.conversation.agentSeenAt &&
+                        Date.parse(data.conversation.agentSeenAt) >=
+                          Date.parse(m.createdAt) && (
+                          <>
+                            {' · '}
+                            <span>{t('thread.seen')}</span>
+                          </>
+                        )}
+                    </span>
                   )}
                 </div>
-              </div>
-              {index === all.length - 1 &&
-                m.author === 'contact' &&
-                data.conversation.agentSeenAt &&
-                Date.parse(data.conversation.agentSeenAt) >=
-                  Date.parse(m.createdAt) && (
-                  <span className={m.own ? 'seen mine' : 'seen'}>
-                    {t('thread.seen')}
-                  </span>
-                )}
-              {index === 0 && !answered && (
-                <div className="notice" role="status">
-                  <strong>{thanks}</strong>
-                  <span>
-                    {confirmation
-                      ? confirmation
-                          .replaceAll('{email}', email ?? '')
-                          .replaceAll(
-                            '{reference}',
-                            data.conversation.reference
-                          )
-                      : email
-                        ? t('thread.confirmEmail', {
-                            email,
-                            reference: data.conversation.reference,
-                          })
-                        : t('thread.confirmHere', {
-                            reference: data.conversation.reference,
-                          })}
-                  </span>
-                  {data.conversation.respondBy && (
+                {index === 0 && !answered && (
+                  <div className="notice" role="status">
+                    <strong>{thanks}</strong>
                     <span>
-                      {t('thread.respondBy', {
-                        date: new Intl.DateTimeFormat(dateLocale(locale), {
-                          weekday: 'long',
-                          hour: '2-digit',
-                          minute: '2-digit',
-                        }).format(new Date(data.conversation.respondBy)),
-                      })}
+                      {confirmation
+                        ? confirmation
+                            .replaceAll('{email}', email ?? '')
+                            .replaceAll(
+                              '{reference}',
+                              data.conversation.reference
+                            )
+                        : email
+                          ? t('thread.confirmEmail', {
+                              email,
+                              reference: data.conversation.reference,
+                            })
+                          : t('thread.confirmHere', {
+                              reference: data.conversation.reference,
+                            })}
                     </span>
-                  )}
-                  {bookingUrl && (
-                    <span className="book">
-                      {t('thread.bookLead')}{' '}
-                      <a
-                        href={bookingUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                        onClick={() => onBook(data.conversation.reference)}>
-                        {t('thread.book')}
-                      </a>
-                    </span>
-                  )}
-                </div>
-              )}
-            </Fragment>
-          ))}
+                    {data.conversation.respondBy && (
+                      <span>
+                        {t('thread.respondBy', {
+                          date: new Intl.DateTimeFormat(dateLocale(locale), {
+                            weekday: 'long',
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          }).format(new Date(data.conversation.respondBy)),
+                        })}
+                      </span>
+                    )}
+                    {bookingUrl && (
+                      <span className="book">
+                        {t('thread.bookLead')}{' '}
+                        <a
+                          href={bookingUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          onClick={() => onBook(data.conversation.reference)}>
+                          {t('thread.book')}
+                        </a>
+                      </span>
+                    )}
+                  </div>
+                )}
+              </Fragment>
+            );
+          })}
           {typing && (
             <span className="typing" role="status">
               {who
@@ -2252,22 +2784,6 @@ function Thread({
         </div>
         <div ref={end} />
       </div>
-      {files.staged.length > 0 && (
-        <div className="composer-files">
-          <Thumbs
-            files={files.staged.map(f => ({
-              id: f.key,
-              name: f.name,
-              url: f.url,
-              busy: !f.id,
-            }))}
-            t={t}
-            onRemove={key =>
-              files.unstage(files.staged.filter(f => f.key === key))
-            }
-          />
-        </div>
-      )}
       <form
         className="composer"
         data-dropping={drop.dropping}
@@ -2283,52 +2799,53 @@ function Thread({
           event.preventDefault();
           void send();
         }}>
-        {canAttach && (
-          <>
-            <button
-              type="button"
-              className="icon-btn"
-              aria-label={t('form.attach')}
-              onClick={() => picker.current?.click()}>
-              <Svg d={Icon.clip} />
-            </button>
-            <input
-              ref={picker}
-              type="file"
-              accept={ATTACHABLE}
-              multiple
-              hidden
-              onChange={event => {
-                files.attach(event.target.files ?? []);
-                event.target.value = '';
-              }}
+        <div className="composer-box">
+          {files.staged.length > 0 && (
+            <Thumbs
+              files={files.staged.map(f => ({
+                id: f.key,
+                name: f.name,
+                url: f.url,
+                busy: !f.id,
+              }))}
+              t={t}
+              onRemove={key =>
+                files.unstage(files.staged.filter(f => f.key === key))
+              }
             />
-          </>
-        )}
-        <RichEditor
-          ref={editor}
-          className="rt-reply"
-          label={t('thread.reply')}
-          placeholder={t('thread.reply')}
-          value={reply}
-          onChange={write}
-          t={t}
-          toolbar={false}
-          onKeyDown={e => {
-            // Enter sends; Shift+Enter breaks the line.
-            if (e.key === 'Enter' && !e.shiftKey) {
-              e.preventDefault();
-              void send();
-            }
-          }}
-        />
-        <button
-          type="submit"
-          className="send"
-          aria-label={failed ? t('thread.retry') : t('thread.send')}
-          disabled={sending || empty || files.uploading}>
-          <Svg d={Icon.send} />
-        </button>
+          )}
+          <RichEditor
+            ref={editor}
+            className="rt-reply"
+            label={t('thread.reply')}
+            placeholder={t('thread.reply')}
+            value={reply}
+            onChange={write}
+            t={t}
+            toolbar="selection"
+            onKeyDown={e => {
+              // Enter sends; Shift+Enter breaks the line.
+              if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault();
+                void send();
+              }
+            }}
+          />
+          <div className="composer-bar">
+            {canAttach && <AttachButton t={t} onFiles={files.attach} />}
+            <EmojiButton
+              t={t}
+              onPick={emoji => editor.current?.insert(emoji)}
+            />
+            <button
+              type="submit"
+              className="send"
+              aria-label={failed ? t('thread.retry') : t('thread.send')}
+              disabled={sending || empty || files.uploading}>
+              <Svg d={Icon.send} />
+            </button>
+          </div>
+        </div>
       </form>
       {failed && (
         <p className="error composer-error" role="alert">
@@ -2374,6 +2891,23 @@ function Thread({
           )
         ))}
     </>
+  );
+}
+
+function Avatars({ team }: { team: Session['team'] }) {
+  if (team.length === 0) return null;
+  return (
+    <span className="avatars" aria-hidden="true">
+      {team.map(m =>
+        m.avatarUrl ? (
+          <img key={m.name} className="avatar" src={m.avatarUrl} alt="" />
+        ) : (
+          <span key={m.name} className="avatar" title={m.name}>
+            {m.initials}
+          </span>
+        )
+      )}
+    </span>
   );
 }
 
@@ -2465,6 +2999,9 @@ function Home({
   t,
   locale,
   session,
+  title,
+  promise,
+  note,
   searches,
   onSearch,
   onChat,
@@ -2475,6 +3012,9 @@ function Home({
   t: Translate;
   locale: Locale;
   session: Session;
+  title: string;
+  promise: string;
+  note: ReactNode;
   searches: string[];
   onSearch: (query: string) => void;
   onChat: () => void;
@@ -2482,26 +3022,29 @@ function Home({
   onOpen: (id: string) => void;
   onAll: () => void;
 }) {
+  const hint = useId();
   const firstName = session.name?.trim().split(/\s+/)[0];
   const recent = [...session.conversations]
     .sort((a, b) => Date.parse(b.lastMessageAt) - Date.parse(a.lastMessageAt))
-    .slice(0, 3);
+    .slice(0, 2);
   return (
     <div className="body home">
-      <div className="greeting">
-        <strong>
-          {firstName
-            ? t('widget.greetingNamed', { name: firstName })
-            : t('widget.greeting')}
-        </strong>
-        <span className="muted">
-          {session.help ? t('widget.homeIntro') : t('widget.homeIntroNoHelp')}
-        </span>
+      <div className="hero">
+        <Avatars team={session.team} />
+        <p className="hero-title">
+          <span>{title}</span>
+          <strong>
+            {firstName
+              ? t('widget.greetingNamed', { name: firstName })
+              : t('widget.greeting')}
+          </strong>
+        </p>
+        <p className="hero-promise">{promise}</p>
       </div>
-      {session.help && (
-        <section className="section">
-          <h2 className="section-label">{t('widget.searchDocs')}</h2>
-          <label className="search">
+      <div className="cards">
+        {note}
+        {session.help && (
+          <label className="search card">
             <Svg d={Icon.search} />
             <span className="sr-only">{t('widget.searchDocs')}</span>
             <input
@@ -2511,68 +3054,83 @@ function Home({
               onChange={e => onSearch(e.target.value)}
             />
           </label>
-        </section>
-      )}
-      <section className="section">
-        <h2 className="section-label">{t('widget.writeToUs')}</h2>
-        <button type="button" className="secondary action" onClick={onChat}>
-          <Svg d={Icon.chat} />
-          {t('widget.sendMessage')}
-        </button>
-        <button type="button" className="secondary action" onClick={onTicket}>
-          <Svg d={Icon.ticket} />
-          {t('widget.submitTicket')}
-        </button>
-      </section>
-      <section className="section">
-        <div className="section-head">
-          <h2 className="section-label">{t('widget.recentMessages')}</h2>
-          {recent.length > 0 && (
-            <button type="button" className="link" onClick={onAll}>
-              {t('widget.viewAll')}
-            </button>
-          )}
-        </div>
-        {recent.length === 0 ? (
-          <span className="fine">{t('widget.recentEmpty')}</span>
-        ) : (
-          <ul className="recent">
-            {recent.map(c => (
-              <li key={c.id}>
-                <button type="button" onClick={() => onOpen(c.id)}>
-                  <Svg d={c.kind === 'chat' ? Icon.chat : Icon.ticket} />
-                  <span className="recent-title">
-                    {c.subject ?? t(`type.${c.type}`)}
-                  </span>
-                  <span className="fine">
-                    {timeAgo(c.lastMessageAt, locale, t)}
-                  </span>
-                  {c.unread && (
-                    <span className="unread-dot">
-                      <span className="sr-only">{t('widget.unread')}</span>
-                    </span>
-                  )}
-                </button>
-              </li>
-            ))}
-          </ul>
         )}
-      </section>
-      {session.help && searches.length > 0 && (
-        <section className="section">
-          <h2 className="section-label">{t('widget.recentSearches')}</h2>
-          <ul className="chips">
-            {searches.map(query => (
-              <li key={query}>
-                <button type="button" onClick={() => onSearch(query)}>
-                  <Svg d={Icon.search} />
-                  {query}
-                </button>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
+        {recent.length > 0 && (
+          <section className="card">
+            <div className="card-head">
+              <h2 className="card-label">{t('widget.recentMessages')}</h2>
+              <button type="button" className="link" onClick={onAll}>
+                {t('widget.viewAll')}
+              </button>
+            </div>
+            <ul className="recent">
+              {recent.map(c => (
+                <li key={c.id}>
+                  <button
+                    type="button"
+                    className={c.unread ? 'entry unread' : 'entry'}
+                    onClick={() => onOpen(c.id)}>
+                    <span className="entry-icon" aria-hidden="true">
+                      <Svg d={c.kind === 'chat' ? Icon.chat : Icon.ticket} />
+                    </span>
+                    <span className="entry-text">
+                      <strong>{c.subject ?? t(`type.${c.type}`)}</strong>
+                      <span>{previewOf(c) ?? t(`status.${c.status}`)}</span>
+                    </span>
+                    <span className="entry-side">
+                      {timeAgo(c.lastMessageAt, locale, t, duration)}
+                      {c.unread && (
+                        <span className="unread-dot">
+                          <span className="sr-only">{t('widget.unread')}</span>
+                        </span>
+                      )}
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+        <div className="card">
+          <button
+            type="button"
+            className="entry write"
+            aria-label={t('widget.sendMessage')}
+            aria-describedby={hint}
+            onClick={onChat}>
+            <span className="entry-text">
+              <strong>{t('widget.sendMessage')}</strong>
+              <span id={hint}>{t('widget.sendMessageHint')}</span>
+            </span>
+            <span className="entry-go">
+              <Svg d={Icon.next} />
+            </span>
+          </button>
+          <button type="button" className="entry" onClick={onTicket}>
+            <span className="entry-text">
+              <strong>{t('widget.submitTicket')}</strong>
+            </span>
+            <span className="entry-go">
+              <Svg d={Icon.next} />
+            </span>
+          </button>
+        </div>
+        {session.help && searches.length > 0 && (
+          <section className="searches">
+            <h2 className="card-label">{t('widget.recentSearches')}</h2>
+            <ul className="chips">
+              {searches.map(query => (
+                <li key={query}>
+                  <button type="button" onClick={() => onSearch(query)}>
+                    <Svg d={Icon.search} />
+                    {query}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+      </div>
     </div>
   );
 }
@@ -2699,28 +3257,33 @@ function Nav({
   unread: boolean;
   onChange: (tab: NavTab) => void;
 }) {
-  const tabs: [NavTab, string, string][] = [
-    ['home', Icon.home, t('widget.home')],
-    ['messages', Icon.messages, t('widget.messages')],
-    ...(help
-      ? [['help', Icon.help, t('widget.help')] as [NavTab, string, string]]
-      : []),
+  const tabs: NavTab[] = [
+    'home',
+    'messages',
+    ...(help ? ['help' as const] : []),
   ];
   return (
     <nav className="nav" aria-label={t('widget.title')}>
-      {tabs.map(([tab, icon, label]) => (
+      {tabs.map(tab => (
         <button
           key={tab}
           type="button"
           aria-current={current === tab ? 'page' : undefined}
           onClick={() => onChange(tab)}>
           <span className="nav-icon">
-            <Svg d={icon} />
+            <Svg
+              d={
+                tab === 'messages' && current === tab
+                  ? MESSAGES_SOLID
+                  : Icon[tab]
+              }
+              mark={tab === 'help' ? HELP_MARK : undefined}
+            />
             {tab === 'messages' && unread && (
               <span className="nav-dot" aria-hidden="true" />
             )}
           </span>
-          {label}
+          {t(`widget.${tab}`)}
           {tab === 'messages' && unread && (
             <span className="sr-only">{t('widget.unread')}</span>
           )}

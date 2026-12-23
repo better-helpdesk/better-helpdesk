@@ -35,6 +35,12 @@ describe('deriveSubject', () => {
     );
     expect(deriveSubject('Short one\nmore')).toBe('Short one');
   });
+
+  it('never keeps half an emoji', async () => {
+    const { deriveSubject } = await import('./service');
+    const start = 'x'.repeat(69);
+    expect(deriveSubject(`${start}😀 and more`)).toBe(`${start}…`);
+  });
 });
 
 describe('ipBucket', () => {

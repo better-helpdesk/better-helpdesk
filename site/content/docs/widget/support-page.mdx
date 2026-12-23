@@ -24,6 +24,8 @@ export default function SupportPage() {
 
 It takes the same props as `HelpdeskWidget` apart from `label`, which belongs to the launcher it does not have. `inbox` is where conversations opened from this page land. The [widget reference](/docs/widget/reference#react-props) lists the props, and [Identity and trust](/docs/identity/trust#organizations-companies-and-shared-conversations) explains which shared conversations a customer sees.
 
+Without a launcher there is no window to expand, so the menu in a conversation leaves that out. The rest of it is the same. A link copied on this page opens the conversation on this page.
+
 ## Size and style it
 
 It renders into its own shadow root, so your page's styles and its styles never meet. It reads the same `--helpdesk-*` custom properties as the widget, and two of them matter here: `--helpdesk-page-height` sets its height (640px by default) and `--helpdesk-panel-border` its border.

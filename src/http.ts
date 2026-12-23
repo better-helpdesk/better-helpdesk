@@ -39,6 +39,7 @@ import {
 } from './service';
 import { sourceOf } from './source';
 import { translator } from './ui/i18n';
+import { clip } from './ui/rich';
 
 type Params = { id: string; attachmentId: string };
 type Route = {
@@ -96,7 +97,7 @@ const json = (data: unknown, status = 200, headers?: HeadersInit) =>
 const uuid = z.uuid();
 const previewOf = (body: string | undefined, length: number) =>
   body
-    ? plainText(body.slice(0, 2000)).replace(/\s+/g, ' ').slice(0, length)
+    ? clip(plainText(body.slice(0, 2000)).replace(/\s+/g, ' '), length)
     : null;
 /** What the widget says after a first message, per locale; `{email}` and `{reference}` are filled in. */
 type ConfirmationSetting = Partial<Record<Locale, string>>;

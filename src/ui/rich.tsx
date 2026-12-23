@@ -33,6 +33,10 @@ const FENCE = /^\s*(`{3,})[^`]*$/;
 const INLINE =
   /\[([^\]\n]{1,500})\]\(([^)\s]{1,2000})\)|\*\*(?=\S)([\s\S]{1,1000}?)(?<=\S)\*\*|\+\+(?=\S)([\s\S]{1,1000}?)(?<=\S)\+\+|(?<![\p{L}\p{N}_])_(?=\S)([\s\S]{1,1000}?)(?<=\S)_(?![\p{L}\p{N}_])|(https?:\/\/[^\s<>()]{0,2000}[^\s<>().,;:!?'"])/u;
 
+/** The first `max` characters, or one fewer where that would keep half an emoji. */
+export const clip = (text: string, max: number) =>
+  text.slice(0, max).replace(/[\uD800-\uDBFF]$/, '');
+
 /** `[label](url)` becomes `label (url)`, so the target shows wherever only labels do. */
 export function unlabelLinks(text: string) {
   return text.replace(
@@ -185,18 +189,38 @@ type Options = {
   reference?: (reference: string) => ReactNode;
   /** Inside a link, where another link cannot go. */
   linked?: boolean;
+  /** Global; what it matches is marked. */
+  find?: RegExp;
 };
 
 // A conversation reference such as ACME-1042, wherever it is written.
 const REFERENCE = /\b[A-Z]{2,}-\d{4,}\b/g;
 
-function withReferences(value: string, o: Options): ReactNode {
-  if (!o.reference || o.linked) return value;
+/** What a search for `query` finds, taken literally and in either case; null for a blank one. */
+export function findPattern(query: string) {
+  const literal = query.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return literal ? new RegExp(literal, 'gi') : null;
+}
+
+function decorated(value: string, o: Options): ReactNode {
+  if (o.find) {
+    return replaced(value, o.find, hit => createElement('mark', null, hit));
+  }
+  return o.reference && !o.linked
+    ? replaced(value, REFERENCE, o.reference)
+    : value;
+}
+
+function replaced(
+  value: string,
+  pattern: RegExp,
+  render: (match: string) => ReactNode
+): ReactNode {
   const parts: ReactNode[] = [];
   let last = 0;
-  for (const match of value.matchAll(REFERENCE)) {
+  for (const match of value.matchAll(pattern)) {
     if (match.index > last) parts.push(value.slice(last, match.index));
-    parts.push(o.reference(match[0]));
+    parts.push(render(match[0]));
     last = match.index + match[0].length;
   }
   if (last === 0) return value;
@@ -207,7 +231,7 @@ function withReferences(value: string, o: Options): ReactNode {
 function inline(nodes: Inline[], o: Options): ReactNode {
   return all(
     nodes.map(node => {
-      if (node.type === 'text') return withReferences(node.text, o);
+      if (node.type === 'text') return decorated(node.text, o);
       if (node.type === 'link') {
         const host = o.hosts && hostOf(node);
         const link = createElement(
@@ -293,14 +317,16 @@ export function RichText({
   hosts = false,
   code,
   reference,
+  find,
 }: {
   text: string;
   compact?: boolean;
   hosts?: boolean;
   code?: (text: string) => ReactNode;
   reference?: (reference: string) => ReactNode;
+  find?: RegExp;
 }) {
-  const o = { hosts, reference };
+  const o = { hosts, reference, find };
   const blocks = parseRich(text);
   if (compact)
     return joined(
