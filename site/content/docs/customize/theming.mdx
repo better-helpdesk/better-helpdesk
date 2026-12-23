@@ -22,11 +22,11 @@ To style one of the two UIs only, set the properties closer to it instead of on 
 
 ## Round the corners
 
-`--helpdesk-radius` drives every corner. Cards and panels take it as given, controls and the elements inside them step down from it, and dialogs step up, so the corners stay concentric at any value.
+`--helpdesk-radius` drives every corner. Cards take it as given, controls and the elements inside them step down from it, and dialogs, messages, the message box and the panel step up, so the corners stay concentric at any value.
 
 ## Adjust the widget
 
-The launcher and the panel header default to the accent. Give them their own colors, move the launcher up from the bottom edge, or remove the shadows:
+The launcher and the panel header default to the accent. On Home, the header's color fades into the panel background behind the cards. Give them their own colors, move the launcher up from the bottom edge, or remove the shadows:
 
 ```css
 helpdesk-widget {
@@ -36,10 +36,11 @@ helpdesk-widget {
   --helpdesk-panel-header-fg: #ffffff;
   --helpdesk-offset-bottom: 88px;
   --helpdesk-shadow: none;
+  --helpdesk-panel-border: 1px solid #d9e2ec;
 }
 ```
 
-The widget brings its own system font stack rather than taking your page's font; `--helpdesk-font` replaces it, for example with `var(--font-sans)` or a family name. `--helpdesk-panel-border` takes a whole `border` value. Shadows are tinted from `--helpdesk-fg`, so they follow your text color without a property of their own.
+The widget brings its own system font stack rather than taking your page's font; `--helpdesk-font` replaces it, for example with `var(--font-sans)` or a family name. `--helpdesk-panel-border` takes a whole `border` value. The panel has none by default and stands out from your page by its shadow alone, so give it one when you remove the shadows. Shadows are tinted from `--helpdesk-fg`, so they follow your text color without a property of their own.
 
 ## Adjust the agent UI
 

@@ -80,6 +80,28 @@ describe('in-app conversations', () => {
     expect(row?.subject).toBe('Export fails');
   });
 
+  it('keeps emoji whole in the message, its subject and the list preview', async () => {
+    h.addUser('ada');
+    const body = `${'x'.repeat(69)}😀${'y'.repeat(68)}👩‍💻 ❤️ done`;
+    const res = await h.call('POST', 'widget/conversations', {
+      user: 'ada',
+      body: { inbox: 'support', type: 'question', body, context: {} },
+    });
+    expect(res.status).toBe(201);
+    const { id } = res.data.conversation;
+    const thread = await h.call('GET', `widget/conversations/${id}`, {
+      user: 'ada',
+    });
+    expect(thread.data.messages[0].body).toBe(body);
+    const list = await h.call('GET', 'widget/session?inbox=support', {
+      user: 'ada',
+    });
+    expect(list.data.conversations[0]).toMatchObject({
+      subject: `${'x'.repeat(69)}…`,
+      preview: `${'x'.repeat(69)}😀${'y'.repeat(68)}`,
+    });
+  });
+
   it('refuses an organization the caller is not a member of', async () => {
     h.addUser('ada', { orgs: [orgA] });
     const res = await h.call('POST', 'widget/conversations', {

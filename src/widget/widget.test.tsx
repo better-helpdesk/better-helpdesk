@@ -180,50 +180,46 @@ describe('Widget', () => {
     ).toBeUndefined();
   });
 
-  it('keeps the formatting toolbar behind one toggle on the bug form', async () => {
-    mockApi({ 'widget/session': session });
-    render(
-      <Widget
-        api="/api/support"
-        inbox="support"
-        locale="en"
-        types={['question', 'bug', 'feature']}
-        errors={() => []}
-      />
-    );
-
-    fireEvent.click(screen.getByRole('button', { name: 'Open support' }));
-    fireEvent.click(await ticketType(/Report a bug/));
-    expect(screen.queryByRole('toolbar', { name: 'Formatting' })).toBeNull();
-    const toggle = screen.getByRole('button', { name: 'Formatting' });
-    expect(toggle.getAttribute('aria-pressed')).toBe('false');
-    fireEvent.click(toggle);
-    expect(toggle.getAttribute('aria-pressed')).toBe('true');
-    expect(screen.getByRole('toolbar', { name: 'Formatting' })).toBeTruthy();
-  });
-
-  it('keeps the formatting toolbar behind a toggle on a new message, and offers none on a reply', async () => {
+  it('formats the text selected in a new message, a ticket or a reply, and links it to an address typed without https', async () => {
+    const calls: Call[] = [];
     vi.stubGlobal(
       'fetch',
-      vi.fn(async (input: string) => {
+      vi.fn(async (input: string, init?: RequestInit) => {
         const url = String(input);
+        calls.push({
+          url,
+          method: init?.method ?? 'GET',
+          body: init?.body && JSON.parse(String(init.body)),
+        });
         if (url.includes('widget/session')) {
           return new Response(
             JSON.stringify({ ...session, conversations: [ownThread] })
           );
         }
-        if (url.endsWith('widget/conversations/c1/')) {
-          return new Response(
-            JSON.stringify({
-              conversation: ownThread,
-              messages: [],
-              attachments: [],
-            })
-          );
-        }
-        return new Response(JSON.stringify({ ok: true }));
+        return new Response(
+          JSON.stringify({
+            conversation: ownThread,
+            messages: [],
+            attachments: [],
+          })
+        );
       })
     );
+    // jsdom has neither editing commands nor layout; this one wraps the selection.
+    document.execCommand = (command: string, _?: boolean, value?: string) => {
+      const tag = { bold: 'b', createLink: 'a' }[command];
+      const range = document.getSelection()?.getRangeAt(0);
+      if (!tag || !range) return false;
+      const wrapper = document.createElement(tag);
+      if (value) wrapper.setAttribute('href', value);
+      range.surroundContents(wrapper);
+      return true;
+    };
+    Range.prototype.getBoundingClientRect = () => new DOMRect(0, 0, 40, 20);
+    onTestFinished(() => {
+      Reflect.deleteProperty(document, 'execCommand');
+      Reflect.deleteProperty(Range.prototype, 'getBoundingClientRect');
+    });
     render(
       <Widget
         api="/api/support"
@@ -232,27 +228,69 @@ describe('Widget', () => {
         errors={() => []}
       />
     );
-    const toggled = () => {
-      expect(screen.queryByRole('toolbar', { name: 'Formatting' })).toBeNull();
-      const toggle = screen.getByRole('button', { name: 'Formatting' });
-      fireEvent.click(toggle);
-      expect(toggle.getAttribute('aria-pressed')).toBe('true');
-      expect(screen.getByRole('toolbar', { name: 'Formatting' })).toBeTruthy();
+    const toolbar = () => screen.queryByRole('toolbar', { name: 'Formatting' });
+    const write = (box: HTMLElement, text: string) => {
+      box.focus();
+      box.textContent = text;
+      fireEvent.input(box);
+    };
+    const select = (box: HTMLElement, from: number, to: number) => {
+      const text = box.lastChild as Text;
+      document.getSelection()?.setBaseAndExtent(text, from, text, to);
+      fireEvent(document, new Event('selectionchange'));
     };
 
     fireEvent.click(screen.getByRole('button', { name: 'Open support' }));
     fireEvent.click(
       await screen.findByRole('button', { name: 'Send us a message' })
     );
-    toggled();
+    const message = document.querySelector('.rt-input') as HTMLElement;
+    write(message, 'Read this');
+    expect(toolbar()).toBeNull();
+    select(message, 5, 9);
+    expect(
+      [...(toolbar()?.querySelectorAll('button') ?? [])].map(b =>
+        b.getAttribute('aria-label')
+      )
+    ).toEqual(['Bold', 'Italic', 'Bulleted list', 'Numbered list', 'Link']);
+    select(message, 5, 5);
+    expect(toolbar()).toBeNull();
+    select(message, 5, 9);
+    // Only the toolbar closes; the panel and the text stay.
+    fireEvent.keyDown(message, { key: 'Escape' });
+    expect(toolbar()).toBeNull();
+    expect(screen.getByRole('dialog')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+    await ticketType(/Report a bug/);
+    const report = screen.getByRole('textbox', { name: 'What happened?' });
+    write(report, 'Export fails');
+    expect(toolbar()).toBeNull();
+    select(report, 7, 12);
+    fireEvent.click(screen.getByRole('button', { name: 'Bold' }));
+    expect(report.innerHTML).toBe('Export <b>fails</b>');
 
     fireEvent.click(screen.getByRole('button', { name: 'Back' }));
     fireEvent.click(await screen.findByRole('button', { name: /^Messages/ }));
     fireEvent.click(await screen.findByText('Export broken'));
-    await screen.findByRole('textbox', { name: 'Write a reply…' });
-    // A reply is a line or two: the box stays a plain one beside Send.
-    expect(screen.queryByRole('button', { name: 'Formatting' })).toBeNull();
-    expect(screen.queryByRole('toolbar', { name: 'Formatting' })).toBeNull();
+    const reply = await screen.findByRole('textbox', {
+      name: 'Write a reply…',
+    });
+    write(reply, 'See the docs');
+    select(reply, 8, 12);
+    fireEvent.click(screen.getByRole('button', { name: 'Link' }));
+    const address = screen.getByRole('textbox', { name: 'Link address' });
+    expect(document.activeElement).toBe(address);
+    fireEvent.change(address, { target: { value: 'acme.test/docs' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(screen.queryByRole('textbox', { name: 'Link address' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    await waitFor(() =>
+      expect(
+        calls.find(c => c.method === 'POST' && c.url.endsWith('messages/'))
+          ?.body
+      ).toMatchObject({ body: 'See the [docs](https://acme.test/docs)' })
+    );
   });
 
   it('sends a pasted three-line trace as a code block', async () => {
@@ -646,7 +684,6 @@ describe('Widget', () => {
     fireEvent.change(screen.getByLabelText('Subject (optional)'), {
       target: { value: 'Export broken' },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Formatting' }));
     fireEvent.keyDown(screen.getByRole('textbox', { name: 'What happened?' }), {
       key: 'k',
       metaKey: true,
@@ -760,6 +797,56 @@ describe('Widget', () => {
       )
     );
     expect(conversationPosts()).toHaveLength(1);
+  });
+
+  it('lets a file that failed to upload be removed from a sent single-form message', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: string) => {
+        const url = String(input);
+        if (url.endsWith('/attachments/')) {
+          return new Response('{}', { status: 413 });
+        }
+        const body = url.includes('widget/session')
+          ? session
+          : url.endsWith('widget/conversations/')
+            ? posted['widget/conversations/']
+            : posted['widget/conversations/c1/'];
+        return new Response(JSON.stringify(body));
+      })
+    );
+    render(
+      <Widget
+        api="/api/support"
+        inbox="support"
+        locale="en"
+        types={['lead']}
+        errors={() => []}
+      />
+    );
+    await act(async () => {});
+    fireEvent.click(screen.getByRole('button', { name: 'Open support' }));
+    await waitFor(() =>
+      expect(document.querySelector('.rt-input')).toBeTruthy()
+    );
+    const message = document.querySelector('.rt-input') as HTMLElement;
+    message.innerHTML = 'A quote, please';
+    fireEvent.input(message);
+    fireEvent.change(document.querySelector('input[type="file"]')!, {
+      target: { files: [new File(['x'], 'big.txt', { type: 'text/plain' })] },
+    });
+    const send = () =>
+      fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
+    send();
+    expect((await screen.findByRole('alert')).textContent).toMatch(
+      /attachments could not be uploaded/
+    );
+
+    const remove = screen.getByRole('button', { name: /^Remove/ });
+    expect(remove.matches(':disabled')).toBe(false);
+    fireEvent.click(remove);
+    send();
+    expect(await screen.findByText('Broken')).toBeTruthy();
   });
 
   it('opens a single-type widget with the message field focused', async () => {
@@ -925,11 +1012,17 @@ describe('Widget', () => {
   });
 
   it.each([
-    [true, 2],
-    [false, 0],
+    ['a desktop browser', true, {}, ['Attach file', 'Capture screenshot']],
+    ['a phone, which cannot capture', true, undefined, ['Attach file']],
+    ['an inbox without uploads', false, {}, []],
   ])(
-    'with uploads %s, a bug report offers %i upload controls',
-    async (uploads, count) => {
+    'offers a bug report the right upload controls in %s',
+    async (_, uploads, getDisplayMedia, offered) => {
+      vi.stubGlobal('navigator', {
+        ...navigator,
+        userAgent: navigator.userAgent,
+        mediaDevices: getDisplayMedia && { getDisplayMedia },
+      });
       mockApi({ 'widget/session': { ...session, uploads } });
       render(
         <Widget
@@ -943,8 +1036,12 @@ describe('Widget', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Open support' }));
       await screen.findByRole('textbox', { name: 'What happened?' });
       expect(
-        screen.queryAllByText(/^(Capture screenshot|Attach file)$/)
-      ).toHaveLength(count);
+        screen
+          .queryAllByRole('button', {
+            name: /^(Capture screenshot|Attach file)$/,
+          })
+          .map(button => button.getAttribute('aria-label'))
+      ).toEqual(offered);
     }
   );
 
@@ -1268,6 +1365,12 @@ describe('Widget', () => {
     box.innerHTML = 'See the pictures';
     fireEvent.input(box);
     fireEvent.submit(form);
+    expect(within(form).getByRole('status').textContent).toBe('Sending…');
+    expect(
+      within(form)
+        .getByRole('button', { name: 'Send message' })
+        .hasAttribute('disabled')
+    ).toBe(true);
     pick(1);
     expect(within(form).getAllByRole('img')).toHaveLength(MAX_ATTACHMENTS - 1);
   });
@@ -1347,7 +1450,7 @@ describe('Widget', () => {
     );
     expect(screen.queryByRole('alert')).toBe(null);
     expect(patches).toEqual([{ status: 'resolved' }, { status: 'resolved' }]);
-    expect(screen.getByRole('status').textContent).toBe('Resolved');
+    expect(document.querySelector('.strip')?.textContent).toBe('Resolved');
     expect(document.activeElement).toBe(
       screen.getByRole('textbox', { name: 'Write a reply…' })
     );
@@ -1913,14 +2016,36 @@ describe('home, messages and help', () => {
     ).toBeTruthy();
     expect(within(panel).queryByRole('searchbox')).toBeNull();
     expect(within(panel).queryByRole('button', { name: 'Help' })).toBeNull();
-    expect(
-      within(panel).getByText(
-        'Nothing yet. What you send us shows up here, with our replies.'
-      )
-    ).toBeTruthy();
+    expect(within(panel).queryByText('Recent messages')).toBeNull();
   });
 
-  it('lists the latest conversations, newest first, with a way to all of them', async () => {
+  it('greets under the inbox title with the reply promise, and keeps Close', async () => {
+    mockApi({
+      'widget/session': {
+        ...session,
+        inbox: {
+          title: { en: 'Harbor support' },
+          replyPromise: { en: 'We answer within a few hours.' },
+          privacyUrl: null,
+          bookingUrl: null,
+          qualify: null,
+        },
+      },
+    });
+    const panel = await opened();
+
+    await within(panel).findByText('Hi Ada, how can we help?');
+    expect(within(panel).getAllByText('Harbor support')).toHaveLength(1);
+    expect(
+      within(panel).getAllByText('We answer within a few hours.')
+    ).toHaveLength(1);
+    fireEvent.click(
+      within(panel).getByRole('button', { name: 'Close support' })
+    );
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('lists the two latest conversations, newest first, with a way to all of them', async () => {
     mockApi({
       'widget/session': {
         ...session,
@@ -1933,6 +2058,12 @@ describe('home, messages and help', () => {
             kind: 'chat',
             unread: true,
             lastMessageAt: '2026-01-02T00:00:00.000Z',
+          },
+          {
+            ...ownThread,
+            id: 'c3',
+            subject: 'An older one',
+            lastMessageAt: '2020-01-01T00:00:00.000Z',
           },
         ],
       },
@@ -2067,6 +2198,485 @@ describe('home, messages and help', () => {
     fireEvent.click(screen.getByRole('button', { name: '4 of 5' }));
     await screen.findByText('Thanks for your feedback.');
     expect(ratings).toEqual([{ score: 4, comment: '' }]);
+  });
+
+  describe('in a conversation', () => {
+    const said = (
+      id: string,
+      own: boolean,
+      body: string,
+      createdAt: string,
+      name = own ? 'Ada' : 'Rowan'
+    ) => ({
+      id,
+      author: own ? 'contact' : 'agent',
+      name,
+      own,
+      body,
+      createdAt,
+    });
+    const openThread = async (width?: { inline: boolean }) => {
+      mockApi({
+        'widget/session': { ...session, conversations: [ownThread] },
+        'widget/conversations/c1/': {
+          conversation: ownThread,
+          messages: [
+            said('m1', true, 'The export is **empty**', '2026-01-01T10:00:00Z'),
+            said('m2', true, 'Export of May, that is', '2026-01-01T10:01:00Z'),
+            said(
+              'm3',
+              false,
+              'Which [guide](https://docs.test/a)?',
+              '2026-01-01T10:02:00Z'
+            ),
+            said(
+              'm4',
+              false,
+              'A new export is out (v1.2)',
+              '2026-01-02T10:00:00Z'
+            ),
+          ],
+          attachments: [{ id: 'f1', messageId: 'm2', filename: 'may.csv' }],
+        },
+      });
+      render(
+        <Widget
+          api="/api/support"
+          inbox="support"
+          locale="en"
+          errors={() => []}
+          {...width}
+        />
+      );
+      if (!width) {
+        fireEvent.click(screen.getByRole('button', { name: 'Open support' }));
+        fireEvent.click(
+          await screen.findByRole('button', { name: /^Messages/ })
+        );
+      }
+      fireEvent.click(await screen.findByText('Export broken'));
+      await screen.findByText('Export of May, that is');
+    };
+    const menuItem = (name: string) => {
+      fireEvent.click(screen.getByRole('button', { name: 'More options' }));
+      return screen.queryByRole('button', { name });
+    };
+
+    it('keeps the header to one row, without the reply promise', async () => {
+      const promise = 'Angelo answers you';
+      await openThread();
+      const head = document.querySelector('.head') as HTMLElement;
+      expect(head.textContent).toContain(ownThread.reference);
+      expect(head.textContent).not.toContain(promise);
+      fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+      expect(head.textContent).toContain(promise);
+    });
+
+    it('says who wrote and when once, outside the bubble, under messages sent together', async () => {
+      await openThread();
+      const rows = Array.from(document.querySelectorAll('.msg-row')).map(
+        row => row.querySelector(':scope > .msg-meta')?.textContent ?? null
+      );
+      expect(rows).toEqual([
+        null,
+        expect.stringMatching(/^You · /),
+        expect.stringMatching(/^Rowan · /),
+        expect.stringMatching(/^Rowan · /),
+      ]);
+      expect(document.querySelector('.msg .msg-meta')).toBeNull();
+      expect(document.querySelectorAll('.day')).toHaveLength(2);
+    });
+
+    it('searches the messages and file names, newest match first, and Escape ends only the search', async () => {
+      await openThread();
+      fireEvent.click(menuItem('Search conversation') as HTMLElement);
+      const field = screen.getByRole('searchbox', {
+        name: 'Search conversation',
+      });
+      expect(document.activeElement).toBe(field);
+      const hit = () => document.querySelector('[data-hit]')?.textContent;
+
+      fireEvent.change(field, { target: { value: 'EXPORT' } });
+      expect(screen.getByText('3 of 3')).toBeTruthy();
+      expect(hit()).toContain('A new export is out');
+      expect(
+        Array.from(document.querySelectorAll('mark')).map(m => m.textContent)
+      ).toEqual(['export', 'Export', 'export']);
+
+      fireEvent.keyDown(field, { key: 'Enter' });
+      expect(screen.getByText('2 of 3')).toBeTruthy();
+      expect(hit()).toContain('Export of May');
+      fireEvent.click(screen.getByRole('button', { name: 'Next match' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Next match' }));
+      expect(screen.getByText('1 of 3')).toBeTruthy();
+
+      fireEvent.change(field, { target: { value: 'may.csv' } });
+      expect(screen.getByText('1 of 1')).toBeTruthy();
+      fireEvent.change(field, { target: { value: 'is empty' } });
+      expect(
+        Array.from(document.querySelectorAll('[data-hit] mark')).map(
+          m => m.textContent
+        )
+      ).toEqual(['is ', 'empty']);
+      expect(document.querySelector('[data-hit] strong')?.textContent).toBe(
+        'empty'
+      );
+      fireEvent.change(field, { target: { value: '(v1.' } });
+      expect(hit()).toContain('A new export is out');
+      fireEvent.change(field, { target: { value: 'exp.rt' } });
+      expect(screen.getByText('No matches')).toBeTruthy();
+
+      fireEvent.keyDown(field, { key: 'Escape' });
+      expect(screen.queryByRole('searchbox')).toBeNull();
+      expect(document.querySelector('mark')).toBeNull();
+      expect(document.activeElement).toBe(
+        screen.getByRole('button', { name: 'More options' })
+      );
+    });
+
+    it('downloads the conversation as text, with links spelled out and files named', async () => {
+      const files: { name: string; blob: Blob }[] = [];
+      const create = vi
+        .spyOn(URL, 'createObjectURL')
+        .mockImplementation(blob => {
+          files.push({ name: '', blob: blob as Blob });
+          return 'blob:transcript';
+        });
+      const click = vi
+        .spyOn(HTMLAnchorElement.prototype, 'click')
+        .mockImplementation(function (this: HTMLAnchorElement) {
+          const file = files.at(-1);
+          if (file) file.name = this.download;
+        });
+      try {
+        await openThread();
+        fireEvent.click(menuItem('Download transcript') as HTMLElement);
+        await waitFor(() => expect(files[0]?.name).toMatch(/\.txt$/));
+        const text = await new Promise<string>(resolve => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result));
+          reader.readAsText(files[0]?.blob as Blob);
+        });
+        expect(files[0]?.name).toBe(`${ownThread.reference}.txt`);
+        expect(text).toContain(`${ownThread.reference} · Export broken`);
+        expect(text).toMatch(/Ada · .*2026.*\nThe export is empty\n/);
+        expect(text).toContain('Export of May, that is\n[may.csv]');
+        expect(text).toContain('Which guide (https://docs.test/a)?');
+      } finally {
+        create.mockRestore();
+        click.mockRestore();
+      }
+    });
+
+    it('grows the window for a conversation, and not on a page, where there is no window', async () => {
+      await openThread();
+      const panel = () => document.querySelector('.panel') as HTMLElement;
+      fireEvent.click(menuItem('Expand window') as HTMLElement);
+      expect(panel().hasAttribute('data-expanded')).toBe(true);
+      fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+      expect(panel().hasAttribute('data-expanded')).toBe(false);
+      fireEvent.click(await screen.findByText('Export broken'));
+      expect(panel().hasAttribute('data-expanded')).toBe(true);
+      fireEvent.click(menuItem('Shrink window') as HTMLElement);
+      expect(panel().hasAttribute('data-expanded')).toBe(false);
+
+      cleanup();
+      await openThread({ inline: true });
+      expect(menuItem('Expand window')).toBeNull();
+      expect(
+        screen.getByRole('button', { name: 'Download transcript' })
+      ).toBeTruthy();
+    });
+
+    it('closes the menu, not the panel, on Escape and on a click elsewhere', async () => {
+      await openThread();
+      const item = menuItem('Search conversation') as HTMLElement;
+      fireEvent.keyDown(item, { key: 'Escape' });
+      expect(
+        screen.queryByRole('button', { name: 'Search conversation' })
+      ).toBeNull();
+      expect(screen.getByRole('dialog')).toBeTruthy();
+      menuItem('Search conversation');
+      fireEvent.mouseDown(document.querySelector('.msgs') as HTMLElement);
+      expect(
+        screen.queryByRole('button', { name: 'Search conversation' })
+      ).toBeNull();
+    });
+  });
+
+  it('puts a picked emoji where the caret was, and neither Enter nor Escape in the picker reaches the message', async () => {
+    localStorage.removeItem('helpdesk-emoji');
+    const calls = mockApi({ 'widget/session': session, ...posted });
+    // jsdom has no editing commands; this one inserts at the selection.
+    document.execCommand = (command: string, _?: boolean, text?: string) => {
+      if (command !== 'insertText' || !text) return false;
+      document
+        .getSelection()
+        ?.getRangeAt(0)
+        .insertNode(document.createTextNode(text));
+      return true;
+    };
+    onTestFinished(() => {
+      Reflect.deleteProperty(document, 'execCommand');
+      localStorage.removeItem('helpdesk-emoji');
+    });
+    render(
+      <Widget
+        api="/api/support"
+        inbox="support"
+        locale="en"
+        errors={() => []}
+      />
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Open support' }));
+    fireEvent.click(
+      await screen.findByRole('button', { name: /^Send us a message/ })
+    );
+    const message = document.querySelector('.rt-input') as HTMLElement;
+    message.focus();
+    message.textContent = 'Great work';
+    fireEvent.input(message);
+    document.getSelection()?.collapse(message.firstChild, 5);
+    // jsdom moves the caret without the event a browser sends with it.
+    fireEvent(document, new Event('selectionchange'));
+
+    const button = screen.getByRole('button', { name: 'Add emoji' });
+    fireEvent.click(button);
+    const field = screen.getByRole('searchbox', { name: 'Search emoji' });
+    expect(document.activeElement).toBe(field);
+    fireEvent.change(field, { target: { value: 'nothing like it' } });
+    expect(screen.getByText('No matches')).toBeTruthy();
+    fireEvent.keyDown(field, { key: 'Enter' });
+    fireEvent.change(field, { target: { value: 'rocket' } });
+    // An event the picker let through would submit the form it sits in.
+    expect(fireEvent.keyDown(field, { key: 'Enter' })).toBe(false);
+    expect(message.textContent).toBe('Great🚀 work');
+    expect(document.activeElement).toBe(message);
+    expect(screen.queryByRole('searchbox')).toBeNull();
+
+    fireEvent.click(button);
+    const first = document.querySelector('.emoji-grid button');
+    expect(first?.textContent).toBe('🚀');
+    fireEvent.keyDown(screen.getByRole('searchbox'), { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(first);
+    fireEvent.keyDown(first as Element, { key: 'ArrowDown' });
+    expect(document.activeElement?.textContent).toBe('😀');
+    fireEvent.keyDown(document.activeElement as Element, { key: 'Escape' });
+    expect(screen.queryByRole('searchbox')).toBeNull();
+    expect(screen.getByRole('dialog')).toBeTruthy();
+    expect(calls.filter(c => c.url.endsWith('conversations/'))).toEqual([]);
+  });
+
+  describe('a link to a conversation', () => {
+    const id = '0d9c4a52-6f0e-4d57-9a55-0c2f6a1b7e11';
+    const linked = { ...ownThread, id, reference: 'DG-7' };
+    const thread = {
+      conversation: linked,
+      messages: [
+        {
+          id: 'm1',
+          author: 'contact',
+          name: 'Ada',
+          own: true,
+          body: 'The linked one',
+          createdAt: '2026-01-01T00:00:00.000Z',
+        },
+      ],
+      attachments: [],
+    };
+    const visit = (address: string) => {
+      history.replaceState(null, '', address);
+      onTestFinished(() => history.replaceState(null, '', '/'));
+    };
+    const show = (identityToken?: string) => (
+      <Widget
+        api="/api/support"
+        inbox="support"
+        locale="en"
+        identityToken={identityToken}
+        errors={() => []}
+      />
+    );
+    const denied = (agent?: { waiting: number; url: string }) =>
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (input: string) =>
+          String(input).includes(id)
+            ? new Response('{"error":"Not found"}', { status: 404 })
+            : new Response(JSON.stringify({ ...session, agent }))
+        )
+      );
+
+    it('is copied from the reference, without what else the address holds, and opens the conversation', async () => {
+      let clipboard = '';
+      vi.stubGlobal('navigator', {
+        ...navigator,
+        language: 'en',
+        clipboard: {
+          writeText: async (text: string) => {
+            clipboard = text;
+          },
+        },
+      });
+      // Not in the list: that holds the latest conversations only.
+      mockApi({
+        'widget/session': session,
+        [`widget/conversations/${id}/`]: thread,
+      });
+      visit(`/orders/7?token=secret&helpdesk=${id}#top`);
+      render(show());
+      expect(await screen.findByText('The linked one')).toBeTruthy();
+
+      fireEvent.click(await screen.findByRole('link', { name: 'DG-7' }));
+      expect(await screen.findByText('Link copied')).toBeTruthy();
+      expect(clipboard).toBe(`${location.origin}/orders/7?helpdesk=${id}`);
+    });
+
+    it('takes focus into the phone sheet before the conversation has loaded', async () => {
+      vi.stubGlobal('matchMedia', (query: string) => ({
+        matches: query === '(max-width: 480px)',
+        addEventListener() {},
+        removeEventListener() {},
+      }));
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(() => new Promise(() => {}))
+      );
+      visit(`/?helpdesk=${id}`);
+      render(show());
+      const sheet = await screen.findByRole('dialog');
+      expect(sheet.contains(document.activeElement)).toBe(true);
+      fireEvent.keyDown(document.activeElement as Element, {
+        key: 'Tab',
+        shiftKey: true,
+      });
+      expect(document.activeElement).toBe(
+        [...sheet.querySelectorAll('button')].at(-1)
+      );
+    });
+
+    it('lets its owner share a conversation the list no longer holds', async () => {
+      let shared = false;
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (input: string, init?: RequestInit) => {
+          if (!String(input).endsWith(`widget/conversations/${id}/`)) {
+            return new Response(JSON.stringify(session));
+          }
+          if (init?.method === 'PATCH') {
+            shared = JSON.parse(String(init.body)).sharedWithCompany;
+          }
+          return new Response(
+            JSON.stringify({
+              ...thread,
+              conversation: { ...linked, sharedWithCompany: shared },
+            })
+          );
+        })
+      );
+      visit(`/?helpdesk=${id}`);
+      render(show());
+      fireEvent.click(
+        await screen.findByRole('button', { name: 'More options' })
+      );
+      const control = () => screen.getByRole<HTMLInputElement>('switch');
+      expect(control().checked).toBe(false);
+      fireEvent.click(control());
+      await waitFor(() => expect(control().checked).toBe(true));
+      expect(shared).toBe(true);
+    });
+
+    it('drops a transcript still loading when another person signs in', async () => {
+      const saved = vi
+        .spyOn(URL, 'createObjectURL')
+        .mockReturnValue('blob:transcript');
+      const click = vi
+        .spyOn(HTMLAnchorElement.prototype, 'click')
+        .mockImplementation(() => {});
+      onTestFinished(() => {
+        saved.mockRestore();
+        click.mockRestore();
+      });
+      let hold = false;
+      let release = () => {};
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (input: string) => {
+          if (!String(input).includes(id)) {
+            return new Response(JSON.stringify(session));
+          }
+          if (hold) {
+            hold = false;
+            await new Promise<void>(resolve => {
+              release = resolve;
+            });
+          }
+          return new Response(JSON.stringify(thread));
+        })
+      );
+      const as = (sub: string) => show(`x.${btoa(JSON.stringify({ sub }))}.x`);
+      visit(`/?helpdesk=${id}`);
+      const { rerender } = render(as('ada'));
+      const download = async () => {
+        const item = { name: 'Download transcript' };
+        if (!screen.queryByRole('button', item)) {
+          fireEvent.click(
+            await screen.findByRole('button', { name: 'More options' })
+          );
+        }
+        fireEvent.click(screen.getByRole('button', item));
+      };
+      await screen.findByText('The linked one');
+      hold = true;
+      await download();
+      rerender(as('bea'));
+      await act(async () => release());
+      expect(saved).not.toHaveBeenCalled();
+
+      await screen.findByText('The linked one');
+      await download();
+      await waitFor(() => expect(saved).toHaveBeenCalledTimes(1));
+    });
+
+    it('leaves the widget closed for an address that names no conversation', () => {
+      mockApi({ 'widget/session': session });
+      visit('/?helpdesk=open');
+      render(show());
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+
+    it('stays open for a customer whose sign-in arrives after the page', async () => {
+      mockApi({
+        'widget/session': { ...session, conversations: [linked] },
+        [`widget/conversations/${id}/`]: thread,
+      });
+      visit(`/?helpdesk=${id}`);
+      const { rerender } = render(show());
+      rerender(show(`x.${btoa('{"sub":"ada"}')}.x`));
+      expect(await screen.findByText('The linked one')).toBeTruthy();
+    });
+
+    it('says so when the account may not read it, and sends an agent to the inbox', async () => {
+      denied();
+      visit(`/?helpdesk=${id}`);
+      render(show());
+      expect(
+        await screen.findByText(
+          'This conversation is not available to this account.'
+        )
+      ).toBeTruthy();
+      expect(screen.queryByRole('button', { name: 'More options' })).toBeNull();
+      expect(screen.queryByRole('link', { name: 'Open inbox' })).toBeNull();
+
+      cleanup();
+      denied({ waiting: 0, url: 'https://app.test/helpdesk/conversations/' });
+      render(show());
+      expect(
+        (await screen.findByRole('link', { name: 'Open inbox' })).getAttribute(
+          'href'
+        )
+      ).toBe(`https://app.test/helpdesk/conversations/${id}/`);
+    });
   });
 
   it('shows each file under its message, and the opening message’s uploads under it', async () => {

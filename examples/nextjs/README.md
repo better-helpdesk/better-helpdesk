@@ -35,7 +35,9 @@ nothing once the database has handed out a reference.
    too; close it and carry on.
 3. Open HRB-1000 as Rowan. The company card shows Brightline's plan and usage,
    which `resolveContext` in `lib/helpdesk.ts` returns.
-4. Look at the rows behind the inbox, in your own database:
+4. As Nadia, attach a file or paste a screenshot into a message, then open it as
+   Rowan. The files are in `examples/nextjs/.uploads/`.
+5. Look at the rows behind the inbox, in your own database:
 
    ```sh
    psql postgres://postgres@localhost:5432/helpdesk_demo -c \
@@ -72,13 +74,16 @@ rather than a blocked merge.
 Next.js 15 cannot drive the TypeScript 7 compiler, so that leg of the matrix
 installs TypeScript 6 over this app's own devDependency.
 
-## Three things it deliberately gets wrong
+## Four things it deliberately gets wrong
 
 - **Identity is a cookie.** `lib/helpdesk.ts` hands anyone who sets
   `demo-role=agent` the whole inbox. The module refuses to load under
   `NODE_ENV=production` unless `DEMO_UNSAFE_AUTH=1` says you meant it.
-- **No storage, no mail, no jobs.** Attachments, outbound email and scheduled
-  work are all optional in `HelpdeskConfig` and all left out.
+- **Attachments go to a folder.** Under `next dev`, `lib/storage.ts` keeps them
+  in `.uploads/`, which git ignores. A production build has no storage at all;
+  give it a bucket with one of the [adapters](../adapters).
+- **No mail, no jobs.** Outbound email and scheduled work are optional in
+  `HelpdeskConfig` and left out.
 - **`DEMO_URL` must match the origin you browse.** The handler refuses
   cross-origin mutations by comparing against `adminUrl`, so a mismatch turns
   every reply into a 403.

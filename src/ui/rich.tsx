@@ -12,7 +12,8 @@ import { createElement, Fragment, type ReactNode } from 'react';
 
 export type Inline =
   | { type: 'text'; text: string }
-  | { type: 'strong' | 'em' | 'u'; children: Inline[] }
+  // `mark` comes from a search, never from the text.
+  | { type: 'strong' | 'em' | 'u' | 'mark'; children: Inline[] }
   | { type: 'link'; href: string; children: Inline[] };
 
 export type Block =
@@ -32,6 +33,10 @@ const FENCE = /^\s*(`{3,})[^`]*$/;
 // thousand unclosed `**`) from making each scan quadratic.
 const INLINE =
   /\[([^\]\n]{1,500})\]\(([^)\s]{1,2000})\)|\*\*(?=\S)([\s\S]{1,1000}?)(?<=\S)\*\*|\+\+(?=\S)([\s\S]{1,1000}?)(?<=\S)\+\+|(?<![\p{L}\p{N}_])_(?=\S)([\s\S]{1,1000}?)(?<=\S)_(?![\p{L}\p{N}_])|(https?:\/\/[^\s<>()]{0,2000}[^\s<>().,;:!?'"])/u;
+
+/** The first `max` characters, or one fewer where that would keep half an emoji. */
+export const clip = (text: string, max: number) =>
+  text.slice(0, max).replace(/[\uD800-\uDBFF]$/, '');
 
 /** `[label](url)` becomes `label (url)`, so the target shows wherever only labels do. */
 export function unlabelLinks(text: string) {
@@ -185,10 +190,47 @@ type Options = {
   reference?: (reference: string) => ReactNode;
   /** Inside a link, where another link cannot go. */
   linked?: boolean;
+  /** Global; what it matches is marked. */
+  find?: RegExp;
 };
 
 // A conversation reference such as ACME-1042, wherever it is written.
 const REFERENCE = /\b[A-Z]{2,}-\d{4,}\b/g;
+
+/** What a search for `query` finds, taken literally and in either case; null for a blank one. */
+export function findPattern(query: string) {
+  const literal = query.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return literal ? new RegExp(literal, 'gi') : null;
+}
+
+/** One line with what `find` matches in `mark` nodes, also where formatting splits a match. */
+function marked(nodes: Inline[], find: RegExp): Inline[] {
+  const hits = [...inlineText(nodes).matchAll(find)].map(match => ({
+    from: match.index,
+    to: match.index + match[0].length,
+  }));
+  let start = 0;
+  const split = (node: Inline): Inline[] => {
+    if (node.type !== 'text') {
+      return [{ ...node, children: node.children.flatMap(split) }];
+    }
+    const part = (from: number, to: number): Inline[] =>
+      from < to ? [{ type: 'text', text: node.text.slice(from, to) }] : [];
+    const out: Inline[] = [];
+    let last = 0;
+    for (const hit of hits) {
+      const from = Math.max(hit.from - start, 0);
+      const to = Math.min(hit.to - start, node.text.length);
+      if (from >= to) continue;
+      out.push(...part(last, from), { type: 'mark', children: part(from, to) });
+      last = to;
+    }
+    out.push(...part(last, node.text.length));
+    start += node.text.length;
+    return out;
+  };
+  return nodes.flatMap(split);
+}
 
 function withReferences(value: string, o: Options): ReactNode {
   if (!o.reference || o.linked) return value;
@@ -227,6 +269,9 @@ function inline(nodes: Inline[], o: Options): ReactNode {
   );
 }
 
+const line = (nodes: Inline[], o: Options) =>
+  inline(o.find ? marked(nodes, o.find) : nodes, o);
+
 /** The parts with `breaks` line breaks between each. */
 function joined(parts: ReactNode[], breaks: number) {
   const out: ReactNode[] = [];
@@ -239,7 +284,7 @@ function joined(parts: ReactNode[], breaks: number) {
 
 const lines = (rows: Inline[][], o: Options) =>
   joined(
-    rows.map(row => inline(row, o)),
+    rows.map(row => line(row, o)),
     1
   );
 
@@ -264,17 +309,22 @@ function compactBlock(block: Block, o: Options) {
   );
 }
 
-function block(b: Block, o: Options, code?: (text: string) => ReactNode) {
+type RenderCode = (text: string, shown: ReactNode) => ReactNode;
+
+function block(b: Block, o: Options, code?: RenderCode) {
   if (b.type === 'pre') {
+    const shown = o.find
+      ? line([{ type: 'text', text: b.text }], { hosts: false, find: o.find })
+      : b.text;
     return code
-      ? code(b.text)
-      : createElement('pre', null, createElement('code', null, b.text));
+      ? code(b.text, shown)
+      : createElement('pre', null, createElement('code', null, shown));
   }
   if (b.type === 'p') return createElement('p', null, lines(b.lines, o));
   return createElement(
     b.type,
     b.type === 'ol' && b.start !== 1 ? { start: b.start } : null,
-    ...b.items.map(item => createElement('li', null, inline(item, o)))
+    ...b.items.map(item => createElement('li', null, line(item, o)))
   );
 }
 
@@ -283,7 +333,8 @@ function block(b: Block, o: Options, code?: (text: string) => ReactNode) {
  * lines), for places that already sit inside a paragraph, such as email.
  * `hosts` shows where each labelled link goes, for text someone else wrote.
  * `code` renders a code block, so a client UI can add its copy button; this
- * module also loads on the server, where hooks do not exist.
+ * module also loads on the server, where hooks do not exist. It gets the code
+ * and, to show, the same with what `find` matches marked.
  * `reference` renders each conversation reference (ACME-1042) outside links
  * and code, so the agent UI can link it to a search.
  */
@@ -293,14 +344,16 @@ export function RichText({
   hosts = false,
   code,
   reference,
+  find,
 }: {
   text: string;
   compact?: boolean;
   hosts?: boolean;
-  code?: (text: string) => ReactNode;
+  code?: RenderCode;
   reference?: (reference: string) => ReactNode;
+  find?: RegExp;
 }) {
-  const o = { hosts, reference };
+  const o = { hosts, reference, find };
   const blocks = parseRich(text);
   if (compact)
     return joined(

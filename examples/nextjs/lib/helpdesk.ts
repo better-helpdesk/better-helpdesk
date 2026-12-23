@@ -9,6 +9,7 @@ import {
 import pg from 'pg';
 
 import { type DemoRole, ROLE_COOKIE, roleFromCookie } from './role';
+import { storage } from './storage';
 
 /**
  * Anyone who sets a cookie becomes an agent here, which is the point of a demo
@@ -245,6 +246,8 @@ export const helpdesk = buildHelpdesk({
     const role = roleFromCookie(cookie?.[1]);
     return role === 'visitor' ? null : IDENTITIES[role];
   },
+  // A folder on this machine, so only while developing.
+  storage: process.env.NODE_ENV === 'production' ? undefined : storage,
   // No mail server in a demo: the terminal is the inbox.
   email: {
     send: async message => {

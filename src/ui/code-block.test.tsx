@@ -30,6 +30,37 @@ const clickCopy = async () => {
 };
 
 describe('CodeBlock', () => {
+  it('marks what a search finds in it, and still copies the code as written', async () => {
+    let clipboard = '';
+    vi.stubGlobal('navigator', {
+      ...navigator,
+      clipboard: {
+        writeText: async (text: string) => {
+          clipboard = text;
+        },
+      },
+    });
+    const { container } = render(
+      <RichText
+        text={'```\nexport A=1\nexport B=2\n```'}
+        find={/export/gi}
+        code={(text, shown) => (
+          <CodeBlock text={text} t={t}>
+            {shown}
+          </CodeBlock>
+        )}
+      />
+    );
+    expect(
+      Array.from(container.querySelectorAll('pre mark')).map(m => m.textContent)
+    ).toEqual(['export', 'export']);
+    expect(container.querySelector('pre')?.textContent).toBe(
+      'export A=1\nexport B=2'
+    );
+    await clickCopy();
+    expect(clipboard).toBe('export A=1\nexport B=2');
+  });
+
   it('shows hostile code as inert text inside a message', () => {
     const { container } = render(
       <RichText
