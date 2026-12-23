@@ -97,7 +97,7 @@ export const helpdesk = buildHelpdesk({
     priorities: {
       type: 'string[]',
       default: "['low', 'normal', 'high', 'urgent']",
-      description: <>The priorities, lowest first; what agents pick from, what the SLA policy and <code>priorityLabels</code> are keyed by, and what AI triage chooses between. The two highest are shown in colour and make the inbox's High and urgent switch. A new conversation starts at <code>normal</code> when the list has it, else at the lowest, unless its inbox sets <code>defaultPriority</code>. Every priority named elsewhere in the config must be in the list, or <code>buildHelpdesk</code> throws. Changing the list on an existing install leaves old conversations with their old words, shown as they are and sorted below the configured ones.</>,
+      description: <>The priorities, lowest first; what agents pick from, what the SLA policy and <code>priorityLabels</code> are keyed by, and what AI triage chooses between. The two highest are shown in colour and are what the inbox's High & urgent view shows. A new conversation starts at <code>normal</code> when the list has it, else at the lowest, unless its inbox sets <code>defaultPriority</code>. Every priority named elsewhere in the config must be in the list, or <code>buildHelpdesk</code> throws. Changing the list on an existing install leaves old conversations with their old words, shown as they are and sorted below the configured ones.</>,
     },
     retentionDays: {
       type: 'number',

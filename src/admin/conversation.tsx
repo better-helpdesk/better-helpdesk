@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 
 import type { HostLink } from '../config';
 import { useResource } from '../ui/api';
@@ -29,10 +29,13 @@ import {
   Property,
   paths,
   RatingChip,
+  Section,
   Select,
   Skeleton,
   StaleNotice,
   Svg,
+  setAsideOn,
+  useAsideOn,
   useKeysOn,
   useQueueOn,
   useShortcuts,
@@ -164,24 +167,14 @@ function writeUnsent(key: string, unsent: Unsent) {
   } catch {}
 }
 
-const ASIDE_KEY = 'helpdesk.aside';
-
-function readAside(): boolean | null {
-  try {
-    const stored = localStorage.getItem(ASIDE_KEY);
-    return stored === 'open' ? true : stored === 'closed' ? false : null;
-  } catch {
-    return null;
-  }
-}
-
-function writeAside(open: boolean) {
-  try {
-    localStorage.setItem(ASIDE_KEY, open ? 'open' : 'closed');
-  } catch {}
-}
-
-export function ConversationView({ id }: { id: string }) {
+export function ConversationView({
+  id,
+  narrow,
+}: {
+  id: string;
+  /** Too narrow for the details beside the thread; they cover it when asked for. */
+  narrow: boolean;
+}) {
   const {
     api,
     apiBase,
@@ -300,6 +293,10 @@ export function ConversationView({ id }: { id: string }) {
       .catch(() => setError('action'))
       .finally(() => acting.current.delete(field));
   };
+  const resolve = () =>
+    act({ status: 'resolved' }, () =>
+      t('admin.resolvedToast', { reference: loaded?.reference ?? '' })
+    );
   const keysOn = useKeysOn();
   const compose = (note: boolean) => {
     setInternal(note);
@@ -310,11 +307,7 @@ export function ConversationView({ id }: { id: string }) {
       ? { s: queueOn ? advance : undefined }
       : loaded
         ? {
-            e: () =>
-              loaded.status !== 'resolved' &&
-              act({ status: 'resolved' }, () =>
-                t('admin.resolvedToast', { reference: loaded.reference })
-              ),
+            e: () => loaded.status !== 'resolved' && resolve(),
             a: () =>
               loaded.assigneeId !== me.agent.id &&
               act({ assigneeId: me.agent.id }, () => t('admin.assignedToYou')),
@@ -324,7 +317,9 @@ export function ConversationView({ id }: { id: string }) {
           }
         : {}
   );
-  const [aside, setAside] = useState(readAside);
+  const asideOn = useAsideOn();
+  const [covering, setCovering] = useState(false);
+  const aside = narrow ? covering : asideOn;
   const [merging, setMerging] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -333,29 +328,17 @@ export function ConversationView({ id }: { id: string }) {
   }, []);
   const asideToggle = useRef<HTMLButtonElement>(null);
   const asideId = useId();
-  const shown = !!detail.data;
-  useLayoutEffect(() => {
-    if (shown && aside === null && root.current)
-      setAside(root.current.clientWidth >= 900);
-  }, [shown, aside]);
   const toggleAside = () => {
-    const open = !aside;
-    setAside(open);
-    writeAside(open);
-    if (!open) asideToggle.current?.focus();
+    if (narrow) setCovering(!aside);
+    else setAsideOn(!aside);
+    if (aside) asideToggle.current?.focus();
   };
 
   const data = detail.data;
   if (detail.error && !data)
     return <LoadError t={t} onRetry={detail.refresh} />;
   if (!data)
-    return (
-      <Skeleton
-        kind="thread"
-        aside={aside !== false}
-        label={t('admin.loading')}
-      />
-    );
+    return <Skeleton kind="thread" aside={aside} label={t('admin.loading')} />;
   const c = data.conversation;
 
   const send = async (resolve: boolean) => {
@@ -616,21 +599,25 @@ export function ConversationView({ id }: { id: string }) {
 
   return (
     // A file dropped anywhere on the conversation is attached; Attach file is the keyboard's way.
-    <div className="sa" ref={root} data-dropping={drop.dropping} {...drop.zone}>
-      <div className="sa-page-head sa-convo-head">
-        <a
-          className="sa-btn sa-back"
-          href={href({ ...route, conversation: '' })}
-          onClick={e => {
-            e.preventDefault();
-            navigate({ ...route, conversation: '' });
-          }}>
-          <Svg d={paths.back} />
-          {t('admin.inbox')}
-        </a>
+    <div
+      className="sa-convo"
+      ref={root}
+      data-narrow={narrow || undefined}
+      data-dropping={drop.dropping}
+      {...drop.zone}>
+      <header className="sa-convo-head">
         <div className="sa-convo-title">
+          <a
+            className="sa-btn sa-ghost sa-icon sa-back"
+            href={href({ ...route, conversation: '' })}
+            aria-label={t('admin.inbox')}
+            onClick={e => {
+              e.preventDefault();
+              navigate({ ...route, conversation: '' });
+            }}>
+            <Svg d={paths.back} />
+          </a>
           <h2>
-            <span className="num sa-muted">{c.reference}</span>
             <TitleEditor
               value={c.subject ?? ''}
               fallback={t(`agentType.${c.type}`)}
@@ -638,40 +625,6 @@ export function ConversationView({ id }: { id: string }) {
               onSave={subject => patch({ subject })}
             />
           </h2>
-          {data.viewers.length > 0 && (
-            <p className="sa-fine sa-viewing">
-              <span className="sa-viewers">
-                {data.viewers.map(v => (
-                  <Avatar key={v.id} name={v.name} agent />
-                ))}
-              </span>
-              {viewingLine(t, data.viewers)}
-            </p>
-          )}
-          {c.title && c.customerSubject && c.customerSubject !== c.title && (
-            <p className="sa-fine">
-              {t('admin.customerSees', { subject: c.customerSubject })}
-            </p>
-          )}
-          <TagsEditor
-            value={c.tags}
-            readOnly={readOnly}
-            onSave={tags => patch({ tags })}
-          />
-          {mergedInto && (
-            <p className="sa-fine" role="status">
-              <a
-                href={href({ conversation: mergedInto.id })}
-                onClick={e => {
-                  e.preventDefault();
-                  navigate({ conversation: mergedInto.id });
-                }}>
-                {t('admin.mergedInto', { reference: mergedInto.reference })}
-              </a>
-            </p>
-          )}
-        </div>
-        <div className="sa-convo-actions">
           {queueOn && position >= 0 && (
             <span className="sa-queue">
               <span className="sa-muted">
@@ -690,100 +643,46 @@ export function ConversationView({ id }: { id: string }) {
             </span>
           )}
           {!c.mergedIntoId && !readOnly && (
-            <button
-              type="button"
-              className="sa-btn"
-              onClick={() => setMerging(true)}>
-              {t('admin.mergeInto')}
-            </button>
+            <Menu
+              label={t('widget.more')}
+              className="sa-btn sa-ghost sa-icon"
+              button={<Svg d={paths.more} />}>
+              {close => (
+                <button
+                  type="button"
+                  className="sa-btn sa-ghost"
+                  onClick={() => {
+                    close();
+                    setMerging(true);
+                  }}>
+                  {t('admin.mergeInto')}
+                </button>
+              )}
+            </Menu>
           )}
           <button
             ref={asideToggle}
             type="button"
-            className="sa-btn sa-aside-toggle"
-            aria-expanded={!!aside}
+            className="sa-btn sa-ghost sa-icon"
+            aria-label={t(aside ? 'admin.hideDetails' : 'admin.showDetails')}
+            title={t(aside ? 'admin.hideDetails' : 'admin.showDetails')}
+            aria-expanded={aside}
             aria-controls={asideId}
             onClick={toggleAside}>
             <Svg d={paths.panel} />
-            {t(aside ? 'admin.hideDetails' : 'admin.showDetails')}
           </button>
         </div>
-      </div>
-      <div className="sa-split">
-        <div className="sa">
-          {readOnly ? (
-            <dl
-              className="sa-toolbar sa-fields sa-props"
-              aria-label={t('admin.properties')}>
-              {(
-                [
-                  [
-                    t('admin.assignee'),
-                    c.assigneeId
-                      ? agentLabel(c.assigneeId)
-                      : t('admin.unassigned'),
-                  ],
-                  [t('admin.status'), t(`agentStatus.${c.status}`)],
-                  ...(c.snoozedUntil
-                    ? [
-                        [
-                          t('admin.snooze'),
-                          formatSnooze(c.snoozedUntil, locale),
-                        ],
-                      ]
-                    : []),
-                  [t('admin.priority'), priorityName(c.priority)],
-                  ...(me.tiers.length > 0
-                    ? [[t('admin.tier'), c.tier ?? t('admin.noTier')]]
-                    : []),
-                  [t('admin.type'), t(`agentType.${c.type}`)],
-                  [t('admin.inboxLabel'), inboxName(c.inbox)],
-                  [t('admin.channel'), t(`channel.${c.channel}`)],
-                ] as [string, string][]
-              ).map(([label, value]) => (
-                <Property key={label} label={label}>
-                  <span className="sa-fine">{value}</span>
-                </Property>
-              ))}
-              {c.rating && (
-                <RatingChip
-                  t={t}
-                  rating={c.rating}
-                  score={c.ratingScore}
-                  comment={c.ratingComment}
-                />
-              )}
-            </dl>
-          ) : (
-            <fieldset
-              className="sa-toolbar sa-fields sa-props"
-              aria-label={t('admin.properties')}>
-              <Property label={t('admin.assignee')}>
-                <Select
-                  labelled
-                  label={t('admin.assignee')}
-                  value={c.assigneeId ?? ''}
-                  options={['', ...(agents.data?.agents.map(a => a.id) ?? [])]}
-                  render={id => {
-                    const agent = agents.data?.agents.find(a => a.id === id);
-                    return agent
-                      ? (agent.name ?? agent.email ?? id)
-                      : t('admin.unassigned');
-                  }}
-                  onChange={v => patch({ assigneeId: v || null })}
-                />
-              </Property>
-              <Property label={t('admin.status')}>
-                <Select
-                  labelled
-                  label={t('admin.status')}
-                  value={c.status}
-                  options={me.statuses}
-                  render={s => t(`agentStatus.${s}`)}
-                  onChange={v => patch({ status: v })}
-                />
-              </Property>
-              {/* An action more than a property: its own text says what it is. */}
+        <div className="sa-convo-sub">
+          <p className="sa-fine">
+            <span className="num">{c.reference}</span>
+            {data.contact &&
+              ` · ${data.contact.name ?? data.contact.email ?? ''}`}
+            {c.title && c.customerSubject && c.customerSubject !== c.title && (
+              <> · {t('admin.customerSees', { subject: c.customerSubject })}</>
+            )}
+          </p>
+          {!readOnly && (
+            <div className="sa-convo-actions">
               <SnoozeControl
                 until={c.snoozedUntil ?? null}
                 onSave={async snoozedUntil => {
@@ -794,94 +693,66 @@ export function ConversationView({ id }: { id: string }) {
                   await detail.refresh();
                 }}
               />
-              <Property label={t('admin.priority')}>
-                <Select
-                  labelled
-                  label={t('admin.priority')}
-                  value={c.priority}
-                  options={me.priorities}
-                  render={priorityName}
-                  onChange={v => patch({ priority: v })}
-                />
-              </Property>
-              {me.tiers.length > 0 && (
-                <Property label={t('admin.tier')}>
-                  <Select
-                    labelled
-                    label={t('admin.tier')}
-                    value={c.tier ?? ''}
-                    options={['', ...me.tiers]}
-                    render={v => v || t('admin.noTier')}
-                    onChange={v => patch({ tier: v || null })}
-                  />
-                </Property>
+              {c.assigneeId !== me.agent.id && (
+                <button
+                  type="button"
+                  className="sa-btn"
+                  aria-keyshortcuts={keysOn ? 'A' : undefined}
+                  onClick={() =>
+                    act({ assigneeId: me.agent.id }, () =>
+                      t('admin.assignedToYou')
+                    )
+                  }>
+                  {t('admin.keyAssign')}
+                </button>
               )}
-              <Property label={t('admin.type')}>
-                <Select
-                  labelled
-                  label={t('admin.type')}
-                  value={c.type}
-                  options={me.types}
-                  render={v => t(`agentType.${v}`)}
-                  onChange={v => patch({ type: v })}
-                />
-              </Property>
-              <Property label={t('admin.inboxLabel')}>
-                <Select
-                  labelled
-                  label={t('admin.inboxLabel')}
-                  value={c.inbox}
-                  options={me.inboxes}
-                  render={inboxName}
-                  onChange={v => patch({ inbox: v })}
-                />
-              </Property>
-              <Property label={t('admin.channel')}>
-                <span className="sa-fine">{t(`channel.${c.channel}`)}</span>
-              </Property>
-              {c.rating && (
-                <RatingChip
-                  t={t}
-                  rating={c.rating}
-                  score={c.ratingScore}
-                  comment={c.ratingComment}
-                />
+              {c.status === 'resolved' ? (
+                <button
+                  type="button"
+                  className="sa-btn"
+                  onClick={() =>
+                    act({ status: 'open' }, () => t('admin.saved'))
+                  }>
+                  {t('admin.reopen')}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="sa-btn"
+                  aria-keyshortcuts={keysOn ? 'E' : undefined}
+                  onClick={resolve}>
+                  <Svg d={paths.check} />
+                  {t('admin.keyResolve')}
+                </button>
               )}
-            </fieldset>
+            </div>
           )}
-          {(c.respondBy || c.resolveBy || c.replyBy) &&
-            c.status !== 'resolved' && (
-              <p className="sa-sla">
-                {c.respondBy && !c.firstRespondedAt && (
-                  <span>
-                    <span className="sa-eyebrow">{t('admin.respondBy')}</span>
-                    <DueChip t={t} locale={locale} dueAt={c.respondBy} />
-                  </span>
-                )}
-                {c.replyBy && (
-                  <span>
-                    <span className="sa-eyebrow">{t('admin.replyBy')}</span>
-                    <DueChip t={t} locale={locale} dueAt={c.replyBy} />
-                  </span>
-                )}
-                {c.resolveBy && (
-                  <span>
-                    <span className="sa-eyebrow">{t('admin.resolveBy')}</span>
-                    {c.slaPausedAt ? (
-                      <span className="sa-pill" data-tone="muted">
-                        {formatSnooze(c.resolveBy, locale)}
-                      </span>
-                    ) : (
-                      <DueChip t={t} locale={locale} dueAt={c.resolveBy} />
-                    )}
-                  </span>
-                )}
-                {c.slaPausedAt && (
-                  <span className="sa-fine">{t('admin.slaPaused')}</span>
-                )}
-              </p>
-            )}
-
+        </div>
+        {data.viewers.length > 0 && (
+          <p className="sa-fine sa-viewing">
+            <span className="sa-viewers">
+              {data.viewers.map(v => (
+                <Avatar key={v.id} name={v.name} agent />
+              ))}
+            </span>
+            {viewingLine(t, data.viewers)}
+          </p>
+        )}
+        {mergedInto && (
+          <p className="sa-fine" role="status">
+            <a
+              href={href({ conversation: mergedInto.id })}
+              onClick={e => {
+                e.preventDefault();
+                navigate({ conversation: mergedInto.id });
+              }}>
+              {t('admin.mergedInto', { reference: mergedInto.reference })}
+            </a>
+          </p>
+        )}
+      </header>
+      <div className="sa-convo-body">
+        <div className="sa-scroll">
           <div className="sa-thread">
             {timeline.map(item => {
               if ('event' in item) {
@@ -976,619 +847,760 @@ export function ConversationView({ id }: { id: string }) {
               </p>
             )}
           </div>
+        </div>
 
-          {showSuggestion && (
-            <div className="sa-suggest">
-              <Svg d={paths.sparkle} />
-              <span className="sa-grow">
-                <span>
-                  <strong>{t('admin.suggested')}:</strong>{' '}
-                  {suggestionChanges.join(' · ')}
-                </span>
-                {suggestion.summary && (
-                  <span className="sa-fine sa-clamp">{suggestion.summary}</span>
-                )}
-                {suggestion.duplicates && suggestion.duplicates.length > 0 && (
-                  <span className="sa-fine">
-                    {' '}
-                    {t('admin.duplicates')}:{' '}
-                    {suggestion.duplicates.map(d => (
-                      <a
-                        key={d.conversationId}
-                        href={href({ conversation: d.conversationId })}
-                        title={d.reason}
-                        onClick={e => {
-                          e.preventDefault();
-                          navigate({ conversation: d.conversationId });
-                        }}>
-                        {d.reference}{' '}
-                      </a>
-                    ))}
-                  </span>
-                )}
+        {showSuggestion && (
+          <div className="sa-suggest">
+            <Svg d={paths.sparkle} />
+            <span className="sa-grow">
+              <span>
+                <strong>{t('admin.suggested')}:</strong>{' '}
+                {suggestionChanges.join(' · ')}
               </span>
-              {!readOnly && (
+              {suggestion.summary && (
+                <span className="sa-fine sa-clamp">{suggestion.summary}</span>
+              )}
+              {suggestion.duplicates && suggestion.duplicates.length > 0 && (
+                <span className="sa-fine">
+                  {' '}
+                  {t('admin.duplicates')}:{' '}
+                  {suggestion.duplicates.map(d => (
+                    <a
+                      key={d.conversationId}
+                      href={href({ conversation: d.conversationId })}
+                      title={d.reason}
+                      onClick={e => {
+                        e.preventDefault();
+                        navigate({ conversation: d.conversationId });
+                      }}>
+                      {d.reference}{' '}
+                    </a>
+                  ))}
+                </span>
+              )}
+            </span>
+            {!readOnly && (
+              <>
+                <button
+                  type="button"
+                  className="sa-btn"
+                  onClick={async () => {
+                    await api(`agent/conversations/${id}/suggestion`, {
+                      body: { action: 'accept' },
+                    });
+                    await detail.refresh();
+                  }}>
+                  {t('admin.accept')}
+                </button>
+                <button
+                  type="button"
+                  className="sa-btn sa-ghost sa-quiet"
+                  aria-label={t('admin.dismiss')}
+                  onClick={async () => {
+                    await api(`agent/conversations/${id}/suggestion`, {
+                      body: { action: 'dismiss' },
+                    });
+                    await detail.refresh();
+                  }}>
+                  <Svg d={paths.x} />
+                </button>
+              </>
+            )}
+          </div>
+        )}
+
+        {!readOnly && (
+          <form
+            className="sa-composer"
+            data-internal={internal}
+            onPasteCapture={e => {
+              const pasted = canAttach ? pastedFiles(e.clipboardData) : [];
+              if (pasted.length === 0) return;
+              e.preventDefault();
+              e.stopPropagation();
+              attach(pasted);
+            }}
+            onSubmit={e => {
+              e.preventDefault();
+              void send(false);
+            }}>
+            <fieldset className="sa-seg">
+              <button
+                type="button"
+                aria-pressed={!internal}
+                aria-keyshortcuts={keysOn ? 'R' : undefined}
+                onClick={() => setInternal(false)}>
+                {t('admin.reply')}
+              </button>
+              <button
+                type="button"
+                aria-pressed={internal}
+                aria-keyshortcuts={keysOn ? 'N' : undefined}
+                onClick={() => setInternal(true)}>
+                {t('admin.note')}
+              </button>
+            </fieldset>
+            {/* Mounted while empty, so screen readers announce the warning when it appears. */}
+            <p className="sa-viewing-warning" role="status">
+              {data.viewers.length > 0 && t('admin.viewingWarning')}
+            </p>
+            <RichEditor
+              ref={composer}
+              className="rt-composer"
+              t={t}
+              label={internal ? t('admin.note') : t('admin.reply')}
+              placeholder={
+                internal
+                  ? t('admin.noteHint')
+                  : me.features.canned
+                    ? t('admin.slashHint')
+                    : undefined
+              }
+              value={body}
+              onChange={next => {
+                setBody(() => next);
+                setSlashIndex(0);
+                if (!internal && next.trim()) typing();
+              }}
+              onKeyDown={e => {
+                if (picks.length > 0) {
+                  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                    e.preventDefault();
+                    const step = e.key === 'ArrowDown' ? 1 : -1;
+                    setSlashIndex(
+                      i => (i + step + picks.length) % picks.length
+                    );
+                    return;
+                  }
+                  if (e.key === 'Enter' && !e.metaKey && !e.ctrlKey) {
+                    const canned = slashMatches[slashIndex];
+                    const agent = atMatches[slashIndex];
+                    if (canned) insert(fill(canned.body));
+                    else if (agent) mention(agent);
+                    if (canned || agent) {
+                      e.preventDefault();
+                      return;
+                    }
+                  }
+                }
+                if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+                  e.preventDefault();
+                  void send(e.shiftKey);
+                }
+              }}
+            />
+            {slashMatches.length > 0 && (
+              <div
+                className="sa-slash"
+                role="listbox"
+                aria-label={t('admin.insertCanned')}>
+                {slashMatches.map((r, index) => (
+                  <button
+                    key={r.id}
+                    type="button"
+                    role="option"
+                    aria-selected={index === slashIndex}
+                    onMouseDown={e => {
+                      e.preventDefault();
+                      insert(fill(r.body));
+                    }}>
+                    <strong>{r.title}</strong>
+                    {r.locale && (
+                      <span className="sa-pill">{r.locale.toUpperCase()}</span>
+                    )}
+                    <span className="sa-fine">{plainText(r.body)}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+            {slashMatches.length === 0 && atMatches.length > 0 && (
+              <div
+                className="sa-slash"
+                role="listbox"
+                aria-label={t('admin.mentionAgent')}>
+                {atMatches.map((a, index) => (
+                  <button
+                    key={a.id}
+                    type="button"
+                    role="option"
+                    aria-selected={index === slashIndex}
+                    onMouseDown={e => {
+                      e.preventDefault();
+                      mention(a);
+                    }}>
+                    <strong>{a.label}</strong>
+                  </button>
+                ))}
+              </div>
+            )}
+            {staged.length > 0 && (
+              <ul className="sa-staged">
+                {staged.map(file => (
+                  <li key={file.key} aria-busy={!file.id}>
+                    {file.url && <img src={file.url} alt="" />}
+                    <span>{file.name}</span>
+                    <button
+                      type="button"
+                      className="sa-btn sa-ghost sa-quiet"
+                      aria-label={`${t('form.remove')}: ${file.name}`}
+                      onClick={() => unstage([file])}>
+                      <Svg d={paths.x} />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {(error || files.failed) && (
+              <p className="sa-error" role="alert">
+                {t(
+                  error === 'resolve'
+                    ? 'admin.sentNotResolved'
+                    : error
+                      ? 'admin.error'
+                      : 'form.attachFailed'
+                )}
+              </p>
+            )}
+            <div className="sa-composer-foot">
+              {canAttach && (
                 <>
                   <button
                     type="button"
-                    className="sa-btn"
-                    onClick={async () => {
-                      await api(`agent/conversations/${id}/suggestion`, {
-                        body: { action: 'accept' },
-                      });
-                      await detail.refresh();
-                    }}>
-                    {t('admin.accept')}
+                    className="sa-btn sa-ghost"
+                    onClick={() => picker.current?.click()}>
+                    <Svg d={paths.clip} />
+                    <span className="sa-label">{t('form.attach')}</span>
                   </button>
-                  <button
-                    type="button"
-                    className="sa-btn sa-ghost sa-quiet"
-                    aria-label={t('admin.dismiss')}
-                    onClick={async () => {
-                      await api(`agent/conversations/${id}/suggestion`, {
-                        body: { action: 'dismiss' },
-                      });
-                      await detail.refresh();
-                    }}>
-                    <Svg d={paths.x} />
-                  </button>
+                  <input
+                    ref={picker}
+                    type="file"
+                    accept={ATTACHABLE}
+                    multiple
+                    hidden
+                    onChange={e => {
+                      attach(e.target.files ?? []);
+                      e.target.value = '';
+                    }}
+                  />
                 </>
               )}
-            </div>
-          )}
-
-          {!readOnly && (
-            <form
-              className="sa-composer"
-              data-internal={internal}
-              onPasteCapture={e => {
-                const pasted = canAttach ? pastedFiles(e.clipboardData) : [];
-                if (pasted.length === 0) return;
-                e.preventDefault();
-                e.stopPropagation();
-                attach(pasted);
-              }}
-              onSubmit={e => {
-                e.preventDefault();
-                void send(false);
-              }}>
-              <fieldset className="sa-seg">
+              {me.aiFeatures.draft && (
                 <button
                   type="button"
-                  aria-pressed={!internal}
-                  aria-keyshortcuts={keysOn ? 'R' : undefined}
-                  onClick={() => setInternal(false)}>
-                  {t('admin.reply')}
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={internal}
-                  aria-keyshortcuts={keysOn ? 'N' : undefined}
-                  onClick={() => setInternal(true)}>
-                  {t('admin.note')}
-                </button>
-              </fieldset>
-              {/* Mounted while empty, so screen readers announce the warning when it appears. */}
-              <p className="sa-viewing-warning" role="status">
-                {data.viewers.length > 0 && t('admin.viewingWarning')}
-              </p>
-              <RichEditor
-                ref={composer}
-                className="rt-composer"
-                t={t}
-                label={internal ? t('admin.note') : t('admin.reply')}
-                placeholder={
-                  internal
-                    ? t('admin.noteHint')
-                    : me.features.canned
-                      ? t('admin.slashHint')
-                      : undefined
-                }
-                value={body}
-                onChange={next => {
-                  setBody(() => next);
-                  setSlashIndex(0);
-                  if (!internal && next.trim()) typing();
-                }}
-                onKeyDown={e => {
-                  if (picks.length > 0) {
-                    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-                      e.preventDefault();
-                      const step = e.key === 'ArrowDown' ? 1 : -1;
-                      setSlashIndex(
-                        i => (i + step + picks.length) % picks.length
+                  className="sa-btn sa-ghost"
+                  disabled={busy !== null}
+                  onClick={async () => {
+                    setBusy('draft');
+                    try {
+                      const draft = await api<{ text: string }>(
+                        `agent/conversations/${id}/draft`,
+                        { body: {} }
                       );
-                      return;
+                      setInternal(false);
+                      insert(draft.text);
+                    } catch {
+                      setError('send');
+                    } finally {
+                      setBusy(null);
                     }
-                    if (e.key === 'Enter' && !e.metaKey && !e.ctrlKey) {
-                      const canned = slashMatches[slashIndex];
-                      const agent = atMatches[slashIndex];
-                      if (canned) insert(fill(canned.body));
-                      else if (agent) mention(agent);
-                      if (canned || agent) {
-                        e.preventDefault();
-                        return;
-                      }
-                    }
-                  }
-                  if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
-                    e.preventDefault();
-                    void send(e.shiftKey);
-                  }
-                }}
-              />
-              {slashMatches.length > 0 && (
-                <div
-                  className="sa-slash"
-                  role="listbox"
-                  aria-label={t('admin.insertCanned')}>
-                  {slashMatches.map((r, index) => (
-                    <button
-                      key={r.id}
-                      type="button"
-                      role="option"
-                      aria-selected={index === slashIndex}
-                      onMouseDown={e => {
-                        e.preventDefault();
-                        insert(fill(r.body));
-                      }}>
-                      <strong>{r.title}</strong>
-                      {r.locale && (
-                        <span className="sa-pill">
-                          {r.locale.toUpperCase()}
-                        </span>
-                      )}
-                      <span className="sa-fine">{plainText(r.body)}</span>
-                    </button>
-                  ))}
-                </div>
+                  }}>
+                  <Svg d={paths.sparkle} />
+                  {busy === 'draft' ? t('admin.drafting') : t('admin.draft')}
+                </button>
               )}
-              {slashMatches.length === 0 && atMatches.length > 0 && (
-                <div
-                  className="sa-slash"
-                  role="listbox"
-                  aria-label={t('admin.mentionAgent')}>
-                  {atMatches.map((a, index) => (
-                    <button
-                      key={a.id}
-                      type="button"
-                      role="option"
-                      aria-selected={index === slashIndex}
-                      onMouseDown={e => {
-                        e.preventDefault();
-                        mention(a);
-                      }}>
-                      <strong>{a.label}</strong>
-                    </button>
-                  ))}
-                </div>
-              )}
-              {staged.length > 0 && (
-                <ul className="sa-staged">
-                  {staged.map(file => (
-                    <li key={file.key} aria-busy={!file.id}>
-                      {file.url && <img src={file.url} alt="" />}
-                      <span>{file.name}</span>
-                      <button
-                        type="button"
-                        className="sa-btn sa-ghost sa-quiet"
-                        aria-label={`${t('form.remove')}: ${file.name}`}
-                        onClick={() => unstage([file])}>
-                        <Svg d={paths.x} />
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              )}
-              {(error || files.failed) && (
-                <p className="sa-error" role="alert">
-                  {t(
-                    error === 'resolve'
-                      ? 'admin.sentNotResolved'
-                      : error
-                        ? 'admin.error'
-                        : 'form.attachFailed'
-                  )}
-                </p>
-              )}
-              <div className="sa-composer-foot">
-                <div className="sa-send">
+              {me.aiFeatures.rewrite &&
+                body.trim() !== '' &&
+                (['shorten', 'formal', 'translate'] as const).map(mode => (
                   <button
-                    type="submit"
-                    className="sa-btn sa-primary"
-                    title={isMac() ? '⌘ ↵' : 'Ctrl ↵'}
-                    disabled={busy !== null || !body.trim() || uploading}>
-                    {busy === 'send' ? t('admin.sending') : t('admin.send')}
-                  </button>
-                  {/* Live while Send is not: resolving needs no reply. */}
-                  {c.status !== 'resolved' && (
-                    <Menu
-                      label={t('admin.sendOptions')}
-                      className="sa-btn sa-primary sa-send-more"
-                      button={<Svg d={paths.chevron} />}
-                      above>
-                      {close => (
-                        <>
-                          {!internal && (
-                            <button
-                              type="button"
-                              className="sa-btn sa-ghost"
-                              aria-keyshortcuts={
-                                isMac()
-                                  ? 'Meta+Shift+Enter'
-                                  : 'Control+Shift+Enter'
-                              }
-                              disabled={
-                                busy !== null || !body.trim() || uploading
-                              }
-                              onClick={() => {
-                                close();
-                                void send(true);
-                              }}>
-                              {t('admin.sendResolve')}
-                              <span
-                                className="sa-kbd sa-menu-key"
-                                aria-hidden="true">
-                                <kbd>{isMac() ? '⌘ ⇧ ↵' : 'Ctrl ⇧ ↵'}</kbd>
-                              </span>
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            className="sa-btn sa-ghost"
-                            aria-keyshortcuts={keysOn ? 'E' : undefined}
-                            disabled={busy !== null}
-                            onClick={() => {
-                              close();
-                              act({ status: 'resolved' }, () =>
-                                t('admin.resolvedToast', {
-                                  reference: c.reference,
-                                })
-                              );
-                            }}>
-                            {t('admin.resolveOnly')}
-                            {keysOn && (
-                              <span
-                                className="sa-kbd sa-menu-key"
-                                aria-hidden="true">
-                                <kbd>e</kbd>
-                              </span>
-                            )}
-                          </button>
-                        </>
-                      )}
-                    </Menu>
-                  )}
-                </div>
-                <span className="sa-kbd">
-                  <kbd>{isMac() ? '⌘' : 'Ctrl'} ↵</kbd> {t('admin.send')}
-                </span>
-                <span className="sa-grow" />
-                {canAttach && (
-                  <>
-                    <button
-                      type="button"
-                      className="sa-btn sa-ghost"
-                      onClick={() => picker.current?.click()}>
-                      <Svg d={paths.clip} />
-                      {t('form.attach')}
-                    </button>
-                    <input
-                      ref={picker}
-                      type="file"
-                      accept={ATTACHABLE}
-                      multiple
-                      hidden
-                      onChange={e => {
-                        attach(e.target.files ?? []);
-                        e.target.value = '';
-                      }}
-                    />
-                  </>
-                )}
-                {me.aiFeatures.draft && (
-                  <button
+                    key={mode}
                     type="button"
                     className="sa-btn sa-ghost"
                     disabled={busy !== null}
                     onClick={async () => {
-                      setBusy('draft');
+                      setBusy('rewrite');
                       try {
-                        const draft = await api<{ text: string }>(
+                        const sent = body;
+                        const rewritten = await api<{ text: string }>(
                           `agent/conversations/${id}/draft`,
-                          { body: {} }
+                          { body: { mode, text: sent } }
                         );
-                        setInternal(false);
-                        insert(draft.text);
+                        // Typing in the meantime wins over the rewrite.
+                        setBody(current =>
+                          current === sent ? rewritten.text : current
+                        );
                       } catch {
                         setError('send');
                       } finally {
                         setBusy(null);
                       }
                     }}>
-                    <Svg d={paths.sparkle} />
-                    {busy === 'draft' ? t('admin.drafting') : t('admin.draft')}
+                    {t(`admin.rewrite.${mode}`)}
                   </button>
-                )}
-                {me.aiFeatures.rewrite &&
-                  body.trim() !== '' &&
-                  (['shorten', 'formal', 'translate'] as const).map(mode => (
-                    <button
-                      key={mode}
-                      type="button"
-                      className="sa-btn sa-ghost"
-                      disabled={busy !== null}
-                      onClick={async () => {
-                        setBusy('rewrite');
-                        try {
-                          const sent = body;
-                          const rewritten = await api<{ text: string }>(
-                            `agent/conversations/${id}/draft`,
-                            { body: { mode, text: sent } }
-                          );
-                          // Typing in the meantime wins over the rewrite.
-                          setBody(current =>
-                            current === sent ? rewritten.text : current
-                          );
-                        } catch {
-                          setError('send');
-                        } finally {
-                          setBusy(null);
-                        }
-                      }}>
-                      {t(`admin.rewrite.${mode}`)}
-                    </button>
-                  ))}
-                {me.features.canned && (
-                  <CannedMenu
-                    replies={replies}
-                    onPick={text => insert(fill(text))}
-                  />
+                ))}
+              {me.features.canned && (
+                <CannedMenu
+                  replies={replies}
+                  onPick={text => insert(fill(text))}
+                />
+              )}
+              <span className="sa-grow" />
+              <span className="sa-kbd">
+                <kbd>{isMac() ? '⌘' : 'Ctrl'} ↵</kbd>
+              </span>
+              <div className="sa-send">
+                <button
+                  type="submit"
+                  className="sa-btn sa-primary"
+                  title={isMac() ? '⌘ ↵' : 'Ctrl ↵'}
+                  disabled={busy !== null || !body.trim() || uploading}>
+                  {busy === 'send' ? t('admin.sending') : t('admin.send')}
+                </button>
+                {/* Live while Send is not: resolving needs no reply. */}
+                {c.status !== 'resolved' && (
+                  <Menu
+                    label={t('admin.sendOptions')}
+                    className="sa-btn sa-primary sa-send-more"
+                    button={<Svg d={paths.chevron} />}
+                    above>
+                    {close => (
+                      <>
+                        {!internal && (
+                          <button
+                            type="button"
+                            className="sa-btn sa-ghost"
+                            aria-keyshortcuts={
+                              isMac()
+                                ? 'Meta+Shift+Enter'
+                                : 'Control+Shift+Enter'
+                            }
+                            disabled={
+                              busy !== null || !body.trim() || uploading
+                            }
+                            onClick={() => {
+                              close();
+                              void send(true);
+                            }}>
+                            {t('admin.sendResolve')}
+                            <span
+                              className="sa-kbd sa-menu-key"
+                              aria-hidden="true">
+                              <kbd>{isMac() ? '⌘ ⇧ ↵' : 'Ctrl ⇧ ↵'}</kbd>
+                            </span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="sa-btn sa-ghost"
+                          aria-keyshortcuts={keysOn ? 'E' : undefined}
+                          disabled={busy !== null}
+                          onClick={() => {
+                            close();
+                            resolve();
+                          }}>
+                          {t('admin.resolveOnly')}
+                          {keysOn && (
+                            <span
+                              className="sa-kbd sa-menu-key"
+                              aria-hidden="true">
+                              <kbd>e</kbd>
+                            </span>
+                          )}
+                        </button>
+                      </>
+                    )}
+                  </Menu>
                 )}
               </div>
-            </form>
-          )}
-        </div>
+            </div>
+          </form>
+        )}
+      </div>
 
-        <aside className="sa" id={asideId} hidden={!aside}>
-          <div className="sa-card">
-            <h3>{t('admin.contact')}</h3>
-            {data.contact && (
-              <div className="sa-who">
-                <Avatar name={data.contact.name ?? data.contact.email} />
-                <div>
-                  <a
-                    href={href({ contact: data.contact.id })}
-                    onClick={e => {
-                      e.preventDefault();
-                      navigate({ contact: data.contact?.id ?? '' });
-                    }}>
-                    <strong>{data.contact.name ?? data.contact.email}</strong>
-                  </a>
-                  <div className="sa-fine">
-                    {data.contact.email} ·{' '}
-                    {data.contact.verified
-                      ? t('admin.verified')
-                      : t('admin.unverified')}
-                  </div>
+      <aside id={asideId} aria-label={t('admin.showDetails')} hidden={!aside}>
+        <section className="sa-section" aria-label={t('admin.contact')}>
+          {data.contact && (
+            <div className="sa-who">
+              <Avatar name={data.contact.name ?? data.contact.email} />
+              <div>
+                <a
+                  href={href({ contact: data.contact.id })}
+                  onClick={e => {
+                    e.preventDefault();
+                    navigate({ contact: data.contact?.id ?? '' });
+                  }}>
+                  <strong>{data.contact.name ?? data.contact.email}</strong>
+                </a>
+                <div className="sa-fine">
+                  {data.contact.email} ·{' '}
+                  {data.contact.verified
+                    ? t('admin.verified')
+                    : t('admin.unverified')}
                 </div>
               </div>
-            )}
-            {(data.contact?.tags ?? [])
-              .filter(tag => me.segments?.[tag])
-              .map(tag => (
-                <span
-                  key={tag}
-                  className="sa-pill"
-                  style={{ justifySelf: 'start' }}
-                  title={translated(me.segments[tag]?.label, locale)}>
-                  {translated(me.segments[tag]?.badge, locale)}
-                </span>
-              ))}
-            <HostLinks links={data.links} locale={locale} />
-          </div>
+            </div>
+          )}
+          {(data.contact?.tags ?? [])
+            .filter(tag => me.segments?.[tag])
+            .map(tag => (
+              <span
+                key={tag}
+                className="sa-pill"
+                style={{ justifySelf: 'start' }}
+                title={translated(me.segments[tag]?.label, locale)}>
+                {translated(me.segments[tag]?.badge, locale)}
+              </span>
+            ))}
+          <HostLinks links={data.links} locale={locale} />
+        </section>
 
-          <div className="sa-card">
-            <h3>{t('admin.company')}</h3>
-            {data.company ? (
-              <a
-                href={href({ company: data.company.id })}
-                onClick={e => {
-                  e.preventDefault();
-                  navigate({ company: data.company?.id ?? '' });
-                }}>
-                <strong>{data.company.name}</strong>
-              </a>
-            ) : (
-              <>
-                <span className="sa-muted">{t('admin.company.none')}</span>
-                {readOnly ? null : data.suggestedCompany ? (
-                  <button
-                    type="button"
-                    className="sa-btn"
-                    onClick={async () => {
-                      if (!data.contact || !data.suggestedCompany) return;
-                      await api(`agent/contacts/${data.contact.id}`, {
-                        method: 'PATCH',
-                        body: { companyId: data.suggestedCompany.id },
-                      });
-                      await patch({ companyId: data.suggestedCompany.id });
-                    }}>
-                    {t('admin.assignCompany')}: {data.suggestedCompany.name}
-                  </button>
-                ) : domain && !FREE_MAIL.test(domain) && data.contact ? (
-                  <button
-                    type="button"
-                    className="sa-btn"
-                    title={t('admin.createCompanyFrom', { domain })}
-                    onClick={async () => {
-                      if (!data.contact) return;
-                      const created = await api<{ company: { id: string } }>(
-                        'agent/companies',
-                        { body: { name: domain, domain } }
-                      );
-                      await api(`agent/contacts/${data.contact.id}`, {
-                        method: 'PATCH',
-                        body: { companyId: created.company.id },
-                      });
-                      await patch({ companyId: created.company.id });
-                    }}>
-                    <Svg d={paths.plus} />
-                    {t('admin.createCompanyFrom', { domain })}
-                  </button>
-                ) : null}
-              </>
-            )}
-            {Object.keys(data.customerContext).length > 0 && (
-              <dl className="sa-kv">
-                {Object.entries(data.customerContext).map(([k, v]) => (
-                  <Pair key={k} label={humanizeKey(k)} value={v} />
-                ))}
-              </dl>
-            )}
-            {c.type === 'lead' &&
-              data.contact &&
-              me.features.deals &&
-              !readOnly && (
+        <Section name="properties" title={t('admin.properties')}>
+          {readOnly ? (
+            <dl className="sa-props" aria-label={t('admin.properties')}>
+              {(
+                [
+                  [
+                    t('admin.assignee'),
+                    c.assigneeId
+                      ? agentLabel(c.assigneeId)
+                      : t('admin.unassigned'),
+                  ],
+                  [t('admin.status'), t(`agentStatus.${c.status}`)],
+                  ...(c.snoozedUntil
+                    ? [
+                        [
+                          t('admin.snooze'),
+                          formatSnooze(c.snoozedUntil, locale),
+                        ],
+                      ]
+                    : []),
+                  [t('admin.priority'), priorityName(c.priority)],
+                  ...(me.tiers.length > 0
+                    ? [[t('admin.tier'), c.tier ?? t('admin.noTier')]]
+                    : []),
+                  [t('admin.type'), t(`agentType.${c.type}`)],
+                  [t('admin.inboxLabel'), inboxName(c.inbox)],
+                  [t('admin.channel'), t(`channel.${c.channel}`)],
+                ] as [string, string][]
+              ).map(([label, value]) => (
+                <Property key={label} label={label}>
+                  <span className="sa-fine">{value}</span>
+                </Property>
+              ))}
+            </dl>
+          ) : (
+            <fieldset className="sa-props" aria-label={t('admin.properties')}>
+              <Property label={t('admin.assignee')}>
+                <Select
+                  labelled
+                  label={t('admin.assignee')}
+                  value={c.assigneeId ?? ''}
+                  options={['', ...(agents.data?.agents.map(a => a.id) ?? [])]}
+                  render={id => {
+                    const agent = agents.data?.agents.find(a => a.id === id);
+                    return agent
+                      ? (agent.name ?? agent.email ?? id)
+                      : t('admin.unassigned');
+                  }}
+                  onChange={v => patch({ assigneeId: v || null })}
+                />
+              </Property>
+              <Property label={t('admin.status')}>
+                <Select
+                  labelled
+                  label={t('admin.status')}
+                  value={c.status}
+                  options={me.statuses}
+                  render={s => t(`agentStatus.${s}`)}
+                  onChange={v => patch({ status: v })}
+                />
+              </Property>
+              <Property label={t('admin.priority')}>
+                <Select
+                  labelled
+                  label={t('admin.priority')}
+                  value={c.priority}
+                  options={me.priorities}
+                  render={priorityName}
+                  onChange={v => patch({ priority: v })}
+                />
+              </Property>
+              {me.tiers.length > 0 && (
+                <Property label={t('admin.tier')}>
+                  <Select
+                    labelled
+                    label={t('admin.tier')}
+                    value={c.tier ?? ''}
+                    options={['', ...me.tiers]}
+                    render={v => v || t('admin.noTier')}
+                    onChange={v => patch({ tier: v || null })}
+                  />
+                </Property>
+              )}
+              <Property label={t('admin.type')}>
+                <Select
+                  labelled
+                  label={t('admin.type')}
+                  value={c.type}
+                  options={me.types}
+                  render={v => t(`agentType.${v}`)}
+                  onChange={v => patch({ type: v })}
+                />
+              </Property>
+              <Property label={t('admin.inboxLabel')}>
+                <Select
+                  labelled
+                  label={t('admin.inboxLabel')}
+                  value={c.inbox}
+                  options={me.inboxes}
+                  render={inboxName}
+                  onChange={v => patch({ inbox: v })}
+                />
+              </Property>
+              <Property label={t('admin.channel')}>
+                <span className="sa-fine">{t(`channel.${c.channel}`)}</span>
+              </Property>
+            </fieldset>
+          )}
+          {c.status !== 'resolved' && (
+            <>
+              {c.respondBy && !c.firstRespondedAt && (
+                <Property label={t('admin.respondBy')}>
+                  <DueChip t={t} locale={locale} dueAt={c.respondBy} />
+                </Property>
+              )}
+              {c.replyBy && (
+                <Property label={t('admin.replyBy')}>
+                  <DueChip t={t} locale={locale} dueAt={c.replyBy} />
+                </Property>
+              )}
+              {c.resolveBy && (
+                <Property label={t('admin.resolveBy')}>
+                  {c.slaPausedAt ? (
+                    <span className="sa-pill" data-tone="muted">
+                      {formatSnooze(c.resolveBy, locale)}
+                    </span>
+                  ) : (
+                    <DueChip t={t} locale={locale} dueAt={c.resolveBy} />
+                  )}
+                </Property>
+              )}
+              {c.slaPausedAt && (c.respondBy || c.replyBy || c.resolveBy) && (
+                <p className="sa-fine">{t('admin.slaPaused')}</p>
+              )}
+            </>
+          )}
+          {c.rating && (
+            <Property label={t('admin.rating')}>
+              <RatingChip
+                t={t}
+                rating={c.rating}
+                score={c.ratingScore}
+                comment={c.ratingComment}
+              />
+            </Property>
+          )}
+          <Property label={t('admin.tags')}>
+            <TagsEditor
+              value={c.tags}
+              readOnly={readOnly}
+              onSave={tags => patch({ tags })}
+            />
+          </Property>
+        </Section>
+
+        <Section name="company" title={t('admin.company')}>
+          {data.company ? (
+            <a
+              href={href({ company: data.company.id })}
+              onClick={e => {
+                e.preventDefault();
+                navigate({ company: data.company?.id ?? '' });
+              }}>
+              <strong>{data.company.name}</strong>
+            </a>
+          ) : (
+            <>
+              <span className="sa-muted">{t('admin.company.none')}</span>
+              {readOnly ? null : data.suggestedCompany ? (
                 <button
                   type="button"
                   className="sa-btn"
                   onClick={async () => {
-                    await api('agent/deals', {
-                      body: {
-                        title: c.subject ?? data.contact?.name ?? c.reference,
-                        contactId: data.contact?.id,
-                        companyId: data.company?.id ?? c.companyId ?? undefined,
-                      },
+                    if (!data.contact || !data.suggestedCompany) return;
+                    await api(`agent/contacts/${data.contact.id}`, {
+                      method: 'PATCH',
+                      body: { companyId: data.suggestedCompany.id },
                     });
-                    toast.show(t('admin.saved'));
+                    await patch({ companyId: data.suggestedCompany.id });
+                  }}>
+                  {t('admin.assignCompany')}: {data.suggestedCompany.name}
+                </button>
+              ) : domain && !FREE_MAIL.test(domain) && data.contact ? (
+                <button
+                  type="button"
+                  className="sa-btn"
+                  title={t('admin.createCompanyFrom', { domain })}
+                  onClick={async () => {
+                    if (!data.contact) return;
+                    const created = await api<{ company: { id: string } }>(
+                      'agent/companies',
+                      { body: { name: domain, domain } }
+                    );
+                    await api(`agent/contacts/${data.contact.id}`, {
+                      method: 'PATCH',
+                      body: { companyId: created.company.id },
+                    });
+                    await patch({ companyId: created.company.id });
                   }}>
                   <Svg d={paths.plus} />
-                  {t('admin.createDeal')}
+                  {t('admin.createCompanyFrom', { domain })}
                 </button>
-              )}
-          </div>
-
-          {Object.keys(context).length > 0 && (
-            <div className="sa-card">
-              <h3>{t('admin.capturedContext')}</h3>
-              <dl className="sa-kv">
-                {context.url && (
-                  <Pair
-                    label={t('context.url')}
-                    value={<Link url={context.url} />}
-                  />
-                )}
-                {context.title && (
-                  <Pair label={t('context.title')} value={context.title} />
-                )}
-                {context.userAgent && (
-                  <Pair
-                    label={t('context.userAgent')}
-                    value={browserLabel(context.userAgent)}
-                  />
-                )}
-                {context.viewport && (
-                  <Pair
-                    label={t('context.viewport')}
-                    value={context.viewport}
-                  />
-                )}
-                {context.locale && (
-                  <Pair
-                    label={t('context.locale')}
-                    value={languageName(context.locale, locale)}
-                  />
-                )}
-                {context.appVersion && (
-                  <Pair
-                    label={t('context.appVersion')}
-                    value={context.appVersion}
-                  />
-                )}
-                {context.landingPage && context.landingPage !== context.url && (
-                  <Pair
-                    label={humanizeKey('landingPage')}
-                    value={<Link url={context.landingPage} />}
-                  />
-                )}
-                {context.referrer && (
-                  <Pair
-                    label={humanizeKey('referrer')}
-                    value={<Link url={context.referrer} />}
-                  />
-                )}
-                {[
-                  // jsonb reorders keys; keep the conventional UTM order.
-                  ...Object.entries(context.utm ?? {}).sort(
-                    ([a], [b]) => UTM_ORDER.indexOf(a) - UTM_ORDER.indexOf(b)
-                  ),
-                  // The segment already shows as a badge on the contact.
-                  ...Object.entries(context.host ?? {}).filter(
-                    ([k]) => k !== 'segment'
-                  ),
-                ].map(([k, v]) => (
-                  <Pair key={k} label={humanizeKey(k)} value={v} />
-                ))}
-              </dl>
-              {context.userAgent && (
-                <details className="sa-details">
-                  <summary>{t('admin.rawUserAgent')}</summary>
-                  <pre>{context.userAgent}</pre>
-                </details>
-              )}
-              {context.errors && context.errors.length > 0 && (
-                <details className="sa-details">
-                  <summary>
-                    {context.errors.length === 1
-                      ? t('admin.errorsOne')
-                      : t('admin.errorsCount', {
-                          count: String(context.errors.length),
-                        })}
-                  </summary>
-                  <CodeBlock text={context.errors.join('\n')} t={t} />
-                </details>
-              )}
-            </div>
+              ) : null}
+            </>
           )}
-
-          {data.attachments.length > 0 && (
-            <div className="sa-card">
-              <h3>{t('admin.attachments')}</h3>
-              {data.attachments.map(a => (
-                <a
-                  key={a.id}
-                  href={`${apiBase}/agent/conversations/${id}/attachments/${a.id}/`}
-                  target="_blank"
-                  rel="noreferrer">
-                  {a.filename}
-                </a>
+          {Object.keys(data.customerContext).length > 0 && (
+            <dl className="sa-kv">
+              {Object.entries(data.customerContext).map(([k, v]) => (
+                <Pair key={k} label={humanizeKey(k)} value={v} />
               ))}
-            </div>
+            </dl>
           )}
-
-          <div className="sa-card">
-            <h3>{t('admin.participants')}</h3>
-            {data.participants.map(p => (
-              <span key={p.id} className="sa-who">
-                <Avatar name={p.name ?? p.email} />
-                {p.name ?? p.email}
-              </span>
-            ))}
-            {!readOnly && (
-              <ContactPicker
-                label={t('admin.addParticipant')}
-                onPick={async contact => {
-                  await api(`agent/conversations/${id}/participants`, {
-                    body: { contactId: contact.id },
+          {c.type === 'lead' &&
+            data.contact &&
+            me.features.deals &&
+            !readOnly && (
+              <button
+                type="button"
+                className="sa-btn"
+                onClick={async () => {
+                  await api('agent/deals', {
+                    body: {
+                      title: c.subject ?? data.contact?.name ?? c.reference,
+                      contactId: data.contact?.id,
+                      companyId: data.company?.id ?? c.companyId ?? undefined,
+                    },
                   });
-                  await detail.refresh();
-                }}
-              />
+                  toast.show(t('admin.saved'));
+                }}>
+                <Svg d={paths.plus} />
+                {t('admin.createDeal')}
+              </button>
             )}
-          </div>
-        </aside>
-      </div>
+        </Section>
+
+        {Object.keys(context).length > 0 && (
+          <Section name="context" title={t('admin.capturedContext')}>
+            <dl className="sa-kv">
+              {context.url && (
+                <Pair
+                  label={t('context.url')}
+                  value={<Link url={context.url} />}
+                />
+              )}
+              {context.title && (
+                <Pair label={t('context.title')} value={context.title} />
+              )}
+              {context.userAgent && (
+                <Pair
+                  label={t('context.userAgent')}
+                  value={browserLabel(context.userAgent)}
+                />
+              )}
+              {context.viewport && (
+                <Pair label={t('context.viewport')} value={context.viewport} />
+              )}
+              {context.locale && (
+                <Pair
+                  label={t('context.locale')}
+                  value={languageName(context.locale, locale)}
+                />
+              )}
+              {context.appVersion && (
+                <Pair
+                  label={t('context.appVersion')}
+                  value={context.appVersion}
+                />
+              )}
+              {context.landingPage && context.landingPage !== context.url && (
+                <Pair
+                  label={humanizeKey('landingPage')}
+                  value={<Link url={context.landingPage} />}
+                />
+              )}
+              {context.referrer && (
+                <Pair
+                  label={humanizeKey('referrer')}
+                  value={<Link url={context.referrer} />}
+                />
+              )}
+              {[
+                // jsonb reorders keys; keep the conventional UTM order.
+                ...Object.entries(context.utm ?? {}).sort(
+                  ([a], [b]) => UTM_ORDER.indexOf(a) - UTM_ORDER.indexOf(b)
+                ),
+                // The segment already shows as a badge on the contact.
+                ...Object.entries(context.host ?? {}).filter(
+                  ([k]) => k !== 'segment'
+                ),
+              ].map(([k, v]) => (
+                <Pair key={k} label={humanizeKey(k)} value={v} />
+              ))}
+            </dl>
+            {context.userAgent && (
+              <details className="sa-details">
+                <summary>{t('admin.rawUserAgent')}</summary>
+                <pre>{context.userAgent}</pre>
+              </details>
+            )}
+            {context.errors && context.errors.length > 0 && (
+              <details className="sa-details">
+                <summary>
+                  {context.errors.length === 1
+                    ? t('admin.errorsOne')
+                    : t('admin.errorsCount', {
+                        count: String(context.errors.length),
+                      })}
+                </summary>
+                <CodeBlock text={context.errors.join('\n')} t={t} />
+              </details>
+            )}
+          </Section>
+        )}
+
+        {data.attachments.length > 0 && (
+          <Section name="attachments" title={t('admin.attachments')}>
+            {data.attachments.map(a => (
+              <a
+                key={a.id}
+                href={`${apiBase}/agent/conversations/${id}/attachments/${a.id}/`}
+                target="_blank"
+                rel="noreferrer">
+                {a.filename}
+              </a>
+            ))}
+          </Section>
+        )}
+
+        <Section name="participants" title={t('admin.participants')}>
+          {data.participants.map(p => (
+            <span key={p.id} className="sa-who">
+              <Avatar name={p.name ?? p.email} />
+              {p.name ?? p.email}
+            </span>
+          ))}
+          {!readOnly && (
+            <ContactPicker
+              label={t('admin.addParticipant')}
+              onPick={async contact => {
+                await api(`agent/conversations/${id}/participants`, {
+                  body: { contactId: contact.id },
+                });
+                await detail.refresh();
+              }}
+            />
+          )}
+        </Section>
+      </aside>
       <MergeDialog
         open={merging}
         onClose={() => setMerging(false)}
@@ -1822,7 +1834,7 @@ function CannedMenu({
         title={t('admin.slashHint')}
         onClick={() => (open ? close() : setOpen(true))}>
         <Svg d={paths.text} />
-        {t('admin.cannedReplies')}
+        <span className="sa-label">{t('admin.cannedReplies')}</span>
       </button>
       {open && (
         <div className="sa-canned-pop">

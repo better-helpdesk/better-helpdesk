@@ -775,6 +775,7 @@ export function createHandler(support: Helpdesk) {
     source: sourceOf(firstContext),
   });
 
+  const contactName = ({ id, name, email }: Contact) => ({ id, name, email });
   const agentView = (c: Conversation) => ({
     ...c,
     subject: c.title ?? c.subject,
@@ -1031,11 +1032,7 @@ export function createHandler(support: Helpdesk) {
         ...agentView(r.conversation),
         preview: previewOf(last.get(r.conversation.id)?.body, 160),
         viewers: viewers.get(r.conversation.id) ?? [],
-        contact: {
-          id: r.contact.id,
-          name: r.contact.name,
-          email: r.contact.email,
-        },
+        contact: contactName(r.contact),
       })),
     });
   });
@@ -1100,7 +1097,30 @@ export function createHandler(support: Helpdesk) {
         }
       })
     );
-    return json({ views: views.map((v, i) => ({ ...v, count: counts[i] })) });
+    // ponytail: one count per sidebar entry; group them in the store if a host runs dozens of inboxes.
+    const open = (filter: { assigneeId?: string | null; inbox?: string }) =>
+      store.countInbox({ status: 'open', ...filter });
+    const inboxes = Object.keys(config.inboxes);
+    const [all, mine, unassigned, high, snoozed, ...perInbox] =
+      await Promise.all([
+        open({}),
+        open({ assigneeId: agent.id }),
+        open({ assigneeId: null }),
+        store.countInbox({ status: 'open', priority: 'high' }),
+        store.countInbox({ status: 'snoozed' }),
+        ...inboxes.map(inbox => open({ inbox })),
+      ]);
+    return json({
+      views: views.map((v, i) => ({ ...v, count: counts[i] })),
+      counts: {
+        all,
+        mine,
+        unassigned,
+        high,
+        snoozed,
+        inboxes: Object.fromEntries(inboxes.map((k, i) => [k, perInbox[i]])),
+      },
+    });
   });
 
   agentRoute('POST', 'views', async ({ agent, body }) => {
@@ -1710,7 +1730,10 @@ export function createHandler(support: Helpdesk) {
       context: await support.companyContext(company.id),
       links: await hostLinks(null, company),
       contacts: contactList.map(contactRow),
-      conversations: conversations.map(r => agentView(r.conversation)),
+      conversations: conversations.map(r => ({
+        ...agentView(r.conversation),
+        contact: contactName(r.contact),
+      })),
       timeline: await timeline(
         conversations.map(r => r.conversation),
         activities

@@ -133,7 +133,7 @@ Every request that is not a `GET` and succeeded is written to [`audit_log`](/doc
 | `GET` | `agent/conversations/{id}/attachments/{attachmentId}` | Redirects to a presigned download URL. |
 | `GET` | `agent/notifications` | The agent's notifications from the last 30 days: assignments, mentions, customer replies on their conversations, open chats nobody has taken (`chat`, with the customer in `who`), and service-level warnings and breaches (`sla-warning`, `sla-breach`, with the target in `who`). `unread` counts those since the agent last marked them read, and every open chat until someone takes it or it is resolved. |
 | `POST` | `agent/notifications/seen` | Marks them read. |
-| `GET` | `agent/views` | Saved views. |
+| `GET` | `agent/views` | Saved views, each with its `count`, and `counts` for the inbox sidebar: the open conversations in `all`, `mine`, `unassigned`, `high` and each of `inboxes`, and those `snoozed`. |
 | `POST` | `agent/views` | Saves a view. |
 | `PATCH` | `agent/views/{id}` | Renames a view. |
 | `DELETE` | `agent/views/{id}` | Deletes a view. |
@@ -149,7 +149,7 @@ Every request that is not a `GET` and succeeded is written to [`audit_log`](/doc
 | `DELETE` | `agent/contacts/{id}` | Deletes a contact and what they wrote. |
 | `GET` | `agent/companies` | Companies. |
 | `POST` | `agent/companies` | Adds a company. |
-| `GET` | `agent/companies/{id}` | One company with its timeline. |
+| `GET` | `agent/companies/{id}` | One company with its timeline, and its conversations with who wrote each. |
 | `PATCH` | `agent/companies/{id}` | Changes a company. |
 | `GET` | `agent/deals` | Deals. |
 | `POST` | `agent/deals` | Adds a deal. |

@@ -296,7 +296,7 @@ export function OverviewPage() {
                 <h3>{t('admin.breaches')}</h3>
                 <p className="sa-muted">{t('admin.breachesHint')}</p>
                 <div className="sa-table-wrap">
-                  <table className="sa-table sa-report">
+                  <table className="sa-table sa-report sa-missed">
                     <thead>
                       <tr>
                         <th>{t('admin.subjectCol')}</th>

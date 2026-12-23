@@ -71,9 +71,9 @@ export function DealsBoard() {
 
   return (
     <div className="sa">
-      <div className="sa-toolbar">
+      <div className="sa-page-head">
+        <h2 className="sa-grow">{t('admin.deals')}</h2>
         {error && <p className="sa-error">{t('admin.error')}</p>}
-        <span className="sa-grow" />
         {!readOnly && (
           <button
             type="button"

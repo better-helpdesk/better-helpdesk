@@ -771,6 +771,38 @@ describe('saved views', () => {
       403
     );
   });
+
+  it('counts the open conversations of each inbox, assignment and priority, and the snoozed ones', async () => {
+    for (const user of ['ada', 'bob', 'cleo', 'dan']) h.addUser(user);
+    const mine = await open('ada');
+    const later = await open('bob');
+    const done = await open('cleo');
+    await open('dan');
+    const change = (id: string, body: Record<string, unknown>) =>
+      h.call('PATCH', `agent/conversations/${id}`, { user: 'agent', body });
+    const me = (await h.call('GET', 'agent/me', { user: 'agent' })).data.agent;
+    await change(mine.id, {
+      assigneeId: me.id,
+      priority: 'urgent',
+      inbox: 'sales',
+    });
+    await change(later.id, {
+      snoozedUntil: new Date(Date.now() + 3600_000).toISOString(),
+    });
+    await change(done.id, { status: 'resolved' });
+
+    const counts = async (user: string) =>
+      (await h.call('GET', 'agent/views', { user })).data.counts;
+    expect(await counts('agent')).toEqual({
+      all: 2,
+      mine: 1,
+      unassigned: 1,
+      high: 1,
+      snoozed: 1,
+      inboxes: { support: 1, sales: 1 },
+    });
+    expect((await counts('lead')).mine).toBe(0);
+  });
 });
 
 describe('deletion', () => {
@@ -1789,6 +1821,23 @@ describe('contact list', () => {
     });
     expect(detail.data.contacts[0]).toHaveProperty('source');
     expect(detail.data.contacts[0]).not.toHaveProperty('firstContext');
+  });
+
+  it('names the contact of a conversation on its company page, and nothing else about them', async () => {
+    const org = { id: 'org-acme', name: 'Acme' };
+    h.addUser('ada', { orgs: [org] });
+    h.addUser('agent', { isAgent: true });
+    await h.call('POST', 'widget/conversations', {
+      user: 'ada',
+      body: { inbox: 'support', type: 'question', body: 'Hi', orgId: org.id },
+    });
+    const [ada] = await h.find('contact', { email: 'ada@example.test' });
+    const detail = await h.call('GET', `agent/companies/${ada?.companyId}`, {
+      user: 'agent',
+    });
+    expect(
+      detail.data.conversations.map((c: { contact: unknown }) => c.contact)
+    ).toEqual([{ id: ada?.id, name: ada?.name, email: 'ada@example.test' }]);
   });
 
   it('answers a reference search longer than any number', async () => {

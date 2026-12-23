@@ -47,7 +47,7 @@ export default function Page() {
     nav: {
       type: 'boolean',
       default: 'true',
-      description: <>Shows the rail of section tabs, the notification bell and the away control. Off when the host renders its own tabs from <code>HELPDESK_SECTIONS</code>.</>,
+      description: <>Shows the rail of section tabs, the notification bell and the away control. Off when the host renders its own tabs from <code>HELPDESK_SECTIONS</code>; the inbox then shows the bell and the away control itself.</>,
     },
   }}
 />
@@ -66,8 +66,8 @@ Each screen is a path under `basePath`; inbox filters are in the query string.
 
 | Section | Path | Shows |
 | --- | --- | --- |
-| `inbox` | `{basePath}/conversations/` | The conversation list, saved views, bulk actions, and **New conversation**, which opens one in the agent's name to a contact or an address. |
-| | `{basePath}/conversations/{id}/` | One conversation beside the list. |
+| `inbox` | `{basePath}/conversations/` | The views and inboxes, the conversation list, bulk actions, and **New conversation**, which opens one in the agent's name to a contact or an address. |
+| | `{basePath}/conversations/{id}/` | One conversation beside the list, with its details. |
 | `contacts` | `{basePath}/contacts/` and `{basePath}/contacts/{id}/` | Contacts, and one contact with its timeline. |
 | `companies` | `{basePath}/companies/` and `{basePath}/companies/{id}/` | Companies, and one company with its timeline. |
 | `deals` | `{basePath}/deals/` | The deals board. |
@@ -78,9 +78,18 @@ Each screen is a path under `basePath`; inbox filters are in the query string.
 
 A section that [`features`](/docs/reference/configuration#crm) switched off has no tab, and a link into it lands on the inbox. The same goes for `audit` when the agent may not read the log: once any agent has the `supervisor` role, only supervisors see it. A host that renders its own tabs from `HELPDESK_SECTIONS` can hide that tab by the `auditLog` field of [`GET agent/me`](/docs/reference/routes).
 
-The inbox list reads `inbox`, `status`, `assignee`, `q`, `tag`, `tier`, `channel`, `sort`, `priority` and `days` from the query string. `status` is one of the statuses, `any`, `snoozed`, `rated-good` or `rated-bad`; `assignee` is `me`, `none` or an agent id; `sort` is empty for longest waiting, `priority`, or `sla` for the nearest deadline, which the tray offers once the config has [service levels](/docs/inbox/sla). A row shows its tier and how long until its deadline, or how far past it. `days` is `7`, `30` or `90`, the Statistics periods: it keeps conversations resolved in that time for `status=resolved`, rated in it for `rated-good` and `rated-bad`, and opened, resolved or rated in it otherwise, so each figure on Statistics opens the conversations it counts. The All, Assigned to me and Unassigned counts are of the list the other filters give. Changing a filter keeps the open conversation open.
+The inbox list reads `inbox`, `status`, `assignee`, `q`, `tag`, `tier`, `channel`, `sort`, `priority` and `days` from the query string. `status` is one of the statuses, `any`, `snoozed`, `rated-good` or `rated-bad`; `assignee` is `me`, `none` or an agent id; `sort` is empty for longest waiting, `priority`, or `sla` for the nearest deadline, which the list offers once the config has [service levels](/docs/inbox/sla). A row shows its tier and how long until its deadline, or how far past it. `days` is `7`, `30` or `90`, the Statistics periods: it keeps conversations resolved in that time for `status=resolved`, rated in it for `rated-good` and `rated-bad`, and opened, resolved or rated in it otherwise, so each figure on Statistics opens the conversations it counts. Changing a filter keeps the open conversation open.
 
-The bar above the list is one line: the assignee tabs, the search with the High and urgent switch beside it, which keeps the two highest of your `priorities`, a Filters button and New conversation. Saved views are a second row of tabs under the bar, styled like the assignee tabs, each with its count. The button opens a tray with the status, inbox, assignee, tag, tier, channel and sort filters and the period, and a footer with the work-the-queue switch on the left and, on the right, Reset view once any filter is set, the link to save the current filters as a view, the default Open list included, and Rename and Delete for the active view. The tray opens only from the button; a filter set elsewhere, by a saved view or a tag on a row, shows as a count on it. The bulk bar under a selection also offers **Reply to all** and **Note on all**, one text written to each selected conversation, with the same formatting toolbar as a reply; a reply to all assigns each unassigned conversation to the agent. A `viewer` sees a line at the top saying they can change nothing: no checkboxes and no bulk bar, no New conversation button, and in a conversation the properties as text instead of controls and no composer. Beside an open conversation the search and High and urgent move into the tray too. On a wide screen the list and the thread each scroll inside their own pane, so opening another conversation never moves the page, the two panes fill the window below whatever your app shows above them, so the reply box stays in view, and the list keeps its width when the side panel opens or closes; on a narrow one a conversation opened from deep in the list scrolls into view by the least amount. Agent emails link to `{adminUrl}/conversations/{id}/`, which opens the agent UI when `adminUrl` is the URL that `basePath` is mounted at.
+The inbox is up to four panels side by side, which fill the window below whatever your app shows above them and scroll on their own:
+
+- **Views and inboxes.** All, Assigned to me, Unassigned, High & urgent (the two highest of your `priorities`) and Snoozed, then the inboxes when the config has more than one, then the saved views. Each has its count, of open conversations except for Snoozed and the saved views, which count what they filter for. An entry replaces the filters that are set. Below them are the work-the-queue switch and the list of shortcuts. The button beside the list's title hides the panel; without it, the title is a menu with the same entries.
+- **The list.** The search, how many conversations match, the status and rating filter, and the sort order. The Filters button opens a tray with the inbox, assignee, priority, tag, tier and channel filters and the period, Reset view once any filter is set, the link to save the current filters as a view, the default Open list included, and Rename and Delete for the active view. The tray opens only from the button; a filter that neither the title nor the list shows, such as a tag picked on a row, is a count on it. A selection opens the bulk bar at the bottom of the panel, which also offers **Reply to all** and **Note on all**: one text written to each selected conversation, with the same formatting toolbar as a reply. A reply to all assigns each unassigned conversation to the agent.
+- **The conversation.** Snooze, Assign to me and Resolve or Reopen are in its header, and Merge in the header's menu. It opens at the newest message, with the reply box below the messages.
+- **The details.** The contact, then the properties, company, captured context, attachments and participants. A group that an agent closes stays closed in the next conversation, and a button in the conversation's header hides the panel.
+
+On a narrower screen the views become the menu on the title and the details cover the conversation when opened; on a phone the list and the conversation take turns.
+
+A `viewer` sees a line at the top saying they can change nothing: no checkboxes and no bulk bar, no New conversation button, and in a conversation no actions in the header, the properties as text instead of controls, and no composer. Agent emails link to `{adminUrl}/conversations/{id}/`, which opens the agent UI when `adminUrl` is the URL that `basePath` is mounted at.
 
 ## Keyboard shortcuts
 
@@ -116,7 +125,9 @@ Each agent's switches are kept in that browser's `localStorage`.
 | `helpdesk.keys` | on | Single-key shortcuts, turned off in the list of shortcuts |
 | `helpdesk.queue` | off | Working the queue: after a reply, the next conversation in the list opens |
 | `helpdesk.titleCount` | on | New notifications counted in the tab title |
-| `helpdesk.aside` | by width | The conversation's side panel open or closed |
+| `helpdesk.sidebar` | on | The views and inboxes beside the list, where they fit |
+| `helpdesk.aside` | on | The details beside a conversation, where they fit |
+| `helpdesk.section.*` | on | Each group in the details, open or closed: `properties`, `company`, `context`, `attachments`, `participants` |
 
 ## CSS custom properties
 

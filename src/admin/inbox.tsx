@@ -1,11 +1,20 @@
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import {
+  Fragment,
+  type ReactNode,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
 
 import { type ApiError, useResource } from '../ui/api';
 import { openCutoff } from '../ui/hours';
-import { duration, nextWorkday } from '../ui/i18n';
+import { duration, nextWorkday, relativeTime } from '../ui/i18n';
 import { TYPE_ICONS } from '../ui/icons';
 import { RichEditor } from '../ui/rich-editor';
 import { HELPDESK_CHANGED, type Route, useAdmin } from './context';
+import { ConversationView } from './conversation';
 import { NewConversationDialog } from './new-conversation';
 import { NotificationBell } from './notifications';
 import { formatSnooze, localInput } from './snooze';
@@ -15,16 +24,19 @@ import {
   DueChip,
   Empty,
   LoadError,
+  Menu,
   paths,
   RatingChip,
   Select,
   Skeleton,
   Svg,
   setQueueOn,
+  setSidebarOn,
   useKeysOn,
   useNarrow,
   useQueueOn,
   useShortcuts,
+  useSidebarOn,
   useToast,
   type Viewer,
   ViewerStack,
@@ -59,6 +71,23 @@ export type ConversationRow = {
 const SOON_HOURS = 6;
 const LATE_HOURS = 24;
 
+/** Below this the views and inboxes are a menu on the list's title. */
+const SIDEBAR_FROM = 1160;
+/** Below this a conversation's details cover the thread instead of standing beside it. */
+const DETAILS_FROM = 680;
+
+/** What an entry of the sidebar sets; `status` only for the snoozed ones. */
+const SCOPE = ['assignee', 'inbox', 'priority'] as const;
+
+type Entry = {
+  key: string;
+  label: string;
+  icon: string;
+  count: number | null | undefined;
+  filters: Record<string, string>;
+};
+
+/** The inbox: views and inboxes, the list, and the open conversation, side by side where they fit. */
 export function Inbox() {
   const {
     api,
@@ -81,10 +110,11 @@ export function Inbox() {
   const moreId = useId();
   const [moreOpen, setMoreOpen] = useState(false);
   const [starting, setStarting] = useState(false);
-  // Beside an open thread the list is a narrow pane: the bar keeps the tabs and
-  // the icon buttons, and the tray under it takes the search and the rest.
-  const root = useRef<HTMLDivElement>(null);
-  const narrow = useNarrow(root, 720);
+  const panes = usePanesTop();
+  const threadPane = useRef<HTMLDivElement>(null);
+  const noSidebar = useNarrow(panes, SIDEBAR_FROM);
+  const narrowThread = useNarrow(threadPane, DETAILS_FROM);
+  const sidebar = useSidebarOn() && !noSidebar;
   const filters = {
     inbox: route.inbox ?? '',
     status: route.status ?? 'open',
@@ -97,7 +127,6 @@ export function Inbox() {
     tier: route.tier ?? '',
     channel: route.channel ?? '',
   };
-  const { priority } = filters;
   const params = new URLSearchParams(
     Object.entries(filters).filter(([, v]) => v !== '' && v !== 'any')
   ).toString();
@@ -128,13 +157,12 @@ export function Inbox() {
   const set = (key: string, value: string) =>
     navigate({ ...filters, [key]: value, ...thread });
   useEffect(() => setTag(route.tag ?? ''), [route.tag]);
+  useEffect(() => setQuery(route.q ?? ''), [route.q]);
   useEffect(() => {
     const refresh = () => void list.refresh();
     window.addEventListener(HELPDESK_CHANGED, refresh);
     return () => window.removeEventListener(HELPDESK_CHANGED, refresh);
   }, [list.refresh]);
-  // A new filter clears `list.data`; the tab counts hold until it lands.
-  const [counts, setCounts] = useState(list.data?.counts);
   const [selected, setSelected] = useState<string[]>([]);
   useEffect(() => {
     const listed = new Set(list.data?.conversations.map(c => c.id));
@@ -142,13 +170,7 @@ export function Inbox() {
       ids.every(id => listed.has(id)) ? ids : ids.filter(id => listed.has(id))
     );
   }, [list.data]);
-  useEffect(() => {
-    if (list.data?.counts) setCounts(list.data.counts);
-  }, [list.data]);
-  const all = list.data?.conversations ?? [];
-  const top = me.priorities.slice(-2);
-  const urgent = all.filter(c => top.includes(c.priority));
-  const rows = all;
+  const rows = list.data?.conversations ?? [];
   useEffect(() => {
     const next = rows.map(r => ({
       id: r.id,
@@ -159,343 +181,554 @@ export function Inbox() {
     // Polling hands over new rows every time; only a changed order is news.
     setQueue(current => (key(current) === key(next) ? current : next));
   });
-  // Status, inbox, an assignee by name, tag, sort, period, tier and channel sit in the tray, which opens only when asked.
-  const trayActive = [
-    filters.status !== 'open',
-    filters.inbox,
-    !['', 'me', 'none'].includes(filters.assignee),
-    filters.tag,
-    filters.sort,
-    filters.days,
-    filters.tier,
-    filters.channel,
-  ].filter(Boolean).length;
-  // The search and its chip count once they are in the tray too, out of sight.
-  const moreActive =
-    trayActive + (narrow ? [filters.q, priority].filter(Boolean).length : 0);
   const visibleSelected = selected.filter(id => rows.some(r => r.id === id));
+  const allSelected = rows.length > 0 && visibleSelected.length === rows.length;
+  // The list stops at a limit, so its length is not the number that match.
+  const found =
+    { '': 'all' as const, me: 'mine' as const, none: 'unassigned' as const }[
+      filters.assignee
+    ] ?? null;
+  const total = (found && list.data?.counts?.[found]) ?? rows.length;
   const filtered =
-    Boolean(
-      filters.assignee ||
-        filters.inbox ||
-        filters.q ||
-        filters.tag ||
-        priority ||
-        filters.days ||
-        filters.tier ||
-        filters.channel
-    ) || filters.status !== 'open';
+    filters.status !== 'open' ||
+    Object.entries(filters).some(
+      ([k, v]) => v && k !== 'status' && k !== 'sort'
+    );
   const clear = () => {
     setQuery('');
     setTag('');
     navigate(thread);
   };
-  // High and urgent narrows the list as the search does, so it sits beside it in the bar or the tray.
-  const search = (
-    <>
-      <form
-        className="sa-grow"
-        onSubmit={e => {
-          e.preventDefault();
-          set('q', query);
-        }}>
-        <input
-          type="search"
-          className="sa-input"
-          aria-label={t('admin.search')}
-          placeholder={t('admin.search')}
-          value={query}
-          onChange={e => setQuery(e.target.value)}
-        />
-      </form>
-      {(urgent.length > 0 || priority === 'high') && (
-        <button
-          type="button"
-          className="sa-btn sa-chip sa-chip-warn"
-          aria-pressed={priority === 'high'}
-          onClick={() => set('priority', priority === 'high' ? '' : 'high')}>
-          {t('admin.highCount', { count: String(urgent.length) })}
-        </button>
-      )}
-    </>
-  );
 
   return (
-    <div className="sa" ref={root}>
-      <div className="sa-toolbar sa-bar" data-narrow={narrow || undefined}>
-        <fieldset className="sa-seg" aria-label={t('admin.assignee')}>
-          {(
-            [
-              ['', 'admin.all', 'admin.all', 'all'],
-              ['me', 'admin.mine', 'admin.mineShort', 'mine'],
+    <SavedViews filters={filters}>
+      {({ views, active: view, counts, actions }) => {
+        const snoozed = filters.status === 'snoozed';
+        const shown = (entry: Entry) =>
+          !view &&
+          snoozed === (entry.filters.status === 'snoozed') &&
+          SCOPE.every(k => filters[k] === (entry.filters[k] ?? ''));
+        const main: Entry[] = [
+          {
+            key: 'all',
+            label: t('admin.all'),
+            icon: paths.chats,
+            count: counts?.all,
+            filters: {},
+          },
+          {
+            key: 'mine',
+            label: t('admin.mine'),
+            icon: paths.mine,
+            count: counts?.mine,
+            filters: { assignee: 'me' },
+          },
+          {
+            key: 'unassigned',
+            label: t('admin.unassigned'),
+            icon: paths.unassigned,
+            count: counts?.unassigned,
+            filters: { assignee: 'none' },
+          },
+          {
+            key: 'high',
+            label: t('admin.high'),
+            icon: paths.high,
+            count: counts?.high,
+            filters: { priority: 'high' },
+          },
+          {
+            key: 'snoozed',
+            label: t('admin.snoozed'),
+            icon: paths.moon,
+            count: counts?.snoozed,
+            filters: { status: 'snoozed' },
+          },
+        ];
+        const inboxes: Entry[] =
+          me.inboxes.length > 1
+            ? me.inboxes.map(key => ({
+                key,
+                label: inboxName(key),
+                icon: paths.inbox,
+                count: counts?.inboxes[key],
+                filters: { inbox: key },
+              }))
+            : [];
+        const entry = [...main, ...inboxes].find(shown);
+        const title = view?.name ?? entry?.label ?? t('admin.inbox');
+        const go = (next: Record<string, string>) =>
+          navigate({
+            ...(filters.sort && { sort: filters.sort }),
+            ...next,
+            ...thread,
+          });
+        // What the title and the row under it do not already say.
+        const moreActive = [
+          ...(entry ? [] : [filters.inbox, filters.assignee, filters.priority]),
+          filters.tag,
+          filters.days,
+          filters.tier,
+          filters.channel,
+        ].filter(Boolean).length;
+        const sideNav = (done?: () => void) => (
+          <nav className="sa-side-nav" aria-label={t('admin.sidebar')}>
+            {(
               [
-                'none',
-                'admin.unassigned',
-                'admin.unassignedShort',
-                'unassigned',
-              ],
-            ] as const
-          ).map(([value, label, short, count]) => (
-            <button
-              key={value}
-              type="button"
-              aria-pressed={filters.assignee === value}
-              title={narrow ? t(label) : undefined}
-              onClick={() => set('assignee', value)}>
-              {t(narrow ? short : label)}
-              {counts && <span className="sa-count num"> {counts[count]}</span>}
-            </button>
-          ))}
-        </fieldset>
-        {!narrow && search}
-        <button
-          type="button"
-          className="sa-btn"
-          aria-expanded={moreOpen}
-          aria-controls={moreId}
-          onClick={() => setMoreOpen(!moreOpen)}>
-          <Svg d={paths.filter} />
-          <span className={narrow ? 'sa-sr-only' : undefined}>
-            {t('admin.filters')}
-          </span>
-          {moreActive > 0 && <span className="sa-count num">{moreActive}</span>}
-        </button>
-        {!readOnly && (
-          <button
-            type="button"
-            className="sa-btn"
-            title={t('admin.newConversation')}
-            onClick={() => setStarting(true)}>
-            <Svg d={paths.plus} />
-            <span className={narrow ? 'sa-sr-only' : undefined}>
-              {t('admin.newConversation')}
-            </span>
-          </button>
-        )}
-        {!nav && <NotificationBell />}
-        {!nav && !narrow && <AwayControl />}
-      </div>
-      <SavedViews filters={filters}>
-        {(views, actions) => (
-          <>
-            {views}
-            <div id={moreId} className="sa-filters" hidden={!moreOpen}>
-              {narrow && (
-                <div className="sa-filters-wide sa-toolbar">{search}</div>
-              )}
-              {filters.days && (
-                <div className="sa-filters-wide sa-toolbar">
+                ['', main],
+                [t('admin.inboxes'), inboxes],
+                [
+                  t('admin.views'),
+                  views.map(v => ({
+                    key: v.id,
+                    label: v.name,
+                    icon: paths.view,
+                    count: v.count,
+                    filters: Object.fromEntries(new URLSearchParams(v.query)),
+                  })),
+                ],
+              ] as [string, Entry[]][]
+            )
+              .filter(([, entries]) => entries.length > 0)
+              .map(([heading, entries]) => (
+                <Fragment key={heading}>
+                  {heading && <h3 className="sa-eyebrow">{heading}</h3>}
+                  {entries.map(e => (
+                    <button
+                      key={e.key}
+                      type="button"
+                      aria-current={
+                        e === entry || e.key === view?.id ? 'true' : undefined
+                      }
+                      title={
+                        views.find(v => v.id === e.key)?.shared
+                          ? t('admin.sharedView')
+                          : undefined
+                      }
+                      onClick={() => {
+                        done?.();
+                        go(e.filters);
+                      }}>
+                      <Svg d={e.icon} />
+                      <span>{e.label}</span>
+                      {typeof e.count === 'number' && (
+                        <span className="sa-side-count num"> {e.count}</span>
+                      )}
+                    </button>
+                  ))}
+                </Fragment>
+              ))}
+          </nav>
+        );
+
+        return (
+          <div
+            ref={panes}
+            className="sa-panes"
+            data-open={route.conversation ? '' : undefined}>
+            {sidebar && (
+              <div className="sa-side">
+                {sideNav()}
+                <div className="sa-side-foot">
+                  <label className="sa-toggle">
+                    <input
+                      type="checkbox"
+                      checked={queueOn}
+                      onChange={e => setQueueOn(e.target.checked)}
+                    />
+                    {t('admin.workQueue')}
+                  </label>
                   <button
                     type="button"
-                    className="sa-btn sa-chip"
-                    aria-pressed="true"
-                    onClick={() => set('days', '')}>
-                    {t('admin.lastDays', { count: filters.days })}
-                    <Svg d={paths.x} />
-                  </button>
-                </div>
-              )}
-              <label className="sa-field">
-                {t('admin.status')}
-                <select
-                  className="sa-select"
-                  value={filters.status}
-                  onChange={e => set('status', e.target.value)}>
-                  <option value="any">{t('admin.all')}</option>
-                  {me.statuses.map(s => (
-                    <option key={s} value={s}>
-                      {t(`agentStatus.${s}`)}
-                    </option>
-                  ))}
-                  <option value="snoozed">{t('admin.snoozed')}</option>
-                  <option value="rated-good">{t('admin.rated.good')}</option>
-                  <option value="rated-bad">{t('admin.rated.bad')}</option>
-                </select>
-              </label>
-              <label className="sa-field">
-                {t('admin.inboxLabel')}
-                <select
-                  className="sa-select"
-                  value={filters.inbox}
-                  onChange={e => set('inbox', e.target.value)}>
-                  <option value="">{t('admin.allInboxes')}</option>
-                  {me.inboxes.map(i => (
-                    <option key={i} value={i}>
-                      {inboxName(i)}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="sa-field">
-                {t('admin.assignee')}
-                <select
-                  className="sa-select"
-                  value={filters.assignee}
-                  onChange={e => set('assignee', e.target.value)}>
-                  <option value="">{t('admin.anyone')}</option>
-                  <option value="me">{t('admin.mine')}</option>
-                  <option value="none">{t('admin.unassigned')}</option>
-                  {(agents.data?.agents ?? []).map(a => (
-                    <option key={a.id} value={a.id}>
-                      {a.name ?? a.email ?? a.id}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <form
-                className="sa-field"
-                onSubmit={e => {
-                  e.preventDefault();
-                  set('tag', tag.trim().toLowerCase());
-                }}>
-                <label htmlFor={tagInputId}>{t('admin.tag')}</label>
-                <input
-                  id={tagInputId}
-                  type="search"
-                  className="sa-input"
-                  placeholder={t('admin.tagFilter')}
-                  list={tagListId}
-                  value={tag}
-                  onChange={e => setTag(e.target.value)}
-                />
-                <datalist id={tagListId}>
-                  {(topTags.data?.tags ?? []).map(name => (
-                    <option key={name} value={name} />
-                  ))}
-                </datalist>
-              </form>
-              {me.tiers.length > 0 && (
-                <label className="sa-field">
-                  {t('admin.tier')}
-                  <select
-                    className="sa-select"
-                    value={filters.tier}
-                    onChange={e => set('tier', e.target.value)}>
-                    <option value="">{t('admin.allTiers')}</option>
-                    {me.tiers.map(tier => (
-                      <option key={tier} value={tier}>
-                        {tier}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              )}
-              <label className="sa-field">
-                {t('admin.channel')}
-                <select
-                  className="sa-select"
-                  value={filters.channel}
-                  onChange={e => set('channel', e.target.value)}>
-                  <option value="">{t('admin.allChannels')}</option>
-                  {me.channels.map(channel => (
-                    <option key={channel} value={channel}>
-                      {t(`channel.${channel}`)}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="sa-field">
-                {t('admin.sort')}
-                <select
-                  className="sa-select"
-                  value={filters.sort}
-                  onChange={e => set('sort', e.target.value)}>
-                  <option value="">{t('admin.sortWaiting')}</option>
-                  <option value="priority">{t('admin.sortPriority')}</option>
-                  {me.sla && <option value="sla">{t('admin.sortSla')}</option>}
-                </select>
-              </label>
-              <div className="sa-filters-wide sa-filters-foot">
-                <label className="sa-toggle">
-                  <input
-                    type="checkbox"
-                    checked={queueOn}
-                    onChange={e => setQueueOn(e.target.checked)}
-                  />
-                  {t('admin.workQueue')}
-                </label>
-                {!nav && narrow && <AwayControl />}
-                <span className="sa-grow" />
-                {!keysOn ? (
-                  <button
-                    type="button"
-                    className="sa-btn sa-ghost"
+                    className="sa-link"
                     onClick={openShortcuts}>
                     {t('admin.shortcuts')}
                   </button>
-                ) : (
-                  rows.length > 1 && (
-                    <span className="sa-kbd sa-hint">
-                      <kbd>j</kbd> <kbd>k</kbd> {t('admin.move')} · <kbd>x</kbd>{' '}
-                      {t('admin.select')} · <kbd>↵</kbd> {t('admin.open')} ·{' '}
-                      <kbd>?</kbd> {t('admin.allShortcuts')}
-                    </span>
-                  )
-                )}
-                {filtered && (
-                  <button type="button" className="sa-link" onClick={clear}>
-                    {t('admin.resetView')}
-                  </button>
-                )}
-                {actions}
+                  {!nav && <AwayControl />}
+                </div>
               </div>
+            )}
+            <section className="sa-list-pane" aria-label={title}>
+              <div className="sa-list-head">
+                <div className="sa-list-title">
+                  {!noSidebar && (
+                    <button
+                      type="button"
+                      className="sa-btn sa-ghost sa-icon"
+                      aria-label={t('admin.sidebar')}
+                      title={t('admin.sidebar')}
+                      aria-expanded={sidebar}
+                      onClick={() => setSidebarOn(!sidebar)}>
+                      <Svg d={paths.sidebar} />
+                    </button>
+                  )}
+                  <h2 className={sidebar ? undefined : 'sa-sr-only'}>
+                    {title}
+                  </h2>
+                  {!sidebar && (
+                    <Menu
+                      label={`${title}, ${t('admin.sidebar')}`}
+                      className="sa-btn sa-ghost sa-title-menu"
+                      popClass="sa-side-pop"
+                      button={
+                        <>
+                          <span>{title}</span>
+                          <Svg d={paths.chevron} />
+                        </>
+                      }>
+                      {sideNav}
+                    </Menu>
+                  )}
+                  {!nav && <NotificationBell />}
+                  <button
+                    type="button"
+                    className="sa-btn sa-ghost sa-icon"
+                    aria-label={
+                      moreActive > 0
+                        ? `${t('admin.filters')}, ${moreActive}`
+                        : t('admin.filters')
+                    }
+                    title={t('admin.filters')}
+                    aria-expanded={moreOpen}
+                    aria-controls={moreId}
+                    onClick={() => setMoreOpen(!moreOpen)}>
+                    <Svg d={paths.filter} />
+                    {moreActive > 0 && (
+                      <span className="sa-count num">{moreActive}</span>
+                    )}
+                  </button>
+                  {!readOnly && (
+                    <button
+                      type="button"
+                      className="sa-btn sa-ghost sa-icon"
+                      aria-label={t('admin.newConversation')}
+                      title={t('admin.newConversation')}
+                      onClick={() => setStarting(true)}>
+                      <Svg d={paths.plus} />
+                    </button>
+                  )}
+                </div>
+                <form
+                  onSubmit={e => {
+                    e.preventDefault();
+                    set('q', query);
+                  }}>
+                  <input
+                    type="search"
+                    className="sa-input"
+                    aria-label={t('admin.search')}
+                    placeholder={t('admin.search')}
+                    value={query}
+                    onChange={e => setQuery(e.target.value)}
+                  />
+                </form>
+                <div id={moreId} className="sa-filters" hidden={!moreOpen}>
+                  {filters.days && (
+                    <div className="sa-filters-wide">
+                      <button
+                        type="button"
+                        className="sa-btn sa-chip"
+                        aria-pressed="true"
+                        onClick={() => set('days', '')}>
+                        {t('admin.lastDays', { count: filters.days })}
+                        <Svg d={paths.x} />
+                      </button>
+                    </div>
+                  )}
+                  <label className="sa-field">
+                    {t('admin.inboxLabel')}
+                    <select
+                      className="sa-select"
+                      value={filters.inbox}
+                      onChange={e => set('inbox', e.target.value)}>
+                      <option value="">{t('admin.allInboxes')}</option>
+                      {me.inboxes.map(i => (
+                        <option key={i} value={i}>
+                          {inboxName(i)}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="sa-field">
+                    {t('admin.assignee')}
+                    <select
+                      className="sa-select"
+                      value={filters.assignee}
+                      onChange={e => set('assignee', e.target.value)}>
+                      <option value="">{t('admin.anyone')}</option>
+                      <option value="me">{t('admin.mine')}</option>
+                      <option value="none">{t('admin.unassigned')}</option>
+                      {(agents.data?.agents ?? []).map(a => (
+                        <option key={a.id} value={a.id}>
+                          {a.name ?? a.email ?? a.id}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="sa-field">
+                    {t('admin.priority')}
+                    <select
+                      className="sa-select"
+                      value={filters.priority}
+                      onChange={e => set('priority', e.target.value)}>
+                      <option value="">{t('admin.all')}</option>
+                      <option value="high">{t('admin.high')}</option>
+                    </select>
+                  </label>
+                  <form
+                    className="sa-field"
+                    onSubmit={e => {
+                      e.preventDefault();
+                      set('tag', tag.trim().toLowerCase());
+                    }}>
+                    <label htmlFor={tagInputId}>{t('admin.tag')}</label>
+                    <input
+                      id={tagInputId}
+                      type="search"
+                      className="sa-input"
+                      placeholder={t('admin.tagFilter')}
+                      list={tagListId}
+                      value={tag}
+                      onChange={e => setTag(e.target.value)}
+                    />
+                    <datalist id={tagListId}>
+                      {(topTags.data?.tags ?? []).map(name => (
+                        <option key={name} value={name} />
+                      ))}
+                    </datalist>
+                  </form>
+                  {me.tiers.length > 0 && (
+                    <label className="sa-field">
+                      {t('admin.tier')}
+                      <select
+                        className="sa-select"
+                        value={filters.tier}
+                        onChange={e => set('tier', e.target.value)}>
+                        <option value="">{t('admin.allTiers')}</option>
+                        {me.tiers.map(tier => (
+                          <option key={tier} value={tier}>
+                            {tier}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
+                  <label className="sa-field">
+                    {t('admin.channel')}
+                    <select
+                      className="sa-select"
+                      value={filters.channel}
+                      onChange={e => set('channel', e.target.value)}>
+                      <option value="">{t('admin.allChannels')}</option>
+                      {me.channels.map(channel => (
+                        <option key={channel} value={channel}>
+                          {t(`channel.${channel}`)}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <div className="sa-filters-wide sa-filters-foot">
+                    {!sidebar && (
+                      <label className="sa-toggle">
+                        <input
+                          type="checkbox"
+                          checked={queueOn}
+                          onChange={e => setQueueOn(e.target.checked)}
+                        />
+                        {t('admin.workQueue')}
+                      </label>
+                    )}
+                    {!nav && !sidebar && <AwayControl />}
+                    <span className="sa-grow" />
+                    {filtered && (
+                      <button type="button" className="sa-link" onClick={clear}>
+                        {t('admin.resetView')}
+                      </button>
+                    )}
+                    {actions}
+                  </div>
+                </div>
+                <div className="sa-list-sort">
+                  {!readOnly && (
+                    <span className="sa-check">
+                      <input
+                        type="checkbox"
+                        aria-label={t('admin.selectAll')}
+                        disabled={rows.length === 0}
+                        checked={allSelected}
+                        ref={el => {
+                          if (el)
+                            el.indeterminate =
+                              !allSelected && visibleSelected.length > 0;
+                        }}
+                        onChange={() =>
+                          setSelected(allSelected ? [] : rows.map(r => r.id))
+                        }
+                      />
+                    </span>
+                  )}
+                  {list.data && <span className="num">{total}</span>}
+                  <select
+                    className="sa-select"
+                    aria-label={t('admin.status')}
+                    value={filters.status}
+                    onChange={e => set('status', e.target.value)}>
+                    <option value="any">{t('admin.all')}</option>
+                    {me.statuses.map(s => (
+                      <option key={s} value={s}>
+                        {t(`agentStatus.${s}`)}
+                      </option>
+                    ))}
+                    <option value="snoozed">{t('admin.snoozed')}</option>
+                    <option value="rated-good">{t('admin.rated.good')}</option>
+                    <option value="rated-bad">{t('admin.rated.bad')}</option>
+                  </select>
+                  <span className="sa-grow" />
+                  <select
+                    className="sa-select"
+                    aria-label={t('admin.sort')}
+                    value={filters.sort}
+                    onChange={e => set('sort', e.target.value)}>
+                    <option value="">{t('admin.sortWaiting')}</option>
+                    <option value="priority">{t('admin.sortPriority')}</option>
+                    {me.sla && (
+                      <option value="sla">{t('admin.sortSla')}</option>
+                    )}
+                  </select>
+                </div>
+              </div>
+              <p className="sa-sr-only" role="status">
+                {visibleSelected.length > 0
+                  ? t('admin.selected', {
+                      count: String(visibleSelected.length),
+                    })
+                  : ''}
+              </p>
+              <div className="sa-list-scroll">
+                {list.error && <LoadError t={t} onRetry={list.refresh} />}
+                {!list.data && !list.error && (
+                  <Skeleton kind="list" label={t('admin.loading')} />
+                )}
+                {list.data && rows.length === 0 && (
+                  <Empty
+                    text={t(
+                      filtered ? 'admin.emptyFiltered' : 'admin.emptyInbox'
+                    )}
+                    action={
+                      filtered && (
+                        <button
+                          type="button"
+                          className="sa-btn"
+                          onClick={clear}>
+                          {t('admin.clearFilters')}
+                        </button>
+                      )
+                    }
+                  />
+                )}
+                {rows.length > 0 && (
+                  <ConversationList
+                    rows={rows}
+                    onTag={name => set('tag', name)}
+                    onOpen={id => navigate({ ...route, conversation: id })}
+                    selected={readOnly ? undefined : visibleSelected}
+                    onSelect={setSelected}
+                  />
+                )}
+              </div>
+              {!readOnly && visibleSelected.length > 0 && (
+                <BulkBar
+                  rows={rows.filter(r => visibleSelected.includes(r.id))}
+                  tags={topTags.data?.tags ?? []}
+                  agents={agents.data?.agents ?? []}
+                  onClear={() => setSelected([])}
+                />
+              )}
+            </section>
+            {/* biome-ignore lint/a11y/noStaticElementInteractions: Escape bubbles up from the composer and the thread's controls. */}
+            <div
+              ref={threadPane}
+              className="sa-thread-pane"
+              onKeyDown={e => {
+                if (
+                  e.key !== 'Escape' ||
+                  e.defaultPrevented ||
+                  (e.target as Element).closest('dialog')
+                )
+                  return;
+                const row = panes.current?.querySelector<HTMLElement>(
+                  '.sa-list-pane [aria-current] a'
+                );
+                if (row?.checkVisibility?.() === false) return;
+                row?.focus();
+              }}>
+              {route.conversation ? (
+                <ConversationView
+                  key={route.conversation}
+                  id={route.conversation}
+                  narrow={narrowThread}
+                />
+              ) : (
+                <div className="sa-none">
+                  <Empty
+                    text={t('admin.noneOpen')}
+                    action={
+                      keysOn &&
+                      rows.length > 1 && (
+                        <p className="sa-kbd">
+                          <kbd>j</kbd> <kbd>k</kbd> {t('admin.move')} ·{' '}
+                          <kbd>↵</kbd> {t('admin.open')} · <kbd>?</kbd>{' '}
+                          {t('admin.allShortcuts')}
+                        </p>
+                      )
+                    }
+                  />
+                </div>
+              )}
             </div>
-          </>
-        )}
-      </SavedViews>
-      <p className="sa-sr-only" role="status">
-        {visibleSelected.length > 0
-          ? t('admin.selected', { count: String(visibleSelected.length) })
-          : ''}
-      </p>
-      {list.error && <LoadError t={t} onRetry={list.refresh} />}
-      {!list.data && !list.error && (
-        <Skeleton kind="table" label={t('admin.loading')} />
-      )}
-      {list.data && rows.length === 0 && (
-        <div className="sa-table-wrap">
-          <Empty
-            text={t(filtered ? 'admin.emptyFiltered' : 'admin.emptyInbox')}
-            action={
-              filtered && (
-                <button type="button" className="sa-btn" onClick={clear}>
-                  {t('admin.clearFilters')}
-                </button>
-              )
-            }
-          />
-        </div>
-      )}
-      {list.data && rows.length > 0 && (
-        <ConversationTable
-          rows={rows}
-          hideStatus={filters.status !== 'any' || Boolean(route.conversation)}
-          hideContact={Boolean(route.conversation)}
-          onTag={name => set('tag', name)}
-          onOpen={id => navigate({ ...route, conversation: id })}
-          selected={readOnly ? undefined : visibleSelected}
-          onSelect={readOnly ? undefined : setSelected}
-          keyboard
-        />
-      )}
-      {!readOnly && visibleSelected.length > 0 && (
-        <BulkBar
-          rows={rows.filter(r => visibleSelected.includes(r.id))}
-          tags={topTags.data?.tags ?? []}
-          agents={agents.data?.agents ?? []}
-          onClear={() => setSelected([])}
-        />
-      )}
-      <NewConversationDialog
-        open={starting}
-        onClose={() => setStarting(false)}
-        onCreated={id => {
-          setStarting(false);
-          navigate({ ...route, conversation: id });
-        }}
-      />
-    </div>
+            <NewConversationDialog
+              open={starting}
+              onClose={() => setStarting(false)}
+              onCreated={id => {
+                setStarting(false);
+                navigate({ ...route, conversation: id });
+              }}
+            />
+          </div>
+        );
+      }}
+    </SavedViews>
   );
+}
+
+/**
+ * Where the panes start on the page, for their height: a host's header above
+ * them would otherwise push the composer and Send below the window. Measured
+ * before paint, so the panes never draw at the wrong height first.
+ */
+function usePanesTop() {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const measure = () => {
+      const top = `${Math.round(el.getBoundingClientRect().top + window.scrollY)}px`;
+      if (el.style.getPropertyValue('--sa-panes-top') !== top)
+        el.style.setProperty('--sa-panes-top', top);
+    };
+    measure();
+    const observer =
+      typeof ResizeObserver === 'undefined'
+        ? null
+        : new ResizeObserver(measure);
+    observer?.observe(document.body);
+    window.addEventListener('resize', measure);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('resize', measure);
+    };
+  });
+  return ref;
 }
 
 /** The most conversations the server changes in one bulk request. */
@@ -571,6 +804,9 @@ function BulkBar({
         <span className="sa-count num" aria-hidden="true">
           {t('admin.selected', { count: String(rows.length) })}
         </span>
+        <button type="button" className="sa-btn sa-ghost" onClick={onClear}>
+          {t('admin.clearSelection')}
+        </button>
         <Select
           label={t('admin.assignee')}
           value=""
@@ -684,9 +920,6 @@ function BulkBar({
             ))}
           </datalist>
         </form>
-        <button type="button" className="sa-btn sa-ghost" onClick={onClear}>
-          {t('admin.clearSelection')}
-        </button>
       </div>
     </>
   );
@@ -772,78 +1005,166 @@ export function AwayControl() {
   );
 }
 
-export function ConversationTable({
-  rows,
-  onOpen,
-  keyboard = false,
-  hideContact = false,
-  hideStatus = false,
-  onTag,
-  selected,
-  onSelect,
-}: {
-  rows: ConversationRow[];
-  /** Adds a checkbox column; with shift, a box's change extends to the range from the last box toggled. */
-  selected?: string[];
-  onSelect?: (ids: string[]) => void;
-  /** Narrows the list to a tag; without it, row tags are plain labels. */
-  onTag?: (tag: string) => void;
-  /** When the list is filtered to one status, the column would repeat it. */
-  hideStatus?: boolean;
-  onOpen: (id: string) => void;
-  /** On a contact's own page, where the column would repeat them. */
-  hideContact?: boolean;
-  /** j/k move, Enter opens; for the inbox, which owns the page. */
-  keyboard?: boolean;
-}) {
-  const { t, href, locale, inboxName, priorityName, me, route } = useAdmin();
+/** How urgent a wait is, by the open hours of the conversation's inbox. */
+function useWaitTone() {
+  const { me } = useAdmin();
   const now = new Date();
   const cutoffsByInbox = new Map<string, [number, number]>();
-  const cutoffs = (inbox: string) => {
-    let pair = cutoffsByInbox.get(inbox);
+  return (c: ConversationRow) => {
+    let pair = cutoffsByInbox.get(c.inbox);
     if (!pair) {
-      const hours = me.inboxHours[inbox];
+      const hours = me.inboxHours[c.inbox];
       const before = (n: number) =>
         hours
           ? openCutoff(now, n, hours).getTime()
           : now.getTime() - n * 3_600_000;
       pair = [before(SOON_HOURS), before(LATE_HOURS)];
-      cutoffsByInbox.set(inbox, pair);
+      cutoffsByInbox.set(c.inbox, pair);
     }
-    return pair;
+    const since = Date.parse(c.waitingSince as string);
+    return since < pair[1] ? 'late' : since < pair[0] ? 'soon' : undefined;
   };
+}
+
+/** Until when it is snoozed, or how long the customer has waited. */
+function Wait({
+  c,
+  toneOf,
+  otherwise,
+}: {
+  c: ConversationRow;
+  toneOf: (c: ConversationRow) => string | undefined;
+  /** While nobody waits. */
+  otherwise: ReactNode;
+}) {
+  const { t, locale } = useAdmin();
+  if (c.snoozedUntil && new Date(c.snoozedUntil).getTime() > Date.now())
+    return (
+      <span className="sa-pill">
+        {t('admin.snoozeUntil', {
+          date: formatSnooze(c.snoozedUntil, locale),
+        })}
+      </span>
+    );
+  if (!c.waitingSince || c.status === 'resolved') return otherwise;
+  const time = duration(c.waitingSince, locale);
+  return (
+    <span
+      className="sa-pill"
+      data-tone={toneOf(c)}
+      title={t('admin.waiting', { time })}>
+      {time}
+    </span>
+  );
+}
+
+function PriorityPill({ priority }: { priority: string }) {
+  const { me, priorityName } = useAdmin();
+  // The two highest are the ones worth a colour.
+  if (!me.priorities.slice(-2).includes(priority)) return null;
+  return (
+    <span
+      className="sa-pill"
+      data-tone={priority === me.priorities.at(-1) ? 'urgent' : 'high'}>
+      {priorityName(priority)}
+    </span>
+  );
+}
+
+function UnreadDot() {
+  const { t } = useAdmin();
+  return (
+    <span className="sa-dot">
+      <span className="sa-sr-only">{t('admin.unread')} </span>
+    </span>
+  );
+}
+
+/** Tier, deadline, rating and tags; a tag is a button where it can narrow the list. */
+function Pills({
+  c,
+  onTag,
+}: {
+  c: ConversationRow;
+  onTag?: (tag: string) => void;
+}) {
+  const { t, locale } = useAdmin();
+  return (
+    <>
+      {c.tier && <span className="sa-pill">{c.tier}</span>}
+      {c.slaDueAt && c.status !== 'resolved' && (
+        <DueChip t={t} locale={locale} dueAt={c.slaDueAt} />
+      )}
+      {c.rating && <RatingChip t={t} rating={c.rating} score={c.ratingScore} />}
+      {c.tags.map(name =>
+        onTag ? (
+          <button
+            key={name}
+            type="button"
+            className="sa-pill sa-tag"
+            aria-label={`${t('admin.tagFilter')}: ${name}`}
+            onClick={() => onTag(name)}>
+            {name}
+          </button>
+        ) : (
+          <span key={name} className="sa-pill sa-tag">
+            {name}
+          </span>
+        )
+      )}
+    </>
+  );
+}
+
+/** The inbox's rows. `j` and `k` move through them, Enter opens one and `x` selects it. */
+export function ConversationList({
+  rows,
+  onOpen,
+  onTag,
+  selected,
+  onSelect,
+}: {
+  rows: ConversationRow[];
+  onOpen: (id: string) => void;
+  /** Narrows the list to a tag. */
+  onTag: (tag: string) => void;
+  /** Adds a checkbox to each row; with shift, a box's change extends to the range from the last box toggled. */
+  selected?: string[];
+  onSelect: (ids: string[]) => void;
+}) {
+  const { t, href, locale, inboxName, me, route } = useAdmin();
+  const toneOf = useWaitTone();
   // By id: polling re-sorts the rows and a filter swaps them.
   const [activeId, setActiveId] = useState<string | null>(null);
   // -1 until the first j/k or an open thread: the cursor shows only once someone uses it.
   const active = rows.findIndex(r => r.id === (activeId ?? route.conversation));
-  const wrap = useRef<HTMLDivElement>(null);
+  const list = useRef<HTMLUListElement>(null);
   const [anchorId, setAnchorId] = useState<string | null>(null);
-  const toggle = useCallback(
-    (id: string, range: boolean) => {
-      if (!selected || !onSelect) return;
-      const from = rows.findIndex(r => r.id === anchorId);
-      const to = rows.findIndex(r => r.id === id);
-      const ids =
-        range && from !== -1
-          ? rows
-              .slice(Math.min(from, to), Math.max(from, to) + 1)
-              .map(r => r.id)
-          : [id];
-      onSelect(
-        selected.includes(id)
-          ? selected.filter(s => !ids.includes(s))
-          : [...new Set([...selected, ...ids])]
-      );
-      setAnchorId(id);
-    },
-    [rows, selected, onSelect, anchorId]
-  );
-  const allSelected =
-    rows.length > 0 && rows.every(r => selected?.includes(r.id));
-  const someSelected = !allSelected && rows.some(r => selected?.includes(r.id));
-  // The two highest priorities are the ones worth a column and a colour.
-  const top = me.priorities.slice(-2);
-  const showPriority = rows.some(r => top.includes(r.priority));
+  const toggle = (id: string, range: boolean) => {
+    if (!selected) return;
+    const from = rows.findIndex(r => r.id === anchorId);
+    const to = rows.findIndex(r => r.id === id);
+    const ids =
+      range && from !== -1
+        ? rows.slice(Math.min(from, to), Math.max(from, to) + 1).map(r => r.id)
+        : [id];
+    onSelect(
+      selected.includes(id)
+        ? selected.filter(s => !ids.includes(s))
+        : [...new Set([...selected, ...ids])]
+    );
+    setAnchorId(id);
+  };
+
+  // The cursor and the thread the queue moves on to can be far down the list.
+  const cursor = rows[active]?.id;
+  useEffect(() => {
+    if (!cursor) return;
+    list.current
+      ?.querySelector('[data-active="true"]')
+      // Optional: jsdom has no layout and so does not implement it.
+      ?.scrollIntoView?.({ block: 'nearest' });
+  }, [cursor]);
 
   const row = rows[active];
   const move = (to: number) => setActiveId(rows[to]?.id ?? null);
@@ -853,217 +1174,195 @@ export function ConversationTable({
   };
   // A narrow container hides the list behind an open thread, and its keys go with it.
   const shown = (run: (e: KeyboardEvent) => void) => (e: KeyboardEvent) => {
-    if (wrap.current?.checkVisibility?.() !== false) run(e);
+    if (list.current?.checkVisibility?.() !== false) run(e);
   };
-  useShortcuts(
-    keyboard
-      ? {
-          j: shown(() =>
-            move(active === -1 ? 0 : Math.min(active + 1, rows.length - 1))
-          ),
-          k: shown(() => move(active === -1 ? 0 : Math.max(active - 1, 0))),
-          // Enter on a control in the open thread is that control's.
-          Enter: shown(e => {
-            const target = e.composedPath()[0];
-            if (
-              target instanceof Element &&
-              target.closest('button, a, summary')
-            )
-              return;
-            if (row) open(row.id);
-          }),
-          x: shown(e => row && toggle(row.id, e.shiftKey)),
-        }
-      : {}
-  );
+  useShortcuts({
+    j: shown(() =>
+      move(active === -1 ? 0 : Math.min(active + 1, rows.length - 1))
+    ),
+    k: shown(() => move(active === -1 ? 0 : Math.max(active - 1, 0))),
+    // Enter on a control in the open thread is that control's.
+    Enter: shown(e => {
+      const target = e.composedPath()[0];
+      if (target instanceof Element && target.closest('button, a, summary'))
+        return;
+      if (row) open(row.id);
+    }),
+    x: shown(e => row && toggle(row.id, e.shiftKey)),
+  });
 
   return (
-    <div className="sa-table-wrap" ref={wrap}>
+    <ul className="sa-rows" ref={list}>
+      {rows.map((c, index) => (
+        <li
+          key={c.id}
+          data-unread={c.unread || undefined}
+          data-active={index === active}
+          data-selected={selected?.includes(c.id) || undefined}
+          aria-current={c.id === route.conversation || undefined}>
+          <span className="sa-row-mark">
+            <Avatar name={c.contact?.name ?? c.contact?.email ?? null} />
+            {selected && (
+              <span className="sa-check">
+                <input
+                  type="checkbox"
+                  aria-label={t('admin.selectRow', { reference: c.reference })}
+                  checked={selected.includes(c.id)}
+                  onChange={e =>
+                    toggle(c.id, (e.nativeEvent as MouseEvent).shiftKey)
+                  }
+                />
+              </span>
+            )}
+          </span>
+          <div className="sa-row-main">
+            <div className="sa-row-top">
+              <span className="sa-row-who">
+                {c.contact?.name ?? c.contact?.email}
+              </span>
+              {c.viewers?.length ? (
+                <ViewerStack t={t} viewers={c.viewers} />
+              ) : null}
+              <span className="sa-row-time num">
+                <Wait
+                  c={c}
+                  toneOf={toneOf}
+                  otherwise={
+                    <time className="sa-fine" dateTime={c.lastMessageAt}>
+                      {relativeTime(c.lastMessageAt, locale)}
+                    </time>
+                  }
+                />
+              </span>
+            </div>
+            {/* Its box covers the row, so a click anywhere in it opens the conversation. */}
+            <a
+              className="sa-row-link"
+              href={href({ ...route, conversation: c.id })}
+              onClick={e => {
+                e.preventDefault();
+                open(c.id);
+              }}>
+              {c.unread && <UnreadDot />}
+              <span className="sa-sr-only">{c.reference} </span>
+              {c.subject ?? t(`agentType.${c.type}`)}
+            </a>
+            {c.preview &&
+              !c.preview.startsWith((c.subject ?? '').replace(/…$/, '')) && (
+                <span className="sa-preview">{c.preview}</span>
+              )}
+            <div className="sa-meta">
+              <span className="sa-fine">
+                <span className="num" aria-hidden="true">
+                  {c.reference}
+                </span>{' '}
+                · {t(`agentType.${c.type}`)}
+                {me.inboxes.length > 1 &&
+                  !route.inbox &&
+                  ` · ${inboxName(c.inbox)}`}
+              </span>
+              <PriorityPill priority={c.priority} />
+              <Pills c={c} onTag={onTag} />
+            </div>
+          </div>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** The conversations of one contact or company, on their page. */
+export function ConversationTable({
+  rows,
+  onOpen,
+  hideContact = false,
+}: {
+  rows: ConversationRow[];
+  onOpen: (id: string) => void;
+  /** On a contact's own page, where the column would repeat them. */
+  hideContact?: boolean;
+}) {
+  const { t, href, inboxName, me } = useAdmin();
+  const toneOf = useWaitTone();
+  const top = me.priorities.slice(-2);
+  const showPriority = rows.some(r => top.includes(r.priority));
+
+  return (
+    <div className="sa-table-wrap">
       <table className="sa-table">
         <thead>
           <tr>
-            {selected && (
-              <th className="sa-check">
-                <input
-                  type="checkbox"
-                  aria-label={t('admin.selectAll')}
-                  checked={allSelected}
-                  ref={el => {
-                    if (el) el.indeterminate = someSelected;
-                  }}
-                  onChange={() =>
-                    onSelect?.(allSelected ? [] : rows.map(r => r.id))
-                  }
-                />
-              </th>
-            )}
             <th>{t('admin.waitingCol')}</th>
             <th>{t('admin.subjectCol')}</th>
             {!hideContact && <th>{t('admin.contact')}</th>}
-            {!hideStatus && <th>{t('admin.status')}</th>}
+            <th>{t('admin.status')}</th>
             {showPriority && <th>{t('admin.priority')}</th>}
           </tr>
         </thead>
         <tbody>
-          {rows.map((c, index) => {
-            const waiting = Boolean(c.waitingSince) && c.status !== 'resolved';
-            const since = waiting ? Date.parse(c.waitingSince as string) : 0;
-            const [soon, late] = cutoffs(c.inbox);
-            const tone = !waiting
-              ? undefined
-              : since < late
-                ? 'late'
-                : since < soon
-                  ? 'soon'
-                  : undefined;
-            return (
-              <tr
-                key={c.id}
-                data-unread={c.unread || undefined}
-                data-active={keyboard && index === active}
-                data-selected={selected?.includes(c.id) || undefined}
-                aria-current={c.id === route.conversation || undefined}
-                onClick={e => {
-                  if (!(e.target as Element).closest('.sa-check')) open(c.id);
-                }}>
-                {selected && (
-                  <td className="sa-check">
-                    <input
-                      type="checkbox"
-                      aria-label={t('admin.selectRow', {
-                        reference: c.reference,
-                      })}
-                      checked={selected.includes(c.id)}
-                      onChange={e =>
-                        toggle(c.id, (e.nativeEvent as MouseEvent).shiftKey)
-                      }
-                    />
-                  </td>
-                )}
-                <td className="num sa-col-wait">
-                  {c.snoozedUntil &&
-                  new Date(c.snoozedUntil).getTime() > Date.now() ? (
-                    <span className="sa-pill">
-                      {t('admin.snoozeUntil', {
-                        date: formatSnooze(c.snoozedUntil, locale),
-                      })}
-                    </span>
-                  ) : waiting ? (
-                    <span className="sa-pill" data-tone={tone}>
-                      {duration(c.waitingSince as string, locale)}
-                    </span>
-                  ) : (
-                    <span className="sa-fine">—</span>
-                  )}
-                </td>
-                <td className="sa-col-main">
-                  <div className="sa-cell">
-                    <span
-                      className="sa-type"
-                      data-type={c.type}
-                      title={t(`agentType.${c.type}`)}>
-                      <Svg
-                        d={TYPE_ICONS[c.type] ?? TYPE_ICONS.question ?? ''}
-                      />
-                    </span>
-                    <div className="sa-cell-title">
-                      <a
-                        href={href({ conversation: c.id })}
-                        onClick={e => {
-                          e.preventDefault();
-                          e.stopPropagation();
-                          open(c.id);
-                        }}>
-                        {c.unread && (
-                          <span className="sa-dot">
-                            <span className="sa-sr-only">
-                              {t('admin.unread')}{' '}
-                            </span>
-                          </span>
-                        )}
-                        <span className="num sa-fine">{c.reference}</span>{' '}
-                        {c.subject ?? t(`agentType.${c.type}`)}
-                      </a>
-                      {c.preview &&
-                        !c.preview.startsWith(
-                          (c.subject ?? '').replace(/…$/, '')
-                        ) && <span className="sa-preview">{c.preview}</span>}
-                      <div className="sa-meta">
-                        <span className="sa-fine">
-                          {t(`agentType.${c.type}`)} · {inboxName(c.inbox)}
-                        </span>
-                        {c.viewers?.length ? (
-                          <ViewerStack t={t} viewers={c.viewers} />
-                        ) : null}
-                        {c.tier && <span className="sa-pill">{c.tier}</span>}
-                        {c.slaDueAt && c.status !== 'resolved' && (
-                          <DueChip t={t} locale={locale} dueAt={c.slaDueAt} />
-                        )}
-                        {c.rating && (
-                          <RatingChip
-                            t={t}
-                            rating={c.rating}
-                            score={c.ratingScore}
-                          />
-                        )}
-                        {c.tags.map(name =>
-                          onTag ? (
-                            <button
-                              key={name}
-                              type="button"
-                              className="sa-pill sa-tag"
-                              aria-label={`${t('admin.tagFilter')}: ${name}`}
-                              onClick={e => {
-                                e.stopPropagation();
-                                onTag(name);
-                              }}>
-                              {name}
-                            </button>
-                          ) : (
-                            <span key={name} className="sa-pill sa-tag">
-                              {name}
-                            </span>
-                          )
-                        )}
-                      </div>
+          {rows.map(c => (
+            <tr
+              key={c.id}
+              data-unread={c.unread || undefined}
+              onClick={() => onOpen(c.id)}>
+              <td className="num">
+                <Wait
+                  c={c}
+                  toneOf={toneOf}
+                  otherwise={<span className="sa-fine">—</span>}
+                />
+              </td>
+              <td>
+                <div className="sa-cell">
+                  <span
+                    className="sa-type"
+                    data-type={c.type}
+                    title={t(`agentType.${c.type}`)}>
+                    <Svg d={TYPE_ICONS[c.type] ?? TYPE_ICONS.question ?? ''} />
+                  </span>
+                  <div className="sa-cell-title">
+                    <a
+                      href={href({ conversation: c.id })}
+                      onClick={e => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        onOpen(c.id);
+                      }}>
+                      {c.unread && <UnreadDot />}
+                      <span className="num sa-fine">{c.reference}</span>{' '}
+                      {c.subject ?? t(`agentType.${c.type}`)}
+                    </a>
+                    <div className="sa-meta">
+                      <span className="sa-fine">
+                        {t(`agentType.${c.type}`)} · {inboxName(c.inbox)}
+                      </span>
+                      <Pills c={c} />
                     </div>
                   </div>
-                </td>
-                {!hideContact && (
-                  <td>
-                    {c.contact && (
-                      <span className="sa-who">
-                        <Avatar name={c.contact.name ?? c.contact.email} />
-                        <span>{c.contact.name ?? c.contact.email}</span>
-                      </span>
-                    )}
-                  </td>
-                )}
-                {!hideStatus && (
-                  <td>
-                    <span className="sa-pill" data-status={c.status}>
-                      {t(`agentStatus.${c.status}`)}
+                </div>
+              </td>
+              {!hideContact && (
+                <td>
+                  {c.contact && (
+                    <span className="sa-who">
+                      <Avatar name={c.contact.name ?? c.contact.email} />
+                      <span>{c.contact.name ?? c.contact.email}</span>
                     </span>
-                  </td>
-                )}
-                {showPriority && (
-                  <td className="sa-col-pri">
-                    {top.includes(c.priority) && (
-                      <span
-                        className="sa-pill"
-                        data-tone={
-                          c.priority === me.priorities.at(-1)
-                            ? 'urgent'
-                            : 'high'
-                        }>
-                        {priorityName(c.priority)}
-                      </span>
-                    )}
-                  </td>
-                )}
-              </tr>
-            );
-          })}
+                  )}
+                </td>
+              )}
+              <td>
+                <span className="sa-pill" data-status={c.status}>
+                  {t(`agentStatus.${c.status}`)}
+                </span>
+              </td>
+              {showPriority && (
+                <td>
+                  <PriorityPill priority={c.priority} />
+                </td>
+              )}
+            </tr>
+          ))}
         </tbody>
       </table>
     </div>

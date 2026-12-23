@@ -22,7 +22,7 @@ import { ApiError } from '../ui/api';
 import { HELPDESK_REMOTE } from './context';
 import { HelpdeskAdmin } from './index';
 import { formatSnooze } from './snooze';
-import { setQueueOn } from './ui';
+import { setAsideOn, setQueueOn, setSidebarOn } from './ui';
 
 const me = {
   agent: { id: 'a1', name: 'Agent', role: 'agent' },
@@ -211,6 +211,8 @@ const openMenu = (button: HTMLElement) => {
   fireEvent(pop, Object.assign(new Event('toggle'), { newState: 'open' }));
   return pop;
 };
+const sidebar = () =>
+  screen.findByRole('navigation', { name: 'Views and inboxes' });
 const openTray = async () =>
   fireEvent.click(await screen.findByRole('button', { name: 'Filters' }));
 
@@ -756,7 +758,7 @@ describe('HelpdeskAdmin', () => {
     );
     render(<HelpdeskAdmin basePath="/support" locale="en" />);
     await openTray();
-    const views = await screen.findByRole('group', { name: 'Views' });
+    const views = await sidebar();
     const view = await within(views).findByRole('button', {
       name: /Urgent anywhere/,
     });
@@ -764,11 +766,15 @@ describe('HelpdeskAdmin', () => {
 
     fireEvent.click(view);
     expect(window.location.search).toBe('?status=any&priority=high');
-    await waitFor(() => expect(view.ariaPressed).toBe('true'));
-    // The view's actions are links in the tray's footer, apart from the chips.
+    await waitFor(() => expect(view.getAttribute('aria-current')).toBe('true'));
+    expect(
+      screen.getByRole('heading', { name: 'Urgent anywhere' })
+    ).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Delete view' })).toBeTruthy();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Unassigned' }));
+    fireEvent.change(screen.getByRole('combobox', { name: 'Assignee' }), {
+      target: { value: 'none' },
+    });
     fireEvent.click(
       await screen.findByRole('button', { name: 'Save as view' })
     );
@@ -790,7 +796,7 @@ describe('HelpdeskAdmin', () => {
     );
   });
 
-  it('shows saved views as tabs under the assignee tabs, and keeps the save link in the tray', async () => {
+  it('lists saved views in the sidebar, and keeps the save link in the tray', async () => {
     routes['agent/views/'] = {
       views: [
         {
@@ -806,11 +812,10 @@ describe('HelpdeskAdmin', () => {
       routes['agent/views/'] = { views: [] };
     });
     render(<HelpdeskAdmin basePath="/support" locale="en" />);
-    const views = await screen.findByRole('group', { name: 'Views' });
-    expect(views.closest('.sa-filters')).toBeNull();
-    expect(
-      within(views).getByRole('button', { name: /Urgent anywhere/ }).textContent
-    ).toBe('Urgent anywhere 1');
+    const view = await within(await sidebar()).findByRole('button', {
+      name: /Urgent anywhere/,
+    });
+    expect(view.textContent).toBe('Urgent anywhere 1');
 
     fireEvent.click(screen.getByRole('button', { name: 'Unassigned' }));
     expect(screen.queryByRole('button', { name: 'Save as view' })).toBeNull();
@@ -1010,26 +1015,87 @@ describe('HelpdeskAdmin', () => {
     expect(window.location.pathname).toBe('/support/conversations/c1/');
   });
 
-  it('shows the open count on each assignee tab and keeps it while another tab loads', async () => {
-    routes['agent/conversations/?'] = {
-      conversations: [conversation],
-      counts: { all: 4, mine: 1, unassigned: 2 },
+  it('sets the filters from the sidebar, marks the entry they match and counts what is open in each', async () => {
+    routes['agent/views/'] = {
+      views: [],
+      counts: {
+        all: 4,
+        mine: 1,
+        unassigned: 2,
+        high: 0,
+        snoozed: 3,
+        inboxes: { support: 4, sales: 0 },
+      },
     };
     onTestFinished(() => {
-      routes['agent/conversations/?'] = { conversations: [conversation] };
+      routes['agent/views/'] = { views: [] };
     });
     render(<HelpdeskAdmin basePath="/support" locale="en" />);
-    const group = await screen.findByRole('group', { name: 'Assignee' });
-    const tabs = () =>
-      within(group)
+    const nav = await sidebar();
+    const entries = () =>
+      within(nav)
         .getAllByRole('button')
-        .map(b => `${b.textContent}${b.ariaPressed === 'true' ? ' *' : ''}`);
+        .map(
+          b => `${b.textContent}${b.hasAttribute('aria-current') ? ' *' : ''}`
+        );
     await waitFor(() =>
-      expect(tabs()).toEqual(['All 4 *', 'Assigned to me 1', 'Unassigned 2'])
+      expect(entries()).toEqual([
+        'All 4 *',
+        'Assigned to me 1',
+        'Unassigned 2',
+        'High & urgent 0',
+        'Snoozed 3',
+        'Support 4',
+        'Sales 0',
+      ])
     );
 
-    fireEvent.click(within(group).getByRole('button', { name: /me/ }));
-    expect(tabs()).toEqual(['All 4', 'Assigned to me 1 *', 'Unassigned 2']);
+    const pick = (name: RegExp) => {
+      fireEvent.click(within(nav).getByRole('button', { name }));
+      return [
+        window.location.search,
+        entries().filter(e => e.endsWith('*')),
+        screen.getByRole('heading', { level: 2 }).textContent,
+      ];
+    };
+    expect(pick(/^Assigned to me/)).toEqual([
+      '?assignee=me',
+      ['Assigned to me 1 *'],
+      'Assigned to me',
+    ]);
+    expect(pick(/^Sales/)).toEqual(['?inbox=sales', ['Sales 0 *'], 'Sales']);
+    expect(pick(/^Snoozed/)).toEqual([
+      '?status=snoozed',
+      ['Snoozed 3 *'],
+      'Snoozed',
+    ]);
+    expect(pick(/^High/)).toEqual([
+      '?priority=high',
+      ['High & urgent 0 *'],
+      'High & urgent',
+    ]);
+  });
+
+  it('puts the views and inboxes in a menu on the title when the sidebar is hidden, and remembers that', async () => {
+    vi.stubGlobal('localStorage', sessionStorage);
+    onTestFinished(() => setSidebarOn(true));
+    render(<HelpdeskAdmin basePath="/support" locale="en" />);
+    await sidebar();
+    fireEvent.click(screen.getByRole('button', { name: 'Views and inboxes' }));
+    expect(
+      screen.queryByRole('navigation', { name: 'Views and inboxes' })
+    ).toBeNull();
+
+    cleanup();
+    render(<HelpdeskAdmin basePath="/support" locale="en" />);
+    const menu = openMenu(
+      await screen.findByRole('button', { name: 'All, Views and inboxes' })
+    );
+    fireEvent.click(within(menu).getByRole('button', { name: /^Unassigned/ }));
+    expect(window.location.search).toBe('?assignee=none');
+    expect(
+      screen.getByRole('button', { name: 'Unassigned, Views and inboxes' })
+    ).toBeTruthy();
   });
 
   it('says who else has the conversation open, above the reply too, and drops them once they leave', async () => {
@@ -1114,7 +1180,6 @@ describe('HelpdeskAdmin', () => {
       <HelpdeskAdmin basePath="/support" locale="en" />
     );
     await screen.findByText('It broke:');
-    fireEvent.click(screen.getByRole('button', { name: 'Details' }));
     fireEvent.click(screen.getByText('1 recent error'));
 
     expect(
@@ -1620,11 +1685,8 @@ describe('HelpdeskAdmin', () => {
     );
     expect(window.location.search).toContain('tag=billing');
     // A filter set elsewhere leaves the tray shut and counts on its button.
-    const tray = screen.getByRole('button', { name: /^Filters/ });
-    expect([tray.getAttribute('aria-expanded'), tray.textContent]).toEqual([
-      'false',
-      'Filters1',
-    ]);
+    const tray = screen.getByRole('button', { name: 'Filters, 1' });
+    expect(tray.getAttribute('aria-expanded')).toBe('false');
     fireEvent.click(tray);
     expect(
       (screen.getByRole('combobox', { name: 'Tag' }) as HTMLInputElement).value
@@ -1855,21 +1917,20 @@ describe('HelpdeskAdmin', () => {
     ).toBe('Deals');
   });
 
-  it('offers to set yourself away in the rail, and in the inbox toolbar when the host hides the rail', async () => {
+  it('offers to set yourself away in the rail, and in the inbox sidebar when the host hides the rail', async () => {
     const { unmount } = render(
       <HelpdeskAdmin basePath="/support" locale="en" />
     );
     await screen.findByRole('link', { name: /DG-1000/ });
     const away = screen.getByRole('button', { name: 'Set away…' });
     expect(away.closest('.sa-rail')).toBeTruthy();
-    expect(away.closest('.sa-toolbar')).toBeNull();
     unmount();
 
     render(<HelpdeskAdmin basePath="/support" locale="en" nav={false} />);
     await screen.findByRole('link', { name: /DG-1000/ });
-    expect(screen.queryByRole('navigation')).toBeNull();
+    expect(screen.queryByRole('navigation', { name: 'Sections' })).toBeNull();
     expect(
-      screen.getByRole('button', { name: 'Set away…' }).closest('.sa-toolbar')
+      screen.getByRole('button', { name: 'Set away…' }).closest('.sa-side')
     ).toBeTruthy();
   });
 
@@ -2427,17 +2488,18 @@ describe('HelpdeskAdmin', () => {
           section.querySelectorAll(':scope > .sa-toolbar > *, :scope > p')
         )
           .map(el => el.textContent)
-          .filter(Boolean)
           .slice(0, 4)
     );
-    expect(rows.map(r => r.slice(0, 3))).toEqual([
+    const time = expect.stringMatching(/^\d\d:\d\d [AP]M/);
+    expect(rows).toEqual([
       [
+        time,
         'Agent',
         'Changed a conversation ×2 · Wrote a reply or note',
         'DG-1000 Export broken',
       ],
-      ['Bea', 'Added a canned reply', expect.any(String)],
-      ['Agent', 'Erased a contact', expect.any(String)],
+      [time, 'Bea', 'Added a canned reply'],
+      [time, 'Agent', 'Erased a contact'],
     ]);
     const first = log.querySelector('.sa-audit-entry') as HTMLElement;
     expect(
@@ -2665,8 +2727,8 @@ describe('HelpdeskAdmin', () => {
   });
 
   it.each([
-    ['/support/conversations/', 'agent/conversations/?', 'thead th', 4],
-    ['/support/conversations/c1/', 'agent/conversations/c1/', '.sa-fields', 1],
+    ['/support/conversations/', 'agent/conversations/?', '.sa-rows > li', 6],
+    ['/support/conversations/c1/', 'agent/conversations/c1/', '.sa-msg', 3],
     ['/support/contacts/', 'agent/contacts/', 'thead th', 6],
     ['/support/companies/', 'agent/companies/', 'thead th', 4],
     ['/support/contacts/p1/', 'agent/contacts/p1/', '.sa-summary', 1],
@@ -2925,9 +2987,8 @@ describe('bulk changes', () => {
 
   it('selects all, keeps the selection across a refresh that drops a row, and clears it', async () => {
     render(<HelpdeskAdmin basePath="/support" locale="en" />);
-    fireEvent.click(
-      await screen.findByRole('checkbox', { name: 'Select all' })
-    );
+    await screen.findByRole('checkbox', { name: 'Select DG-1001' });
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select all' }));
     expect(status().textContent).toBe('3 selected');
 
     routes['agent/conversations/?'] = { conversations: [three[2], three[0]] };
@@ -3019,9 +3080,8 @@ describe('bulk changes', () => {
       })),
     };
     render(<HelpdeskAdmin basePath="/support" locale="en" />);
-    fireEvent.click(
-      await screen.findByRole('checkbox', { name: 'Select all' })
-    );
+    await screen.findByRole('checkbox', { name: 'Select DG-2000' });
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select all' }));
     const bar = screen.getByRole('toolbar', { name: 'Change selected' });
     const select = within(bar).getByRole('combobox', {
       name: 'Status',
@@ -3233,6 +3293,8 @@ describe('conversation shortcuts', () => {
     const sheet = await screen.findByRole('dialog', {
       name: 'Keyboard shortcuts',
     });
+    // The theme's tokens are set on .sa, so a dialog outside it has no colours.
+    expect(sheet.closest('.sa')).not.toBeNull();
     const keys = [...sheet.querySelectorAll('dt')].map(dt => dt.textContent);
     expect(keys).toEqual([
       'j k',
@@ -3342,7 +3404,7 @@ describe('inbox beside a conversation', () => {
     );
     await screen.findByText('The CSV export fails');
     const row = await screen.findByRole('link', { name: /DG-1000/ });
-    expect(row.closest('tr')?.getAttribute('aria-current')).toBe('true');
+    expect(row.closest('li')?.getAttribute('aria-current')).toBe('true');
     expect(
       screen.getByRole('link', { name: 'Inbox' }).getAttribute('href')
     ).toBe('/support/conversations/?tag=billing');
@@ -3360,52 +3422,72 @@ describe('details sidebar', () => {
     // Newer Node versions shadow jsdom's localStorage with their own, which
     // is undefined unless Node runs with --localstorage-file.
     vi.stubGlobal('localStorage', sessionStorage);
+    setAsideOn(true);
     window.history.replaceState(null, '', '/support/conversations/c1/');
   });
   const toggle = () =>
     screen.findByRole('button', { name: /^(Details|Hide details)$/ });
   const aside = () => screen.getByRole('complementary', { hidden: true });
-  const widen = (width: number) => {
-    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(
-      width
-    );
-  };
 
-  it('starts hidden in a narrow container, opens, and stays open after a reload', async () => {
+  it('starts open and stays hidden once hidden', async () => {
     render(<HelpdeskAdmin basePath="/support" locale="en" />);
     const button = await toggle();
-    expect(button.textContent).toBe('Details');
-    expect(button.getAttribute('aria-expanded')).toBe('false');
+    expect(button.getAttribute('aria-label')).toBe('Hide details');
+    expect(button.getAttribute('aria-expanded')).toBe('true');
     expect(button.getAttribute('aria-controls')).toBe(aside().id);
-    expect(aside().hidden).toBe(true);
-
-    fireEvent.click(button);
-    expect(button.textContent).toBe('Hide details');
-    expect(button.getAttribute('aria-expanded')).toBe('true');
-    expect(aside().hidden).toBe(false);
-
-    cleanup();
-    render(<HelpdeskAdmin basePath="/support" locale="en" />);
-    expect((await toggle()).getAttribute('aria-expanded')).toBe('true');
-    expect(aside().hidden).toBe(false);
-  });
-
-  it('starts open in a wide container and stays hidden once hidden', async () => {
-    widen(1440);
-    render(<HelpdeskAdmin basePath="/support" locale="en" />);
-    const button = await toggle();
-    expect(button.getAttribute('aria-expanded')).toBe('true');
     expect(aside().hidden).toBe(false);
 
     fireEvent.click(button);
+    expect(button.getAttribute('aria-label')).toBe('Details');
     cleanup();
     render(<HelpdeskAdmin basePath="/support" locale="en" />);
     expect((await toggle()).getAttribute('aria-expanded')).toBe('false');
     expect(aside().hidden).toBe(true);
   });
 
+  it('covers the thread with the details where both do not fit, and starts on the thread every time', async () => {
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe() {}
+        disconnect() {}
+      }
+    );
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(390);
+    render(<HelpdeskAdmin basePath="/support" locale="en" />);
+    const button = await toggle();
+    expect(aside().hidden).toBe(true);
+    expect(screen.getByRole('textbox', { name: 'Reply' })).toBeTruthy();
+
+    fireEvent.click(button);
+    expect(aside().hidden).toBe(false);
+    expect(screen.queryByRole('textbox', { name: 'Reply' })).toBeNull();
+
+    cleanup();
+    render(<HelpdeskAdmin basePath="/support" locale="en" />);
+    await toggle();
+    expect(aside().hidden).toBe(true);
+  });
+
+  it('keeps a group of details closed in the next conversation', async () => {
+    onTestFinished(() => sessionStorage.removeItem('helpdesk.section.company'));
+    render(<HelpdeskAdmin basePath="/support" locale="en" />);
+    await toggle();
+    const group = () =>
+      within(aside())
+        .getByRole('heading', { name: 'Company' })
+        .closest('details') as HTMLDetailsElement;
+    expect(group().open).toBe(true);
+    group().open = false;
+    fireEvent(group(), new Event('toggle'));
+
+    cleanup();
+    render(<HelpdeskAdmin basePath="/support" locale="en" />);
+    await toggle();
+    expect(group().open).toBe(false);
+  });
+
   it('moves focus to the toggle when it hides the sidebar with focus inside', async () => {
-    widen(1440);
     render(<HelpdeskAdmin basePath="/support" locale="en" />);
     const button = await toggle();
     const [inside] = within(aside()).getAllByRole('button');
@@ -3418,7 +3500,6 @@ describe('details sidebar', () => {
   });
 
   it('falls back to the default and still toggles when storage is blocked', async () => {
-    widen(1440);
     vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
       throw new DOMException('blocked', 'SecurityError');
     });
@@ -3488,7 +3569,10 @@ describe('details sidebar', () => {
     window.history.replaceState(null, '', '/support/conversations/c1/');
     render(<HelpdeskAdmin basePath="/support" locale="en" />);
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Merge into…' }));
+    const menu = openMenu(
+      await screen.findByRole('button', { name: 'More options' })
+    );
+    fireEvent.click(within(menu).getByRole('button', { name: 'Merge into…' }));
     fireEvent.click(
       await screen.findByRole('button', { name: 'DG-1001 CSV export' })
     );
@@ -3681,28 +3765,53 @@ describe('features and the send menu', () => {
     expect(await screen.findByText('Resolved DG-1000')).toBeTruthy();
   });
 
-  it('keeps the inbox bar to one line and opens the tray with the rating filters and the queue switch', async () => {
+  it('filters by status and rating above the list, without opening the tray', async () => {
     render(<HelpdeskAdmin basePath="/support" locale="en" />);
-    await screen.findByRole('group', { name: 'Assignee' });
-    expect(
-      screen.queryByRole('checkbox', { name: 'Work the queue' })
-    ).toBeNull();
-    expect(screen.queryByRole('combobox', { name: 'Status' })).toBeNull();
-
-    await openTray();
-    const status = screen.getByRole('combobox', { name: 'Status' });
+    const status = await screen.findByRole('combobox', { name: 'Status' });
     expect(
       within(status)
         .getAllByRole('option')
         .map(o => o.textContent)
         .slice(-3)
     ).toEqual(['Snoozed', 'Rated good', 'Rated bad']);
-    expect(
-      screen.getByRole('checkbox', { name: 'Work the queue' })
-    ).toBeTruthy();
 
     fireEvent.change(status, { target: { value: 'rated-good' } });
     expect(window.location.search).toBe('?status=rated-good');
+  });
+
+  it('assigns, resolves and reopens a conversation from its header', async () => {
+    const patches: unknown[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: string, init?: RequestInit) => {
+        if (init?.method === 'PATCH') {
+          patches.push(JSON.parse(String(init.body)));
+          return new Response('{}');
+        }
+        return respond(String(input));
+      })
+    );
+    onTestFinished(() => {
+      routes['agent/conversations/c1/'] = original;
+    });
+    window.history.replaceState(null, '', '/support/conversations/c1/');
+    render(<HelpdeskAdmin basePath="/support" locale="en" />);
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Assign to me' })
+    );
+    await waitFor(() => expect(patches).toEqual([{ assigneeId: 'a1' }]));
+
+    routes['agent/conversations/c1/'] = {
+      ...(original as object),
+      conversation: { ...conversation, assigneeId: 'a1', status: 'resolved' },
+    };
+    fireEvent.click(screen.getByRole('button', { name: 'Resolve' }));
+    const reopen = await screen.findByRole('button', { name: 'Reopen' });
+    expect(screen.queryByRole('button', { name: 'Assign to me' })).toBeNull();
+    expect(patches.at(-1)).toEqual({ status: 'resolved' });
+
+    fireEvent.click(reopen);
+    await waitFor(() => expect(patches.at(-1)).toEqual({ status: 'open' }));
   });
 });
 
@@ -3721,25 +3830,17 @@ describe('filters beside an open conversation', () => {
     expect(document.activeElement).toBe(options);
   });
 
-  it('keeps the conversation open when an assignee tab changes the list', async () => {
+  it('keeps the conversation open when the sidebar changes the list', async () => {
     window.history.replaceState(null, '', '/support/conversations/c1/');
     render(<HelpdeskAdmin basePath="/support" locale="en" />);
-    // jsdom has no container width, so the stylesheet hides the list beside a thread.
-    const group = await screen.findByRole('group', {
-      name: 'Assignee',
-      hidden: true,
-    });
     await screen.findByRole('textbox', { name: 'Reply' });
 
     fireEvent.click(
-      within(group).getByRole('button', {
-        name: /Assigned to me/,
-        hidden: true,
-      })
+      within(await sidebar()).getByRole('button', { name: /^Assigned to me/ })
     );
 
     expect(window.location.pathname).toBe('/support/conversations/c1/');
-    expect(window.location.search).toBe('?status=open&assignee=me');
+    expect(window.location.search).toBe('?assignee=me');
     expect(screen.getByRole('textbox', { name: 'Reply' })).toBeTruthy();
   });
 

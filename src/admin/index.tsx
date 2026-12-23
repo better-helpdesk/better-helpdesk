@@ -1,13 +1,6 @@
 'use client';
 
-import {
-  useEffect,
-  useId,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 
 import type { Feature, Locale } from '../config';
 import {
@@ -29,7 +22,6 @@ import {
   type QueueEntry,
   useAdminRoute,
 } from './context';
-import { ConversationView } from './conversation';
 import { CompanyList, CompanyView, ContactList, ContactView } from './crm';
 import { DealsBoard } from './deals';
 import { AwayControl, Inbox } from './inbox';
@@ -115,7 +107,6 @@ export function HelpdeskAdmin({
     }
   });
   const [sheet, setSheet] = useState(false);
-  const panes = usePanesTop();
   useShortcuts(me.data ? { '?': () => setSheet(true) } : {});
 
   // An action whose failure no handler caught would otherwise fail silently.
@@ -231,46 +222,12 @@ export function HelpdeskAdmin({
                 </nav>
                 <div className="sa-me">
                   <NotificationBell />
-                  <Avatar name={me.data.agent.name} agent />
                   <AwayControl />
+                  <Avatar name={me.data.agent.name} agent />
                 </div>
               </div>
             )}
-            {(view === 'inbox' || view === 'conversation') && (
-              // The list stays mounted beside the thread, so it keeps its cursor and data; CSS hides it on a narrow container.
-              <div
-                ref={panes}
-                className="sa-panes"
-                data-open={route.conversation ? '' : undefined}>
-                <div className="sa-list-pane">
-                  <Inbox />
-                </div>
-                {route.conversation && (
-                  // biome-ignore lint/a11y/noStaticElementInteractions: Escape bubbles up from the composer and the thread's controls.
-                  <div
-                    className="sa-thread-pane"
-                    onKeyDown={e => {
-                      if (
-                        e.key !== 'Escape' ||
-                        e.defaultPrevented ||
-                        (e.target as Element).closest('dialog')
-                      )
-                        return;
-                      const row =
-                        e.currentTarget.parentElement?.querySelector<HTMLElement>(
-                          '.sa-list-pane tr[aria-current] a'
-                        );
-                      if (row?.checkVisibility?.() === false) return;
-                      row?.focus();
-                    }}>
-                    <ConversationView
-                      key={route.conversation}
-                      id={route.conversation}
-                    />
-                  </div>
-                )}
-              </div>
-            )}
+            {(view === 'inbox' || view === 'conversation') && <Inbox />}
             {view === 'contacts' && <ContactList />}
             {view === 'contact' && route.contact && (
               <ContactView key={route.contact} id={route.contact} />
@@ -284,17 +241,17 @@ export function HelpdeskAdmin({
             {view === 'overview' && <OverviewPage />}
             {view === 'settings' && <Settings />}
             {view === 'audit' && <AuditLog />}
+            <Dialog
+              open={sheet}
+              title={t('admin.shortcuts')}
+              onClose={() => setSheet(false)}>
+              <ShortcutSheet
+                t={t}
+                canned={me.data.features.canned}
+                onClose={() => setSheet(false)}
+              />
+            </Dialog>
           </div>
-          <Dialog
-            open={sheet}
-            title={t('admin.shortcuts')}
-            onClose={() => setSheet(false)}>
-            <ShortcutSheet
-              t={t}
-              canned={me.data.features.canned}
-              onClose={() => setSheet(false)}
-            />
-          </Dialog>
         </AdminProvider>
       )}
     </>
@@ -348,13 +305,13 @@ function ShortcutSheet({
   return (
     <div className="sa-dialog-body">
       <h2>{t('admin.shortcuts')}</h2>
-      <label>
+      <label className="sa-toggle">
         <input
           type="checkbox"
           checked={keysOn}
           aria-describedby={hintId}
           onChange={e => setKeysOn(e.target.checked)}
-        />{' '}
+        />
         {t('admin.singleKeys')}
       </label>
       <p id={hintId} className="sa-muted">
@@ -387,34 +344,4 @@ function ShortcutSheet({
       </div>
     </div>
   );
-}
-
-/**
- * Where the panes start on the page, for their height: a host's header above
- * them would otherwise push the composer and Send below the window. Measured
- * before paint, so the panes never draw at the wrong height first.
- */
-function usePanesTop() {
-  const ref = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    const measure = () => {
-      const top = `${Math.round(el.getBoundingClientRect().top + window.scrollY)}px`;
-      if (el.style.getPropertyValue('--sa-panes-top') !== top)
-        el.style.setProperty('--sa-panes-top', top);
-    };
-    measure();
-    const observer =
-      typeof ResizeObserver === 'undefined'
-        ? null
-        : new ResizeObserver(measure);
-    observer?.observe(document.body);
-    window.addEventListener('resize', measure);
-    return () => {
-      observer?.disconnect();
-      window.removeEventListener('resize', measure);
-    };
-  });
-  return ref;
 }

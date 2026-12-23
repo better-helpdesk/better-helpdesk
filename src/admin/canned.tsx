@@ -32,8 +32,8 @@ export function CannedReplies() {
 
   return (
     <div className="sa">
-      <div className="sa-toolbar">
-        <span className="sa-grow" />
+      <div className="sa-page-head">
+        <h2 className="sa-grow">{t('admin.canned')}</h2>
         {!readOnly && (
           <button
             type="button"

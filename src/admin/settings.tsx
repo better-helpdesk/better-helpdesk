@@ -180,6 +180,14 @@ export function AuditLog() {
                 <h4 className="sa-audit-day">{day(first.createdAt)}</h4>
               )}
               <div className="sa-toolbar sa-fine">
+                <time dateTime={first.createdAt}>
+                  {group.length > 1 &&
+                    `${new Date(last.createdAt).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' })}–`}
+                  {new Date(first.createdAt).toLocaleTimeString(locale, {
+                    hour: '2-digit',
+                    minute: '2-digit',
+                  })}
+                </time>
                 <strong>{first.agentName ?? t('event.formerAgent')}</strong>
                 <span>
                   {actions
@@ -190,15 +198,6 @@ export function AuditLog() {
                     .join(' · ')}
                 </span>
                 {target(first)}
-                <span className="sa-grow" />
-                <time dateTime={first.createdAt}>
-                  {group.length > 1 &&
-                    `${new Date(last.createdAt).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' })}–`}
-                  {new Date(first.createdAt).toLocaleTimeString(locale, {
-                    hour: '2-digit',
-                    minute: '2-digit',
-                  })}
-                </time>
               </div>
               {changed.length > 0 && (
                 <p className="sa-fine sa-muted">
@@ -623,68 +622,74 @@ export function Settings() {
 
   return (
     <div className="sa">
-      <form
-        className="sa-card"
-        onSubmit={async e => {
-          e.preventDefault();
-          setError(false);
-          try {
-            await api('agent/settings', {
-              method: 'PUT',
-              body: { confirmation },
-            });
-            toast.show(t('admin.saved'));
-          } catch {
-            setError(true);
-          }
-        }}>
-        <h3>{t('admin.confirmationTitle')}</h3>
-        <p className="sa-muted">{t('admin.confirmationHint')}</p>
-        <fieldset className="sa-seg" aria-label={t('admin.language')}>
-          {LOCALES.map(({ key, label }) => (
-            <button
-              key={key}
-              type="button"
-              aria-pressed={key === language}
-              onClick={() => setLanguage(key)}>
-              {label}
-              {confirmation[key]?.trim() && (
-                <span className="sa-count" aria-hidden="true">
-                  {' '}
-                  •
-                </span>
-              )}
-            </button>
-          ))}
-        </fieldset>
-        <textarea
-          key={language}
-          className="sa-textarea"
-          aria-label={LOCALES.find(l => l.key === language)?.label}
-          maxLength={1000}
-          readOnly={readOnly}
-          // The default shows what is sent while this stays empty.
-          placeholder={translator(language)('thread.confirmEmail')}
-          value={confirmation[language] ?? ''}
-          onChange={e =>
-            setConfirmation(c => ({ ...c, [language]: e.target.value }))
-          }
-        />
-        {!readOnly && (
-          <div className="sa-toolbar">
-            <span className="sa-grow" />
-            <button type="submit" className="sa-btn sa-primary">
-              {t('admin.save')}
-            </button>
-          </div>
-        )}
-        {error && <p className="sa-error">{t('admin.error')}</p>}
-        {toast.node}
-      </form>
-      <Recipients />
-      <ClosedDays />
-      {me.ai && <AiSettings />}
-      <Team />
+      <div className="sa-cols">
+        <div className="sa">
+          <form
+            className="sa-card"
+            onSubmit={async e => {
+              e.preventDefault();
+              setError(false);
+              try {
+                await api('agent/settings', {
+                  method: 'PUT',
+                  body: { confirmation },
+                });
+                toast.show(t('admin.saved'));
+              } catch {
+                setError(true);
+              }
+            }}>
+            <h3>{t('admin.confirmationTitle')}</h3>
+            <p className="sa-muted">{t('admin.confirmationHint')}</p>
+            <fieldset className="sa-seg" aria-label={t('admin.language')}>
+              {LOCALES.map(({ key, label }) => (
+                <button
+                  key={key}
+                  type="button"
+                  aria-pressed={key === language}
+                  onClick={() => setLanguage(key)}>
+                  {label}
+                  {confirmation[key]?.trim() && (
+                    <span className="sa-count" aria-hidden="true">
+                      {' '}
+                      •
+                    </span>
+                  )}
+                </button>
+              ))}
+            </fieldset>
+            <textarea
+              key={language}
+              className="sa-textarea"
+              aria-label={LOCALES.find(l => l.key === language)?.label}
+              maxLength={1000}
+              readOnly={readOnly}
+              // The default shows what is sent while this stays empty.
+              placeholder={translator(language)('thread.confirmEmail')}
+              value={confirmation[language] ?? ''}
+              onChange={e =>
+                setConfirmation(c => ({ ...c, [language]: e.target.value }))
+              }
+            />
+            {!readOnly && (
+              <div className="sa-toolbar">
+                <span className="sa-grow" />
+                <button type="submit" className="sa-btn sa-primary">
+                  {t('admin.save')}
+                </button>
+              </div>
+            )}
+            {error && <p className="sa-error">{t('admin.error')}</p>}
+            {toast.node}
+          </form>
+          <Recipients />
+        </div>
+        <div className="sa">
+          <ClosedDays />
+          {me.ai && <AiSettings />}
+          <Team />
+        </div>
+      </div>
     </div>
   );
 }

@@ -29,6 +29,17 @@ export const paths = {
   x: 'M18 6 6 18M6 6l12 12',
   text: 'M4 6h16M4 12h10M4 18h7',
   panel: 'M4 5h16v14H4zM15 5v14',
+  sidebar: 'M4 5h16v14H4zM9 5v14',
+  more: 'M6 12a1 1 0 1 1-2 0 1 1 0 0 1 2 0zM13 12a1 1 0 1 1-2 0 1 1 0 0 1 2 0zM20 12a1 1 0 1 1-2 0 1 1 0 0 1 2 0z',
+  chats: 'M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z',
+  mine: 'M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z',
+  unassigned:
+    'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM17 8l5 5M22 8l-5 5',
+  high: 'M12 9v4M12 17h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z',
+  moon: 'M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z',
+  inbox:
+    'M22 12h-6l-2 3h-4l-2-3H2M5.5 5.1 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.5-6.9A2 2 0 0 0 16.7 4H7.3a2 2 0 0 0-1.8 1.1z',
+  view: 'M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z',
   external:
     'M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5',
   bell: 'M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.94 1.94 0 0 0 3.4 0',
@@ -61,13 +72,13 @@ const bone = (width: number | string, height?: number, round = false) => (
 export function Skeleton({
   kind,
   label,
-  columns,
+  columns = 4,
   summary = false,
   aside = true,
 }: {
-  kind: 'table' | 'thread' | 'cards';
+  kind: 'list' | 'table' | 'thread' | 'cards';
   label: string;
-  /** For a CRM list: one avatar-and-name column, then plain ones. Without it, the inbox's row. */
+  /** For a table: one avatar-and-name column, then plain ones. */
   columns?: number;
   /** The contact page's summary card under the page head. */
   summary?: boolean;
@@ -80,6 +91,66 @@ export function Skeleton({
       {label}
     </span>
   );
+  if (kind === 'list') {
+    return (
+      <div className="sa-skeleton" aria-busy="true">
+        {status}
+        <ul className="sa-rows" aria-hidden="true">
+          {rows.map(i => (
+            <li key={i}>
+              {bone(28, 28, true)}
+              <div className="sa-row-main">
+                {bone(`${[50, 38, 56, 44, 60, 34][i]}%`)}
+                {bone(`${[82, 68, 90, 75, 86, 64][i]}%`)}
+                {bone(120)}
+              </div>
+            </li>
+          ))}
+        </ul>
+      </div>
+    );
+  }
+  if (kind === 'thread') {
+    return (
+      <div className="sa-convo sa-skeleton" aria-busy="true">
+        {status}
+        <div className="sa-convo-head" aria-hidden="true">
+          <h2>{bone('min(320px, 60%)')}</h2>
+          <span className="sa-fine">{bone(160)}</span>
+        </div>
+        <div className="sa-convo-body" aria-hidden="true">
+          <div className="sa-scroll">
+            <div className="sa-thread">
+              {[60, 45, 70].map((width, i) => (
+                <div
+                  key={width}
+                  className="sa-msg"
+                  data-author={i === 1 ? 'agent' : 'contact'}>
+                  {bone(28, 28, true)}
+                  <div>
+                    <header>{bone(140)}</header>
+                    <div className="sa-msg-body" style={{ width: `${width}%` }}>
+                      {bone('90%')}
+                      <br />
+                      {bone('60%')}
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+        <aside aria-hidden="true" hidden={!aside}>
+          {[96, 140, 72].map(height => (
+            <div key={height} className="sa-section">
+              {bone(96)}
+              {bone('100%', height)}
+            </div>
+          ))}
+        </aside>
+      </div>
+    );
+  }
   if (kind === 'table') {
     return (
       <div className="sa-table-wrap sa-skeleton" aria-busy="true">
@@ -87,7 +158,7 @@ export function Skeleton({
         <table className="sa-table" aria-hidden="true">
           <thead>
             <tr>
-              {rows.slice(0, columns ?? 4).map(c => (
+              {rows.slice(0, columns).map(c => (
                 <th key={c}>{bone(64)}</th>
               ))}
             </tr>
@@ -95,39 +166,15 @@ export function Skeleton({
           <tbody>
             {rows.map(i => (
               <tr key={i}>
-                {columns ? (
-                  <>
-                    <td>
-                      <span className="sa-who">
-                        {bone(28, 28, true)}
-                        {bone(`${[50, 38, 56, 44, 60, 34][i]}%`)}
-                      </span>
-                    </td>
-                    {rows.slice(1, columns).map(c => (
-                      <td key={c}>{bone(72)}</td>
-                    ))}
-                  </>
-                ) : (
-                  <>
-                    <td>{bone(44, 22, true)}</td>
-                    <td>
-                      <div className="sa-cell">
-                        {bone(26, 26)}
-                        <div className="sa-cell-title">
-                          <span>{bone(`${[62, 48, 70, 55, 66, 44][i]}%`)}</span>
-                          <span className="sa-fine">{bone(120)}</span>
-                        </div>
-                      </div>
-                    </td>
-                    <td>
-                      <span className="sa-who">
-                        {bone(28, 28, true)}
-                        {bone(96)}
-                      </span>
-                    </td>
-                    <td>{bone(56, 22, true)}</td>
-                  </>
-                )}
+                <td>
+                  <span className="sa-who">
+                    {bone(28, 28, true)}
+                    {bone(`${[50, 38, 56, 44, 60, 34][i]}%`)}
+                  </span>
+                </td>
+                {rows.slice(1, columns).map(c => (
+                  <td key={c}>{bone(72)}</td>
+                ))}
               </tr>
             ))}
           </tbody>
@@ -152,39 +199,11 @@ export function Skeleton({
         </div>
       )}
       <div className="sa-split" aria-hidden="true">
-        {kind === 'thread' ? (
-          <div className="sa">
-            <div className="sa-toolbar sa-fields sa-props">
-              {rows.slice(1).map(i => (
-                <span key={i}>{bone('100%', 36)}</span>
-              ))}
-            </div>
-            <div className="sa-thread">
-              {[60, 45, 70].map((width, i) => (
-                <div
-                  key={width}
-                  className="sa-msg"
-                  data-author={i === 1 ? 'agent' : 'contact'}>
-                  {bone(28, 28, true)}
-                  <div>
-                    <header>{bone(140)}</header>
-                    <div className="sa-msg-body" style={{ width: `${width}%` }}>
-                      {bone('90%')}
-                      <br />
-                      {bone('60%')}
-                    </div>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        ) : (
-          <section className="sa-card">
-            <h3>{bone(96)}</h3>
-            {bone('100%', 160)}
-          </section>
-        )}
-        <aside className="sa" hidden={!aside}>
+        <section className="sa-card">
+          <h3>{bone(96)}</h3>
+          {bone('100%', 160)}
+        </section>
+        <aside className="sa">
           {[96, 140, 72].map(height => (
             <div key={height} className="sa-card">
               <h3>{bone(96)}</h3>
@@ -377,7 +396,8 @@ function storedSwitch(key: string, byDefault: boolean) {
   const read = () => {
     try {
       const value = localStorage.getItem(key);
-      return value === null ? byDefault : value === 'on';
+      // The details column was stored as `open` or `closed` up to 1.3.
+      return value === null ? byDefault : value === 'on' || value === 'open';
     } catch {
       return fallback;
     }
@@ -419,6 +439,52 @@ const titleCount = storedSwitch('helpdesk.titleCount', true);
 export const setTitleCountOn = titleCount.set;
 /** Whether new notifications are counted in the tab title; muted per browser. */
 export const useTitleCountOn = () => useStoredSwitch(titleCount);
+
+const sidebar = storedSwitch('helpdesk.sidebar', true);
+export const setSidebarOn = sidebar.set;
+/** Whether the inbox's views and inboxes show as a column, where one fits. */
+export const useSidebarOn = () => useStoredSwitch(sidebar);
+
+const aside = storedSwitch('helpdesk.aside', true);
+export const setAsideOn = aside.set;
+/** Whether a conversation's details show beside it, where they fit. */
+export const useAsideOn = () => useStoredSwitch(aside);
+
+const sections = {
+  properties: storedSwitch('helpdesk.section.properties', true),
+  company: storedSwitch('helpdesk.section.company', true),
+  context: storedSwitch('helpdesk.section.context', true),
+  attachments: storedSwitch('helpdesk.section.attachments', true),
+  participants: storedSwitch('helpdesk.section.participants', true),
+};
+
+/** A group in a conversation's details. One an agent closes stays closed in the next conversation. */
+export function Section({
+  name,
+  title,
+  children,
+}: {
+  name: keyof typeof sections;
+  title: string;
+  children: ReactNode;
+}) {
+  const stored = sections[name];
+  const open = useStoredSwitch(stored);
+  return (
+    <details
+      className="sa-section"
+      open={open}
+      onToggle={e => {
+        if (e.currentTarget.open !== open) stored.set(e.currentTarget.open);
+      }}>
+      <summary>
+        <h3>{title}</h3>
+        <Svg d={paths.chevron} />
+      </summary>
+      {children}
+    </details>
+  );
+}
 
 /**
  * Single-key shortcuts on the window, keyed by `KeyboardEvent.key` with letters
@@ -604,7 +670,7 @@ export function CustomFields({
   });
 }
 
-/** A property of the open record, labelled above its control so it never reads as a filter. */
+/** A property of the open record, its label beside its control. */
 export function Property({
   label,
   children,
@@ -614,7 +680,7 @@ export function Property({
 }) {
   return (
     <div className="sa-prop">
-      <span className="sa-eyebrow" aria-hidden="true">
+      <span className="sa-prop-label" aria-hidden="true">
         {label}
       </span>
       {children}
