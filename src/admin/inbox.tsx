@@ -284,7 +284,11 @@ export function Inbox() {
                     label: v.name,
                     icon: paths.view,
                     count: v.count,
-                    filters: Object.fromEntries(new URLSearchParams(v.query)),
+                    // A view saved without an order has the default one, not the current.
+                    filters: {
+                      sort: '',
+                      ...Object.fromEntries(new URLSearchParams(v.query)),
+                    },
                   })),
                 ],
               ] as [string, Entry[]][]
@@ -529,14 +533,22 @@ export function Inbox() {
                   </label>
                   <div className="sa-filters-wide sa-filters-foot">
                     {!sidebar && (
-                      <label className="sa-toggle">
-                        <input
-                          type="checkbox"
-                          checked={queueOn}
-                          onChange={e => setQueueOn(e.target.checked)}
-                        />
-                        {t('admin.workQueue')}
-                      </label>
+                      <>
+                        <label className="sa-toggle">
+                          <input
+                            type="checkbox"
+                            checked={queueOn}
+                            onChange={e => setQueueOn(e.target.checked)}
+                          />
+                          {t('admin.workQueue')}
+                        </label>
+                        <button
+                          type="button"
+                          className="sa-link"
+                          onClick={openShortcuts}>
+                          {t('admin.shortcuts')}
+                        </button>
+                      </>
                     )}
                     {!nav && !sidebar && <AwayControl />}
                     <span className="sa-grow" />
@@ -1181,13 +1193,7 @@ export function ConversationList({
       move(active === -1 ? 0 : Math.min(active + 1, rows.length - 1))
     ),
     k: shown(() => move(active === -1 ? 0 : Math.max(active - 1, 0))),
-    // Enter on a control in the open thread is that control's.
-    Enter: shown(e => {
-      const target = e.composedPath()[0];
-      if (target instanceof Element && target.closest('button, a, summary'))
-        return;
-      if (row) open(row.id);
-    }),
+    Enter: shown(() => row && open(row.id)),
     x: shown(e => row && toggle(row.id, e.shiftKey)),
   });
 

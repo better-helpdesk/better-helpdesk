@@ -796,6 +796,74 @@ describe('HelpdeskAdmin', () => {
     );
   });
 
+  it('opens a saved view in the order it was saved with, and keeps the current order for the other entries', async () => {
+    routes['agent/views/'] = {
+      views: [
+        {
+          id: 'v1',
+          name: 'Billing',
+          query: 'status=open&tag=billing',
+          shared: false,
+          count: 1,
+        },
+        {
+          id: 'v2',
+          name: 'Billing by priority',
+          query: 'status=open&tag=billing&sort=priority',
+          shared: true,
+          count: 1,
+        },
+      ],
+    };
+    onTestFinished(() => {
+      routes['agent/views/'] = { views: [] };
+    });
+    window.history.replaceState(null, '', '/support/?sort=priority');
+    render(<HelpdeskAdmin basePath="/support" locale="en" />);
+    const views = await sidebar();
+    fireEvent.click(within(views).getByRole('button', { name: /Unassigned/ }));
+    expect(new URLSearchParams(window.location.search).get('sort')).toBe(
+      'priority'
+    );
+
+    const billing = await within(views).findByRole('button', {
+      name: 'Billing 1',
+    });
+    fireEvent.click(billing);
+    expect(new URLSearchParams(window.location.search).has('sort')).toBe(false);
+    await waitFor(() =>
+      expect(billing.getAttribute('aria-current')).toBe('true')
+    );
+  });
+
+  it('opens the list of shortcuts from the tray where the sidebar does not fit', async () => {
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe() {}
+        disconnect() {}
+      }
+    );
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(390);
+    const { showModal, close } = HTMLDialogElement.prototype;
+    HTMLDialogElement.prototype.showModal = function () {
+      this.open = true;
+    };
+    HTMLDialogElement.prototype.close = function () {
+      this.open = false;
+      this.dispatchEvent(new Event('close'));
+    };
+    onTestFinished(() => {
+      Object.assign(HTMLDialogElement.prototype, { showModal, close });
+    });
+    render(<HelpdeskAdmin basePath="/support" locale="en" />);
+    await openTray();
+    fireEvent.click(screen.getByRole('button', { name: 'Keyboard shortcuts' }));
+    expect(
+      await screen.findByRole('dialog', { name: 'Keyboard shortcuts' })
+    ).toBeTruthy();
+  });
+
   it('lists saved views in the sidebar, and keeps the save link in the tray', async () => {
     routes['agent/views/'] = {
       views: [

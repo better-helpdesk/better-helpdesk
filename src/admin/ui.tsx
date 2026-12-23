@@ -523,7 +523,7 @@ export function useShortcuts(
         (target.getRootNode() as Document | ShadowRoot).querySelector(
           'dialog[open]'
         ) ||
-        (key === 'Enter' && target.closest('button, a, [role="tab"]'))
+        (key === 'Enter' && target.closest('button, a, summary, [role="tab"]'))
       ) {
         return;
       }

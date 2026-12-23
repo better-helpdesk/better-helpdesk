@@ -90,6 +90,20 @@ it('keeps the highlighted conversation when the rows re-sort', () => {
   expect(onOpen).toHaveBeenCalledWith('b');
 });
 
+it('leaves Enter to a group of details, which opens and closes on it', () => {
+  const onOpen = vi.fn();
+  render(list([row('a')], onOpen));
+  const details = document.createElement('details');
+  const summary = document.createElement('summary');
+  details.append(summary);
+  document.body.append(details);
+  onTestFinished(() => details.remove());
+
+  fireEvent.keyDown(document.body, { key: 'j' });
+  expect(fireEvent.keyDown(summary, { key: 'Enter' })).toBe(true);
+  expect(onOpen).not.toHaveBeenCalled();
+});
+
 it('leaves j to the text when typed in an editable field, and takes it from inside a shadow root', () => {
   const { container } = render(list([row('a'), row('b')], vi.fn()));
   const active = () => container.querySelectorAll('li[data-active="true"]');

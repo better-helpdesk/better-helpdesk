@@ -610,7 +610,8 @@ export const adminCss = `
 .sa-row-actions .sa-btn:hover { background: var(--a-bg); border-color: var(--a-border); }
 .sa-canned-table td:last-child { width: 1%; white-space: nowrap; }
 .sa-canned-table .sa-clamp { min-width: 180px; max-width: 60ch; }
-.sa-filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(108px, 1fr)); gap: 8px 12px; padding: 10px 12px; border: 1px solid var(--a-border); border-radius: var(--a-radius); background: var(--a-subtle); }
+/* Scrolls in a short window, so the list below it keeps some height. */
+.sa-filters { max-height: max(160px, calc(100dvh - var(--sa-panes-top, 0px) - 340px)); overflow-y: auto; display: grid; grid-template-columns: repeat(auto-fit, minmax(108px, 1fr)); gap: 8px 12px; padding: 10px 12px; border: 1px solid var(--a-border); border-radius: var(--a-radius); background: var(--a-subtle); }
 .sa-filters[hidden] { display: none; }
 .sa-filters-wide { grid-column: 1 / -1; }
 .sa-filters-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding-top: 8px; border-top: 1px solid var(--a-border); }
