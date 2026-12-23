@@ -79,6 +79,27 @@ describe('roles', () => {
       role: 'supervisor',
     });
   });
+
+  it("leaves the widget's notice to a supervisor once there is one, and never to a viewer", async () => {
+    h.addUser('agent', { isAgent: true });
+    h.addUser('eve', { isAgent: true, role: 'viewer' });
+    h.addUser('boss', { isAgent: true, role: 'supervisor' });
+    const save = async (user: string) => {
+      const notice = { enabled: true, until: null, inboxes: [], text: {} };
+      const { status } = await h.call('PUT', 'agent/settings', {
+        user,
+        body: { notice: { ...notice, title: { en: `By ${user}` } } },
+      });
+      const session = await h.call('GET', 'widget/session?inbox=support');
+      return [status, session.data.notice?.title];
+    };
+    expect(await save('eve')).toEqual([403, undefined]);
+    expect(await save('agent')).toEqual([200, 'By agent']);
+    await h.call('GET', 'agent/me', { user: 'boss' });
+    expect(await save('boss')).toEqual([200, 'By boss']);
+    expect(await save('agent')).toEqual([403, 'By boss']);
+    expect(await save('eve')).toEqual([403, 'By boss']);
+  });
 });
 
 describe('the audit log', () => {

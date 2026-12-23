@@ -3213,3 +3213,143 @@ describe('bot protection', () => {
     ).toEqual(['stale', 'solved']);
   });
 });
+
+describe('the notice before a message', () => {
+  const notice = {
+    lang: 'de',
+    title: 'Wartung heute Abend',
+    text: 'Siehe [Status](https://status.example.test/) oder [das](javascript:alert(1)).',
+  };
+  const card = () => screen.queryByRole('region', { name: 'Notice' });
+  const show = (extra: Partial<Parameters<typeof Widget>[0]> = {}) =>
+    render(
+      <Widget
+        api="/api/support"
+        inbox="support"
+        locale="en"
+        errors={() => []}
+        {...extra}
+      />
+    );
+  const press = (name: string) =>
+    fireEvent.click(screen.getByRole('button', { name }));
+
+  it('shows on Home and above a new message or ticket, and not in an open conversation', async () => {
+    mockApi({
+      'widget/session': { ...session, notice, conversations: [ownThread] },
+      'widget/conversations/c1/': {
+        conversation: ownThread,
+        messages: [],
+        attachments: [],
+      },
+    });
+    show();
+    press('Open support');
+    await waitFor(() => expect(card()?.textContent).toContain(notice.title));
+    expect(card()?.querySelector('[lang="de"]')?.textContent).toContain(
+      notice.title
+    );
+
+    press('Send us a message');
+    expect(card()?.closest('form')).toBeTruthy();
+    press('Back');
+    await ticketType(/bug/);
+    expect(card()?.closest('form')).toBeTruthy();
+    press('Back');
+
+    fireEvent.click(screen.getByRole('button', { name: /Export broken/ }));
+    await screen.findByRole('button', { name: 'Mark as resolved' });
+    expect(card()).toBeNull();
+    expect(document.body.textContent).not.toContain(notice.title);
+  });
+
+  it('shows above the form of an inbox with one type, and links only to addresses that are safe', async () => {
+    mockApi({ 'widget/session': { ...session, notice } });
+    show({ types: ['question'] });
+    press('Open support');
+    await waitFor(() => expect(card()?.closest('form')).toBeTruthy());
+    expect(
+      [...(card()?.querySelectorAll('a') ?? [])].map(a => [
+        a.textContent,
+        a.href,
+      ])
+    ).toEqual([['Status', 'https://status.example.test/']]);
+    expect(card()?.textContent).toContain('[das](javascript:alert(1))');
+  });
+
+  it.each(['the customer', 'the host'])(
+    'is there as soon as %s opens the widget, in a tab that loaded before it was written',
+    async who => {
+      const routes: Record<string, unknown> = { 'widget/session': session };
+      const calls = mockApi(routes);
+      const { rerender } = show();
+      await waitFor(() => expect(calls).toHaveLength(1));
+      await act(async () => {});
+
+      routes['widget/session'] = { ...session, notice };
+      if (who === 'the customer') press('Open support');
+      else
+        rerender(
+          <Widget
+            api="/api/support"
+            inbox="support"
+            locale="en"
+            errors={() => []}
+            openRequest={{}}
+          />
+        );
+      await waitFor(() => expect(card()?.textContent).toContain(notice.title));
+    }
+  );
+
+  it('is read out once, and again only when its words change', async () => {
+    vi.useFakeTimers({
+      shouldAdvanceTime: true,
+      toFake: ['setInterval', 'clearInterval'],
+    });
+    onTestFinished(() => void vi.useRealTimers());
+    const routes = { 'widget/session': { ...session, notice } };
+    const calls = mockApi(routes);
+    show();
+    press('Open support');
+    const region = document.querySelector(
+      '.panel > [role="status"]'
+    ) as HTMLElement;
+    expect(region.textContent).toBe('');
+    const said: string[] = [];
+    const listen = new MutationObserver(changes => {
+      if (changes.some(c => c.addedNodes.length || c.type === 'characterData'))
+        said.push(region.textContent ?? '');
+    });
+    listen.observe(region, {
+      childList: true,
+      characterData: true,
+      subtree: true,
+    });
+    await waitFor(() => expect(said).toHaveLength(1));
+    expect(said[0]).toContain('Wartung heute AbendSiehe Status oder');
+
+    const minute = async () => {
+      const before = calls.length;
+      await act(async () => vi.advanceTimersByTime(60_000));
+      await waitFor(() => expect(calls.length).toBeGreaterThan(before));
+      await act(async () => {});
+    };
+    await minute();
+    press('Send us a message');
+    press('Back');
+    press('Messages');
+    press('Home');
+    await minute();
+    expect(card()).toBeTruthy();
+    expect(said).toHaveLength(1);
+
+    routes['widget/session'] = {
+      ...session,
+      notice: { ...notice, title: 'Wartung beendet' },
+    };
+    await minute();
+    await waitFor(() => expect(said).toHaveLength(2));
+    expect(said[1]).toContain('Wartung beendet');
+  });
+});

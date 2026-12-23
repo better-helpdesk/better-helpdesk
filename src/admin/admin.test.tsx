@@ -1150,9 +1150,11 @@ describe('HelpdeskAdmin', () => {
     render(<HelpdeskAdmin basePath="/support" locale="en" />);
     await sidebar();
     fireEvent.click(screen.getByRole('button', { name: 'Views and inboxes' }));
-    expect(
-      screen.queryByRole('navigation', { name: 'Views and inboxes' })
-    ).toBeNull();
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('navigation', { name: 'Views and inboxes' })
+      ).toBeNull()
+    );
 
     cleanup();
     render(<HelpdeskAdmin basePath="/support" locale="en" />);
@@ -2100,6 +2102,202 @@ describe('HelpdeskAdmin', () => {
     await waitFor(() =>
       expect(puts).toEqual([{ confirmation: { en: 'Thanks!', de: 'Danke!' } }])
     );
+  });
+
+  describe('the notice in Settings', () => {
+    const stored = {
+      enabled: false,
+      until: null,
+      inboxes: ['sales'],
+      title: { en: 'Maintenance' },
+      text: {},
+    };
+    const openNotice = async (
+      notice: object | null,
+      stored: () => Promise<void> = async () => {}
+    ) => {
+      const puts: { notice: object }[] = [];
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (input: string, init?: RequestInit) => {
+          if (init?.method === 'PUT') {
+            puts.push(JSON.parse(String(init.body)));
+            await stored();
+            return new Response('{"ok":true}');
+          }
+          const url = String(input);
+          return url.includes('agent/settings')
+            ? new Response(JSON.stringify({ confirmation: {}, notice }))
+            : respond(url);
+        })
+      );
+      window.history.replaceState(null, '', '/support/settings/');
+      render(<HelpdeskAdmin basePath="/support" locale="en" />);
+      const heading = await screen.findByRole('heading', {
+        name: 'Notice before a message',
+      });
+      const card = within(heading.closest('form') as HTMLElement);
+      return {
+        puts,
+        card,
+        tick: (name: string) =>
+          fireEvent.click(card.getByRole('checkbox', { name })),
+        write: (text: string) => {
+          const box = card.getByRole('textbox', { name: 'Text' });
+          box.textContent = text;
+          fireEvent.input(box);
+        },
+        save: () => fireEvent.click(card.getByRole('button', { name: 'Save' })),
+      };
+    };
+
+    it('saves a version per language, the inboxes and the end, and then says until when it shows', async () => {
+      const { puts, card, tick, write, save } = await openNotice(null);
+      expect(card.getByText('Not showing')).toBeTruthy();
+      fireEvent.change(card.getByRole('textbox', { name: 'Title' }), {
+        target: { value: 'Maintenance tonight' },
+      });
+      fireEvent.click(card.getByRole('button', { name: 'Deutsch' }));
+      write('Heute ab 22 Uhr.');
+      fireEvent.change(card.getByLabelText('Show until (optional)'), {
+        target: { value: '2099-05-04T22:30' },
+      });
+      tick('Support');
+      tick('Show in the widget');
+      save();
+      await card.findByText('Showing until Mon 4 May, 22:30');
+      expect(puts).toEqual([
+        {
+          notice: {
+            enabled: true,
+            until: new Date('2099-05-04T22:30').toISOString(),
+            inboxes: ['sales'],
+            title: { en: 'Maintenance tonight' },
+            text: { de: 'Heute ab 22 Uhr.' },
+          },
+        },
+      ]);
+    });
+
+    it('stores every inbox ticked as no list, so an inbox added later is in it', async () => {
+      const { puts, card, tick, save } = await openNotice(stored);
+      tick('Support');
+      tick('Show in the widget');
+      save();
+      await card.findByText('Showing now');
+      expect(puts).toMatchObject([{ notice: { inboxes: [], enabled: true } }]);
+    });
+
+    it('asks for an inbox when the only one it was for is gone, rather than showing it in the one left', async () => {
+      routes['agent/me/'] = { ...me, inboxes: ['support'] };
+      onTestFinished(() => {
+        routes['agent/me/'] = me;
+      });
+      const { puts, card, tick, save } = await openNotice({
+        ...stored,
+        enabled: true,
+      });
+      expect(card.getByText('Not showing')).toBeTruthy();
+      save();
+      expect(card.getByRole('alert').textContent).toBe(
+        'Choose at least one inbox.'
+      );
+      expect(puts).toEqual([]);
+
+      tick('Support');
+      save();
+      await card.findByText('Showing now');
+      expect(puts).toMatchObject([{ notice: { inboxes: [] } }]);
+    });
+
+    it('keeps what is typed while a save is on its way', async () => {
+      let arrive = () => {};
+      const { puts, card, save } = await openNotice(
+        { ...stored, enabled: true },
+        () =>
+          new Promise(resolve => {
+            arrive = resolve;
+          })
+      );
+      const title = () =>
+        card.getByRole('textbox', { name: 'Title' }) as HTMLInputElement;
+      fireEvent.change(title(), { target: { value: 'Maintenance at ten' } });
+      save();
+      fireEvent.change(title(), { target: { value: 'Maintenance at eleven' } });
+      arrive();
+      await card.findByText('Saved');
+      expect(title().value).toBe('Maintenance at eleven');
+      expect(puts).toMatchObject([
+        { notice: { title: { en: 'Maintenance at ten' } } },
+      ]);
+    });
+
+    it('leaves an end nobody edited as it is, in the hour that comes twice too', async () => {
+      const zone = process.env.TZ;
+      process.env.TZ = 'America/New_York';
+      onTestFinished(() => {
+        process.env.TZ = zone;
+      });
+      // The second 01:30 of that night; the first is an hour earlier.
+      const until = '2027-11-07T06:30:00.000Z';
+      const { puts, card, save } = await openNotice({ ...stored, until });
+      const end = card.getByLabelText(
+        'Show until (optional)'
+      ) as HTMLInputElement;
+      expect(end.value).toBe('2027-11-07T01:30');
+      save();
+      await waitFor(() => expect(puts).toMatchObject([{ notice: { until } }]));
+
+      fireEvent.change(end, { target: { value: '2027-11-07T04:00' } });
+      save();
+      await waitFor(() =>
+        expect(puts[1]).toMatchObject({
+          notice: { until: '2027-11-07T09:00:00.000Z' },
+        })
+      );
+    });
+
+    it('says when a notice has ended', async () => {
+      const { card } = await openNotice({
+        ...stored,
+        enabled: true,
+        until: new Date('2020-05-04T22:30').toISOString(),
+      });
+      expect(card.getByText('Ended Mon 4 May, 22:30')).toBeTruthy();
+    });
+
+    it('saves nothing without an inbox, without words, or with a text over the limit, whose language it opens', async () => {
+      const { puts, card, tick, write, save } = await openNotice(stored);
+      tick('Sales');
+      save();
+      expect(card.getByRole('alert').textContent).toBe(
+        'Choose at least one inbox.'
+      );
+      tick('Sales');
+
+      fireEvent.click(card.getByRole('button', { name: 'Deutsch' }));
+      write('x'.repeat(1001));
+      fireEvent.click(card.getByRole('button', { name: /English/ }));
+      save();
+      expect(card.getByRole('alert').textContent).toMatch(/up to 1000/);
+      expect(
+        card
+          .getByRole('button', { name: /Deutsch/ })
+          .getAttribute('aria-pressed')
+      ).toBe('true');
+      write('');
+
+      fireEvent.click(card.getByRole('button', { name: /English/ }));
+      fireEvent.change(card.getByRole('textbox', { name: 'Title' }), {
+        target: { value: ' ' },
+      });
+      tick('Show in the widget');
+      save();
+      expect(card.getByRole('alert').textContent).toBe(
+        'Write a title or a text first.'
+      );
+      expect(puts).toEqual([]);
+    });
   });
 
   it('adds and removes the days the team is closed, and saves them in date order', async () => {

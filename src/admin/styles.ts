@@ -529,6 +529,7 @@ export const adminCss = `
 .sa-closed-add .sa-field { margin: 0; }
 .sa-closed-add .sa-grow { min-width: 140px; }
 .sa-choices { display: grid; gap: 8px; margin: 0; border: 0; padding: 0; min-width: 0; }
+.sa-choices > legend { padding: 0; margin-bottom: 8px; }
 .sa-indent { padding-left: 24px; }
 .sa-ai-features { display: grid; gap: 8px; }
 /* A box of fixed size on a line of fixed height: centred on the first line in every browser, and still there when a label wraps. */

@@ -115,6 +115,8 @@ type Summary = {
   typing?: boolean;
 };
 
+type Notice = { lang: Locale; title: string; text: string };
+
 type Session = {
   identified: boolean;
   name: string | null;
@@ -134,6 +136,8 @@ type Session = {
   nextOpening?: string | null;
   agent?: { waiting: number; url: string } | null;
   confirmation?: string | null;
+  /** What the team wants known before anyone writes. */
+  notice?: Notice | null;
   /** What the host calls each priority, such as P1. */
   priorityLabels?: Partial<Record<string, Translated>>;
   ratingScale?: 2 | 5;
@@ -280,6 +284,7 @@ const Icon = {
   search: 'M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16zM21 21l-4.3-4.3',
   ticket:
     'M3 8V6a1 1 0 0 1 1-1h16a1 1 0 0 1 1 1v2a2 2 0 0 0 0 4v2a2 2 0 0 0 0 4v0a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-2a2 2 0 0 0 0-4V8zM9 5v14',
+  info: 'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM12 16v-4M12 8h.01',
   external:
     'M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6',
 };
@@ -601,7 +606,8 @@ export function Widget(props: WidgetProps) {
     });
     setMenuOpen(false);
     setOpen(true);
-  }, [props.openRequest]);
+    refreshSession();
+  }, [props.openRequest, refreshSession]);
   const offeredKey = offered.join(',');
   useEffect(() => {
     if (requested === null || !data) return;
@@ -704,6 +710,22 @@ export function Widget(props: WidgetProps) {
       document.body.style.overflow = previous;
     };
   }, [open, mobile, inline]);
+  const notice = data?.notice ?? null;
+  const noticeKey = notice && `${notice.title}\n${notice.text}`;
+  const noticeShown =
+    open &&
+    noticeKey !== null &&
+    (view.name === 'home' || view.name === 'chat' || view.name === 'form');
+  // A screen reader hears a change in a region that was already there, so this
+  // fills after the panel is up, and only with a notice it has not read out.
+  const [spoken, setSpoken] = useState<Notice | null>(null);
+  const heard = useRef<string | null>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: every session brings a new object; only new words count.
+  useEffect(() => {
+    const fresh = noticeShown && heard.current !== noticeKey;
+    setSpoken(fresh ? notice : null);
+    if (fresh) heard.current = noticeKey;
+  }, [noticeShown, noticeKey]);
   const agentWaiting = data?.agent?.waiting ?? 0;
   const hasConversations = (data?.conversations.length ?? 0) > 0;
   const showBack =
@@ -776,6 +798,10 @@ export function Widget(props: WidgetProps) {
             if (e.key === 'Escape' && !e.defaultPrevented) close();
             if (e.key === 'Tab' && modal) trapFocus(e);
           }}>
+          <div className="sr-only" role="status" lang={spoken?.lang}>
+            {spoken?.title && <p>{spoken.title}</p>}
+            {spoken?.text && <p>{plainText(spoken.text)}</p>}
+          </div>
           <div className="head" data-hero={hero || undefined}>
             <div className="head-row">
               {showBack && (
@@ -1098,6 +1124,8 @@ export function Widget(props: WidgetProps) {
             } else {
               setView(home);
               setOpen(true);
+              // Closed, it may not have loaded for hours.
+              refreshSession();
             }
           }}>
           <Svg d={open ? Icon.close : Icon.chat} />
@@ -1850,6 +1878,7 @@ function NewMessage({
         if (images.length > 0) addFiles(images);
       }}>
       <div className="body">
+        {session.notice && <TeamNotice t={t} notice={session.notice} />}
         <fieldset className="sent-fields" disabled={sent}>
           {pinned && (
             <p className="fine">
@@ -2947,6 +2976,27 @@ function Avatars({ team }: { team: Session['team'] }) {
   );
 }
 
+function TeamNotice({ t, notice }: { t: Translate; notice: Notice }) {
+  return (
+    <section
+      className="team-notice"
+      aria-label={t('widget.notice')}
+      // biome-ignore lint/a11y/noNoninteractiveTabindex: a keyboard has to reach a long notice to scroll it.
+      tabIndex={0}>
+      <Svg d={Icon.info} />
+      <div lang={notice.lang}>
+        {notice.title && <strong>{notice.title}</strong>}
+        {notice.text && (
+          <RichText
+            text={notice.text}
+            code={text => <CodeBlock text={text} t={t} />}
+          />
+        )}
+      </div>
+    </section>
+  );
+}
+
 function LoadFailed({ t, onRetry }: { t: Translate; onRetry: () => void }) {
   return (
     <div className="body">
@@ -3079,6 +3129,7 @@ function Home({
       </div>
       <div className="cards">
         {note}
+        {session.notice && <TeamNotice t={t} notice={session.notice} />}
         {session.help && (
           <label className="search card">
             <Svg d={Icon.search} />

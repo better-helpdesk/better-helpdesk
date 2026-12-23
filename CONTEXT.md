@@ -171,7 +171,9 @@ Two UIs over one API client (`src/ui/api.ts`):
 
 A **canned reply** is a saved answer agents insert. **Settings** are the few
 values agents change in the admin, one JSON value per key in the `setting`
-table.
+table. Two of them are the team's words in the widget: the **notice** before
+anyone writes (not the SLA's notice), and the **confirmation** after a first
+message.
 
 ## Export and import
 

@@ -4,7 +4,9 @@ import { AI_FEATURES, type AiFeature } from '../ai-features';
 import type { Locale } from '../config';
 import { useResource } from '../ui/api';
 import { relativeTime, translator } from '../ui/i18n';
+import { RichEditor } from '../ui/rich-editor';
 import { useAdmin } from './context';
+import { formatSnooze, localInput } from './snooze';
 import { humanizeKey, LoadError, useToast } from './ui';
 
 const LOCALES: { key: Locale; label: string }[] = [
@@ -603,6 +605,250 @@ function Recipients() {
   );
 }
 
+/** One language at a time; a dot marks the ones that have a text. */
+function LanguageTabs({
+  language,
+  onChange,
+  filled,
+}: {
+  language: Locale;
+  onChange: (language: Locale) => void;
+  filled: (language: Locale) => boolean;
+}) {
+  const { t } = useAdmin();
+  return (
+    <fieldset className="sa-seg" aria-label={t('admin.language')}>
+      {LOCALES.map(({ key, label }) => (
+        <button
+          key={key}
+          type="button"
+          aria-pressed={key === language}
+          onClick={() => onChange(key)}>
+          {label}
+          {filled(key) && (
+            <span className="sa-count" aria-hidden="true">
+              {' '}
+              •
+            </span>
+          )}
+        </button>
+      ))}
+    </fieldset>
+  );
+}
+
+type NoticeSetting = {
+  enabled: boolean;
+  until: string | null;
+  inboxes: string[];
+  title: Partial<Record<Locale, string>>;
+  text: Partial<Record<Locale, string>>;
+};
+
+const MAX_NOTICE = 1000;
+const hasVersion = (n: NoticeSetting, l: Locale) =>
+  Boolean(n.title[l]?.trim() || n.text[l]?.trim());
+/** As the field shows it, in the agent's own time zone. */
+const endInput = (until: string | null) => until && localInput(new Date(until));
+
+/** What the widget says before anyone writes. */
+function Notice() {
+  const { api, t, locale, readOnly, me, inboxName } = useAdmin();
+  const toast = useToast();
+  const saved = useResource(
+    () => api<{ notice?: NoticeSetting | null }>('agent/settings'),
+    'settings'
+  );
+  const [notice, setNotice] = useState<NoticeSetting | null>(null);
+  const [language, setLanguage] = useState<Locale>(locale);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    if (!saved.data) return;
+    const { inboxes = [], ...stored } = saved.data.notice ?? {
+      enabled: false,
+      until: null,
+      title: {},
+      text: {},
+    };
+    // Only what loaded first: a save must not replace what was typed since.
+    setNotice(
+      draft =>
+        draft ?? {
+          ...stored,
+          until: endInput(stored.until),
+          // Stored empty for every inbox, shown as all of them ticked.
+          inboxes: me.inboxes.filter(
+            i => !inboxes.length || inboxes.includes(i)
+          ),
+        }
+    );
+  }, [saved.data, me.inboxes]);
+  if (!notice) return null;
+
+  const live = saved.data?.notice;
+  const named = live?.inboxes ?? [];
+  const status =
+    !live?.enabled ||
+    !LOCALES.some(l => hasVersion(live, l.key)) ||
+    (named.length > 0 && !named.some(i => me.inboxes.includes(i)))
+      ? t('admin.noticeOff')
+      : !live.until
+        ? t('admin.noticeOn')
+        : t(
+            new Date(live.until) > new Date()
+              ? 'admin.noticeOnUntil'
+              : 'admin.noticeEnded',
+            { date: formatSnooze(live.until, locale) }
+          );
+  // A single inbox needs no choice, unless the notice was for one that is gone.
+  const choice = me.inboxes.length > 1 || named.length > 0;
+  const change = (part: Partial<NoticeSetting>) => {
+    setError('');
+    setNotice({ ...notice, ...part });
+  };
+  return (
+    <form
+      className="sa-card"
+      onSubmit={async e => {
+        e.preventDefault();
+        const long = LOCALES.find(
+          l => (notice.text[l.key]?.trim().length ?? 0) > MAX_NOTICE
+        );
+        if (long) {
+          setLanguage(long.key);
+          setError(t('admin.noticeLong', { max: String(MAX_NOTICE) }));
+          return;
+        }
+        if (notice.enabled && !LOCALES.some(l => hasVersion(notice, l.key))) {
+          setError(t('admin.noticeEmpty'));
+          return;
+        }
+        if (notice.inboxes.length === 0) {
+          setError(t('admin.noticePick'));
+          return;
+        }
+        setError('');
+        const all = notice.inboxes.length === me.inboxes.length;
+        const { until } = notice;
+        try {
+          const next = {
+            ...notice,
+            // Two times read the same when the clocks go back, so one that was not edited stays as it is.
+            until:
+              live && until === endInput(live.until)
+                ? live.until
+                : until && new Date(until).toISOString(),
+            inboxes: all ? [] : notice.inboxes,
+          };
+          await api('agent/settings', {
+            method: 'PUT',
+            body: { notice: next },
+          });
+          saved.setData({ notice: next });
+          toast.show(t('admin.saved'));
+        } catch {
+          setError(t('admin.error'));
+        }
+      }}>
+      <div className="sa-toolbar">
+        <h3 style={{ marginInlineEnd: 'auto' }}>{t('admin.noticeTitle')}</h3>
+        <span className="sa-pill">{status}</span>
+      </div>
+      <p className="sa-muted">{t('admin.noticeHint')}</p>
+      <LanguageTabs
+        language={language}
+        onChange={setLanguage}
+        filled={l => hasVersion(notice, l)}
+      />
+      <label className="sa-field">
+        {t('admin.title')}
+        <input
+          className="sa-input"
+          maxLength={120}
+          readOnly={readOnly}
+          value={notice.title[language] ?? ''}
+          onChange={e =>
+            change({ title: { ...notice.title, [language]: e.target.value } })
+          }
+        />
+      </label>
+      <div className="sa-field">
+        <span aria-hidden="true">{t('admin.body')}</span>
+        <RichEditor
+          key={language}
+          className="rt-dialog"
+          label={t('admin.body')}
+          value={notice.text[language] ?? ''}
+          onChange={text =>
+            change({ text: { ...notice.text, [language]: text } })
+          }
+          t={t}
+          toolbar={!readOnly}
+          readOnly={readOnly}
+        />
+      </div>
+      <label className="sa-field" style={{ justifySelf: 'start' }}>
+        {t('admin.noticeUntil')}
+        <input
+          type="datetime-local"
+          className="sa-input"
+          disabled={readOnly}
+          // An end that has passed may stay on a notice that is off.
+          min={notice.enabled ? localInput(new Date()) : undefined}
+          value={notice.until ?? ''}
+          onChange={e => change({ until: e.target.value || null })}
+        />
+      </label>
+      {choice && (
+        <fieldset className="sa-choices">
+          <legend className="sa-field">{t('admin.inboxes')}</legend>
+          {me.inboxes.map(key => (
+            <label key={key} className="sa-toggle">
+              <input
+                type="checkbox"
+                disabled={readOnly}
+                checked={notice.inboxes.includes(key)}
+                onChange={e =>
+                  change({
+                    inboxes: e.target.checked
+                      ? [...notice.inboxes, key]
+                      : notice.inboxes.filter(i => i !== key),
+                  })
+                }
+              />
+              {inboxName(key)}
+            </label>
+          ))}
+        </fieldset>
+      )}
+      <div className="sa-toolbar">
+        <div className="sa-choices sa-grow">
+          <label className="sa-toggle">
+            <input
+              type="checkbox"
+              disabled={readOnly}
+              checked={notice.enabled}
+              onChange={e => change({ enabled: e.target.checked })}
+            />
+            {t('admin.noticeShow')}
+          </label>
+        </div>
+        {!readOnly && (
+          <button type="submit" className="sa-btn sa-primary">
+            {t('admin.save')}
+          </button>
+        )}
+      </div>
+      {error && (
+        <p className="sa-error" role="alert">
+          {error}
+        </p>
+      )}
+      {toast.node}
+    </form>
+  );
+}
+
 export function Settings() {
   const { api, t, readOnly, me } = useAdmin();
   const toast = useToast();
@@ -624,6 +870,7 @@ export function Settings() {
     <div className="sa">
       <div className="sa-cols">
         <div className="sa">
+          <Notice />
           <form
             className="sa-card"
             onSubmit={async e => {
@@ -641,23 +888,11 @@ export function Settings() {
             }}>
             <h3>{t('admin.confirmationTitle')}</h3>
             <p className="sa-muted">{t('admin.confirmationHint')}</p>
-            <fieldset className="sa-seg" aria-label={t('admin.language')}>
-              {LOCALES.map(({ key, label }) => (
-                <button
-                  key={key}
-                  type="button"
-                  aria-pressed={key === language}
-                  onClick={() => setLanguage(key)}>
-                  {label}
-                  {confirmation[key]?.trim() && (
-                    <span className="sa-count" aria-hidden="true">
-                      {' '}
-                      •
-                    </span>
-                  )}
-                </button>
-              ))}
-            </fieldset>
+            <LanguageTabs
+              language={language}
+              onChange={setLanguage}
+              filled={l => Boolean(confirmation[l]?.trim())}
+            />
             <textarea
               key={language}
               className="sa-textarea"
@@ -682,9 +917,9 @@ export function Settings() {
             {error && <p className="sa-error">{t('admin.error')}</p>}
             {toast.node}
           </form>
-          <Recipients />
         </div>
         <div className="sa">
+          <Recipients />
           <ClosedDays />
           {me.ai && <AiSettings />}
           <Team />
