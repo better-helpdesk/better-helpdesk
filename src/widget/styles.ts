@@ -345,6 +345,7 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--s-focus); o
 .emoji-pop { position: absolute; left: 0; bottom: calc(100% - 8px); width: min(376px, 100%); height: min(320px, calc(100dvh - 300px)); display: flex; flex-direction: column; background: var(--s-bg); border: 1px solid var(--s-border); border-radius: var(--s-r-dialog); box-shadow: var(--s-shadow-pop); overflow: hidden; z-index: 2; }
 .body .emoji-pop { bottom: auto; top: calc(100% - 8px); }
 .emoji-pop .search { flex: none; height: 48px; padding: 0 16px; border: 0; border-bottom: 1px solid var(--s-border); border-radius: 0; }
+.emoji-pop .search:focus-within { outline: none; border-color: var(--s-focus); }
 .emoji-pop input::-webkit-search-cancel-button { display: none; }
 .emoji-list { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 8px; }
 .emoji-list > .fine { display: block; padding: 8px; }
@@ -475,10 +476,13 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--s-focus); o
 .link { border: 0; background: none; padding: 0; font-size: 13px; font-weight: 500; text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 35%, transparent); text-underline-offset: 3px; }
 .link:hover { text-decoration-color: currentColor; }
 .search { display: flex; align-items: center; gap: 10px; height: 42px; padding: 0 12px; border: 1px solid var(--s-border); border-radius: var(--s-r-inner); background: var(--s-bg); }
-.search:focus-within { border-color: var(--s-accent); }
+.search:focus-within { outline: 2px solid var(--s-focus); outline-offset: -1px; border-color: transparent; }
+.search:focus-within svg { color: var(--s-fg); }
 .search svg { width: 16px; height: 16px; flex: none; color: var(--s-muted); }
 .search input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; padding: 0; }
 .search.card { height: 48px; padding: 0 16px; border-radius: var(--s-radius); }
+/* On Home the field lies on the header, which often has the focus colour; the header's text colour shows on it in any theme. */
+.search.card:focus-within { box-shadow: 0 0 0 3px var(--s-head-fg); }
 .recent { list-style: none; margin: 0; padding: 0; }
 .recent .unread-dot { margin-left: 0; }
 .chips { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
