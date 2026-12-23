@@ -1150,9 +1150,11 @@ describe('HelpdeskAdmin', () => {
     render(<HelpdeskAdmin basePath="/support" locale="en" />);
     await sidebar();
     fireEvent.click(screen.getByRole('button', { name: 'Views and inboxes' }));
-    expect(
-      screen.queryByRole('navigation', { name: 'Views and inboxes' })
-    ).toBeNull();
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('navigation', { name: 'Views and inboxes' })
+      ).toBeNull()
+    );
 
     cleanup();
     render(<HelpdeskAdmin basePath="/support" locale="en" />);
