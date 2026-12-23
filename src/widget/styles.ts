@@ -87,6 +87,7 @@ button { cursor: pointer; }
 }
 
 .panel {
+  outline: none;
   position: absolute; bottom: 72px; right: 0;
   width: min(400px, calc(100vw - 40px)); height: min(660px, calc(100vh - 100px - var(--s-offset)));
   background: var(--s-bg); border: var(--helpdesk-panel-border, 0);

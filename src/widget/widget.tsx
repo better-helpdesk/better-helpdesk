@@ -374,7 +374,7 @@ function trapFocus(event: React.KeyboardEvent<HTMLElement>) {
   const last = focusable.at(-1);
   const active = (event.currentTarget.getRootNode() as ShadowRoot)
     .activeElement;
-  if (event.shiftKey && active === first) {
+  if (event.shiftKey && (active === first || active === event.currentTarget)) {
     event.preventDefault();
     last?.focus();
   } else if (!event.shiftKey && active === last) {
@@ -492,7 +492,7 @@ export function Widget(props: WidgetProps) {
     linked ? { name: 'thread', id: linked } : { name: 'home' }
   );
   // The list holds the latest conversations only, and a link may be to an older one.
-  const [reference, setReference] = useState('');
+  const [loaded, setLoaded] = useState<Summary | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [expanded, setExpanded] = useState(false);
   // Closed, it only needs to notice a reply to a thread the team still holds,
@@ -650,14 +650,18 @@ export function Widget(props: WidgetProps) {
       ?.focus();
   }, [open, inline, onEvent]);
 
+  const shown =
+    view.name === 'thread'
+      ? (data?.conversations.find(c => c.id === view.id) ??
+        (loaded?.id === view.id ? loaded : undefined))
+      : undefined;
   const title =
     view.name === 'form' && view.choices
       ? t('widget.submitTicket')
       : view.name === 'form' && !single
         ? t(`type.${view.type}`)
         : view.name === 'thread'
-          ? (data?.conversations.find(c => c.id === view.id)?.reference ??
-            reference)
+          ? (shown?.reference ?? '')
           : view.name === 'chat'
             ? t('widget.sendMessage')
             : view.name === 'types'
@@ -677,6 +681,15 @@ export function Widget(props: WidgetProps) {
           ? t('widget.replyPromiseNamed', { name: who })
           : t('widget.replyPromise')));
   const mobile = useMediaQuery('(max-width: 480px)');
+  const modal = mobile && !inline;
+  // The sheet covers the page, so focus may not stay behind it while there is
+  // no field to take it yet, as when a link opens a conversation.
+  useEffect(() => {
+    const sheet = panel.current;
+    if (!open || !modal || !sheet) return;
+    const { activeElement } = sheet.getRootNode() as Document | ShadowRoot;
+    if (!sheet.contains(activeElement)) sheet.focus();
+  }, [open, modal]);
 
   useEffect(() => {
     // Remember where this visit started while the referrer is still the entry one.
@@ -756,11 +769,12 @@ export function Widget(props: WidgetProps) {
           // Only a conversation has the menu that undoes it.
           data-expanded={(expanded && view.name === 'thread') || undefined}
           role={inline ? 'region' : 'dialog'}
-          aria-modal={(!inline && mobile) || undefined}
+          aria-modal={modal || undefined}
+          tabIndex={modal ? -1 : undefined}
           aria-label={title}
           onKeyDown={e => {
             if (e.key === 'Escape' && !e.defaultPrevented) close();
-            if (e.key === 'Tab' && mobile && !inline) trapFocus(e);
+            if (e.key === 'Tab' && modal) trapFocus(e);
           }}>
           <div className="head" data-hero={hero || undefined}>
             <div className="head-row">
@@ -794,8 +808,17 @@ export function Widget(props: WidgetProps) {
                   onSearch={() => setView({ ...view, query: '' })}
                   open={menuOpen}
                   setOpen={setMenuOpen}
-                  onChanged={refreshSession}
-                  conversation={data?.conversations.find(c => c.id === view.id)}
+                  viewer={() => tokenSubject(identityToken.current)}
+                  onChanged={() => {
+                    refreshSession();
+                    // The thread listens here, and reloads what the list may not hold.
+                    changes.dispatchEvent(
+                      new CustomEvent('change', {
+                        detail: { conversationId: view.id },
+                      })
+                    );
+                  }}
+                  conversation={shown}
                 />
               )}
               {!inline && (
@@ -1008,7 +1031,7 @@ export function Widget(props: WidgetProps) {
               t={t}
               locale={locale}
               id={view.id}
-              onReference={setReference}
+              onLoaded={setLoaded}
               agentUrl={data?.agent?.url}
               query={view.query}
               onQuery={query => {
@@ -1891,7 +1914,10 @@ function NewMessage({
               ))}
             </fieldset>
           )}
-          {!pinned && messageField}
+        </fieldset>
+        {/* Not disabled with the rest once sent: a file that failed can still be removed. */}
+        {!pinned && messageField}
+        <fieldset className="sent-fields" disabled={sent}>
           {help.length > 0 && (
             <div className="box help">
               <span className="help-heading">{t('form.helpHeading')}</span>
@@ -2241,6 +2267,7 @@ function ThreadMenu({
   conversation,
   open,
   setOpen,
+  viewer,
   onChanged,
 }: {
   api: Api;
@@ -2255,6 +2282,8 @@ function ThreadMenu({
   conversation: Summary | undefined;
   open: boolean;
   setOpen: (open: boolean) => void;
+  /** Who is signed in at the moment it is called. */
+  viewer: () => string;
   onChanged: () => void;
 }) {
   const { trigger, inside } = useDismiss(open, setOpen);
@@ -2262,8 +2291,11 @@ function ThreadMenu({
 
   const download = async () => {
     setFailed(false);
+    const asked = viewer();
     try {
       const data = await api<ThreadData>(`widget/conversations/${id}`);
+      // Whoever signed in meanwhile must not be handed the last person's file.
+      if (viewer() !== asked) return;
       const url = URL.createObjectURL(
         new Blob([transcriptOf(data, t, locale)], {
           type: 'text/plain;charset=utf-8',
@@ -2359,7 +2391,7 @@ function Thread({
   t,
   locale,
   id,
-  onReference,
+  onLoaded,
   agentUrl,
   query,
   onQuery,
@@ -2380,7 +2412,7 @@ function Thread({
   t: Translate;
   locale: Locale;
   id: string;
-  onReference: (reference: string) => void;
+  onLoaded: (conversation: Summary | null) => void;
   /** The inbox's conversations, when an agent is looking. */
   agentUrl: string | undefined;
   /** Undefined unless the conversation is being searched. */
@@ -2418,8 +2450,8 @@ function Thread({
     return () => changes.removeEventListener('change', onChange);
   }, [changes, id, refresh]);
   const loaded = thread.data;
-  const reference = loaded?.conversation.reference;
-  useEffect(() => onReference(reference ?? ''), [reference, onReference]);
+  const conversation = loaded?.conversation ?? null;
+  useEffect(() => onLoaded(conversation), [conversation, onLoaded]);
   const typing = Boolean(loaded?.conversation.typing);
   // Typing lapses on the server without an event, so the thread looks again
   // once it would have, after every load that still shows it.
@@ -2678,7 +2710,11 @@ function Thread({
                         text={m.body}
                         hosts={!m.own}
                         find={find ?? undefined}
-                        code={text => <CodeBlock text={text} t={t} />}
+                        code={(text, shown) => (
+                          <CodeBlock text={text} t={t}>
+                            {shown}
+                          </CodeBlock>
+                        )}
                       />
                     )}
                     {attached.has(m.id) && (

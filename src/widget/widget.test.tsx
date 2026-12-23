@@ -799,6 +799,56 @@ describe('Widget', () => {
     expect(conversationPosts()).toHaveLength(1);
   });
 
+  it('lets a file that failed to upload be removed from a sent single-form message', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: string) => {
+        const url = String(input);
+        if (url.endsWith('/attachments/')) {
+          return new Response('{}', { status: 413 });
+        }
+        const body = url.includes('widget/session')
+          ? session
+          : url.endsWith('widget/conversations/')
+            ? posted['widget/conversations/']
+            : posted['widget/conversations/c1/'];
+        return new Response(JSON.stringify(body));
+      })
+    );
+    render(
+      <Widget
+        api="/api/support"
+        inbox="support"
+        locale="en"
+        types={['lead']}
+        errors={() => []}
+      />
+    );
+    await act(async () => {});
+    fireEvent.click(screen.getByRole('button', { name: 'Open support' }));
+    await waitFor(() =>
+      expect(document.querySelector('.rt-input')).toBeTruthy()
+    );
+    const message = document.querySelector('.rt-input') as HTMLElement;
+    message.innerHTML = 'A quote, please';
+    fireEvent.input(message);
+    fireEvent.change(document.querySelector('input[type="file"]')!, {
+      target: { files: [new File(['x'], 'big.txt', { type: 'text/plain' })] },
+    });
+    const send = () =>
+      fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
+    send();
+    expect((await screen.findByRole('alert')).textContent).toMatch(
+      /attachments could not be uploaded/
+    );
+
+    const remove = screen.getByRole('button', { name: /^Remove/ });
+    expect(remove.matches(':disabled')).toBe(false);
+    fireEvent.click(remove);
+    send();
+    expect(await screen.findByText('Broken')).toBeTruthy();
+  });
+
   it('opens a single-type widget with the message field focused', async () => {
     mockApi({
       'widget/session': { ...session, identified: false, orgs: [] },
@@ -2262,6 +2312,15 @@ describe('home, messages and help', () => {
 
       fireEvent.change(field, { target: { value: 'may.csv' } });
       expect(screen.getByText('1 of 1')).toBeTruthy();
+      fireEvent.change(field, { target: { value: 'is empty' } });
+      expect(
+        Array.from(document.querySelectorAll('[data-hit] mark')).map(
+          m => m.textContent
+        )
+      ).toEqual(['is ', 'empty']);
+      expect(document.querySelector('[data-hit] strong')?.textContent).toBe(
+        'empty'
+      );
       fireEvent.change(field, { target: { value: '(v1.' } });
       expect(hit()).toContain('A new export is out');
       fireEvent.change(field, { target: { value: 'exp.rt' } });
@@ -2471,6 +2530,112 @@ describe('home, messages and help', () => {
       fireEvent.click(await screen.findByRole('link', { name: 'DG-7' }));
       expect(await screen.findByText('Link copied')).toBeTruthy();
       expect(clipboard).toBe(`${location.origin}/orders/7?helpdesk=${id}`);
+    });
+
+    it('takes focus into the phone sheet before the conversation has loaded', async () => {
+      vi.stubGlobal('matchMedia', (query: string) => ({
+        matches: query === '(max-width: 480px)',
+        addEventListener() {},
+        removeEventListener() {},
+      }));
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(() => new Promise(() => {}))
+      );
+      visit(`/?helpdesk=${id}`);
+      render(show());
+      const sheet = await screen.findByRole('dialog');
+      expect(sheet.contains(document.activeElement)).toBe(true);
+      fireEvent.keyDown(document.activeElement as Element, {
+        key: 'Tab',
+        shiftKey: true,
+      });
+      expect(document.activeElement).toBe(
+        [...sheet.querySelectorAll('button')].at(-1)
+      );
+    });
+
+    it('lets its owner share a conversation the list no longer holds', async () => {
+      let shared = false;
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (input: string, init?: RequestInit) => {
+          if (!String(input).endsWith(`widget/conversations/${id}/`)) {
+            return new Response(JSON.stringify(session));
+          }
+          if (init?.method === 'PATCH') {
+            shared = JSON.parse(String(init.body)).sharedWithCompany;
+          }
+          return new Response(
+            JSON.stringify({
+              ...thread,
+              conversation: { ...linked, sharedWithCompany: shared },
+            })
+          );
+        })
+      );
+      visit(`/?helpdesk=${id}`);
+      render(show());
+      fireEvent.click(
+        await screen.findByRole('button', { name: 'More options' })
+      );
+      const control = () => screen.getByRole<HTMLInputElement>('switch');
+      expect(control().checked).toBe(false);
+      fireEvent.click(control());
+      await waitFor(() => expect(control().checked).toBe(true));
+      expect(shared).toBe(true);
+    });
+
+    it('drops a transcript still loading when another person signs in', async () => {
+      const saved = vi
+        .spyOn(URL, 'createObjectURL')
+        .mockReturnValue('blob:transcript');
+      const click = vi
+        .spyOn(HTMLAnchorElement.prototype, 'click')
+        .mockImplementation(() => {});
+      onTestFinished(() => {
+        saved.mockRestore();
+        click.mockRestore();
+      });
+      let hold = false;
+      let release = () => {};
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (input: string) => {
+          if (!String(input).includes(id)) {
+            return new Response(JSON.stringify(session));
+          }
+          if (hold) {
+            hold = false;
+            await new Promise<void>(resolve => {
+              release = resolve;
+            });
+          }
+          return new Response(JSON.stringify(thread));
+        })
+      );
+      const as = (sub: string) => show(`x.${btoa(JSON.stringify({ sub }))}.x`);
+      visit(`/?helpdesk=${id}`);
+      const { rerender } = render(as('ada'));
+      const download = async () => {
+        const item = { name: 'Download transcript' };
+        if (!screen.queryByRole('button', item)) {
+          fireEvent.click(
+            await screen.findByRole('button', { name: 'More options' })
+          );
+        }
+        fireEvent.click(screen.getByRole('button', item));
+      };
+      await screen.findByText('The linked one');
+      hold = true;
+      await download();
+      rerender(as('bea'));
+      await act(async () => release());
+      expect(saved).not.toHaveBeenCalled();
+
+      await screen.findByText('The linked one');
+      await download();
+      await waitFor(() => expect(saved).toHaveBeenCalledTimes(1));
     });
 
     it('leaves the widget closed for an address that names no conversation', () => {

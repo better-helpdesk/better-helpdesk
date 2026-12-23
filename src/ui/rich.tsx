@@ -12,7 +12,8 @@ import { createElement, Fragment, type ReactNode } from 'react';
 
 export type Inline =
   | { type: 'text'; text: string }
-  | { type: 'strong' | 'em' | 'u'; children: Inline[] }
+  // `mark` comes from a search, never from the text.
+  | { type: 'strong' | 'em' | 'u' | 'mark'; children: Inline[] }
   | { type: 'link'; href: string; children: Inline[] };
 
 export type Block =
@@ -202,25 +203,42 @@ export function findPattern(query: string) {
   return literal ? new RegExp(literal, 'gi') : null;
 }
 
-function decorated(value: string, o: Options): ReactNode {
-  if (o.find) {
-    return replaced(value, o.find, hit => createElement('mark', null, hit));
-  }
-  return o.reference && !o.linked
-    ? replaced(value, REFERENCE, o.reference)
-    : value;
+/** One line with what `find` matches in `mark` nodes, also where formatting splits a match. */
+function marked(nodes: Inline[], find: RegExp): Inline[] {
+  const hits = [...inlineText(nodes).matchAll(find)].map(match => ({
+    from: match.index,
+    to: match.index + match[0].length,
+  }));
+  let start = 0;
+  const split = (node: Inline): Inline[] => {
+    if (node.type !== 'text') {
+      return [{ ...node, children: node.children.flatMap(split) }];
+    }
+    const part = (from: number, to: number): Inline[] =>
+      from < to ? [{ type: 'text', text: node.text.slice(from, to) }] : [];
+    const out: Inline[] = [];
+    let last = 0;
+    for (const hit of hits) {
+      const from = Math.max(hit.from - start, 0);
+      const to = Math.min(hit.to - start, node.text.length);
+      if (from >= to) continue;
+      out.push(...part(last, from), { type: 'mark', children: part(from, to) });
+      last = to;
+    }
+    out.push(...part(last, node.text.length));
+    start += node.text.length;
+    return out;
+  };
+  return nodes.flatMap(split);
 }
 
-function replaced(
-  value: string,
-  pattern: RegExp,
-  render: (match: string) => ReactNode
-): ReactNode {
+function withReferences(value: string, o: Options): ReactNode {
+  if (!o.reference || o.linked) return value;
   const parts: ReactNode[] = [];
   let last = 0;
-  for (const match of value.matchAll(pattern)) {
+  for (const match of value.matchAll(REFERENCE)) {
     if (match.index > last) parts.push(value.slice(last, match.index));
-    parts.push(render(match[0]));
+    parts.push(o.reference(match[0]));
     last = match.index + match[0].length;
   }
   if (last === 0) return value;
@@ -231,7 +249,7 @@ function replaced(
 function inline(nodes: Inline[], o: Options): ReactNode {
   return all(
     nodes.map(node => {
-      if (node.type === 'text') return decorated(node.text, o);
+      if (node.type === 'text') return withReferences(node.text, o);
       if (node.type === 'link') {
         const host = o.hosts && hostOf(node);
         const link = createElement(
@@ -251,6 +269,9 @@ function inline(nodes: Inline[], o: Options): ReactNode {
   );
 }
 
+const line = (nodes: Inline[], o: Options) =>
+  inline(o.find ? marked(nodes, o.find) : nodes, o);
+
 /** The parts with `breaks` line breaks between each. */
 function joined(parts: ReactNode[], breaks: number) {
   const out: ReactNode[] = [];
@@ -263,7 +284,7 @@ function joined(parts: ReactNode[], breaks: number) {
 
 const lines = (rows: Inline[][], o: Options) =>
   joined(
-    rows.map(row => inline(row, o)),
+    rows.map(row => line(row, o)),
     1
   );
 
@@ -288,17 +309,22 @@ function compactBlock(block: Block, o: Options) {
   );
 }
 
-function block(b: Block, o: Options, code?: (text: string) => ReactNode) {
+type RenderCode = (text: string, shown: ReactNode) => ReactNode;
+
+function block(b: Block, o: Options, code?: RenderCode) {
   if (b.type === 'pre') {
+    const shown = o.find
+      ? line([{ type: 'text', text: b.text }], { hosts: false, find: o.find })
+      : b.text;
     return code
-      ? code(b.text)
-      : createElement('pre', null, createElement('code', null, b.text));
+      ? code(b.text, shown)
+      : createElement('pre', null, createElement('code', null, shown));
   }
   if (b.type === 'p') return createElement('p', null, lines(b.lines, o));
   return createElement(
     b.type,
     b.type === 'ol' && b.start !== 1 ? { start: b.start } : null,
-    ...b.items.map(item => createElement('li', null, inline(item, o)))
+    ...b.items.map(item => createElement('li', null, line(item, o)))
   );
 }
 
@@ -307,7 +333,8 @@ function block(b: Block, o: Options, code?: (text: string) => ReactNode) {
  * lines), for places that already sit inside a paragraph, such as email.
  * `hosts` shows where each labelled link goes, for text someone else wrote.
  * `code` renders a code block, so a client UI can add its copy button; this
- * module also loads on the server, where hooks do not exist.
+ * module also loads on the server, where hooks do not exist. It gets the code
+ * and, to show, the same with what `find` matches marked.
  * `reference` renders each conversation reference (ACME-1042) outside links
  * and code, so the agent UI can link it to a search.
  */
@@ -322,7 +349,7 @@ export function RichText({
   text: string;
   compact?: boolean;
   hosts?: boolean;
-  code?: (text: string) => ReactNode;
+  code?: RenderCode;
   reference?: (reference: string) => ReactNode;
   find?: RegExp;
 }) {

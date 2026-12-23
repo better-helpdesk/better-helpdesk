@@ -4,6 +4,10 @@ import { fileFor, storage, verify } from '../../../lib/storage';
 
 /** The bucket's side of an upload: the signed fields, then the file. */
 export async function POST(request: Request) {
+  // Nothing signs uploads outside `next dev`, so do not read the body either.
+  if (process.env.NODE_ENV === 'production') {
+    return new Response('Not found', { status: 404 });
+  }
   const { file, ...signed } = Object.fromEntries(await request.formData());
   const fields = verify('POST', signed as Record<string, string>);
   if (!fields?.key || !(file instanceof File)) {

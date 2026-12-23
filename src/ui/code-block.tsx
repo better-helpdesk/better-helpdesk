@@ -1,10 +1,18 @@
-import { useEffect, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 
 import type { Translate } from './i18n';
 import { isMac, selectionIn } from './rich-editor';
 
-/** Code as written, with a button that copies it. */
-export function CodeBlock({ text, t }: { text: string; t: Translate }) {
+/** Code as written, with a button that copies it; `children` shows it with search matches marked. */
+export function CodeBlock({
+  text,
+  t,
+  children = text,
+}: {
+  text: string;
+  t: Translate;
+  children?: ReactNode;
+}) {
   const pre = useRef<HTMLPreElement>(null);
   const [status, setStatus] = useState<'copied' | 'select' | null>(null);
 
@@ -35,7 +43,7 @@ export function CodeBlock({ text, t }: { text: string; t: Translate }) {
     <div className="code">
       {/* biome-ignore lint/a11y/noNoninteractiveTabindex: a keyboard has to reach a long line to scroll it. */}
       <pre ref={pre} tabIndex={0}>
-        <code>{text}</code>
+        <code>{children}</code>
       </pre>
       <div className="code-bar">
         <span role="status">

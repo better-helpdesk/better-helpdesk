@@ -49,7 +49,8 @@ export const storage: StorageAdapter = {
     `/api/uploads/?${new URLSearchParams(sign('GET', { key, filename }))}`,
   async put(key, body) {
     await mkdir(dirname(fileFor(key)), { recursive: true });
-    await writeFile(fileFor(key), body);
+    // Never over an existing file, so a signed upload cannot replace one already sent.
+    await writeFile(fileFor(key), body, { flag: 'wx' });
   },
   exists: key =>
     access(fileFor(key)).then(
