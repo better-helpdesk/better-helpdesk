@@ -606,7 +606,8 @@ export function Widget(props: WidgetProps) {
     });
     setMenuOpen(false);
     setOpen(true);
-  }, [props.openRequest]);
+    refreshSession();
+  }, [props.openRequest, refreshSession]);
   const offeredKey = offered.join(',');
   useEffect(() => {
     if (requested === null || !data) return;
@@ -1123,6 +1124,8 @@ export function Widget(props: WidgetProps) {
             } else {
               setView(home);
               setOpen(true);
+              // Closed, it may not have loaded for hours.
+              refreshSession();
             }
           }}>
           <Svg d={open ? Icon.close : Icon.chat} />

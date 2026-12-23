@@ -298,6 +298,8 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--s-focus); o
 .notice a { color: var(--s-accent); font-weight: 600; }
 /* Capped, so a long one scrolls in place and leaves the message box and Send in view. */
 .team-notice { display: flex; gap: 10px; max-height: min(180px, 24dvh); overflow-y: auto; padding: 12px 14px; border-radius: var(--s-r-dialog); background: var(--s-subtle); font-size: 13px; overflow-wrap: anywhere; }
+/* Where the message box scrolls with the form, a low window leaves it less room. */
+@media (min-width: 481px) { .form:not(:has(.footer[data-pinned])) .team-notice { max-height: clamp(72px, 100dvh - 576px, 180px); } }
 .team-notice > svg { flex: none; width: 18px; height: 18px; margin-top: 1px; color: var(--s-muted); }
 .team-notice > div { flex: 1; min-width: 0; display: grid; gap: 4px; }
 .team-notice strong { font-weight: 600; }

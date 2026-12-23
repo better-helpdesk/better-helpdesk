@@ -3277,6 +3277,31 @@ describe('the notice before a message', () => {
     expect(card()?.textContent).toContain('[das](javascript:alert(1))');
   });
 
+  it.each(['the customer', 'the host'])(
+    'is there as soon as %s opens the widget, in a tab that loaded before it was written',
+    async who => {
+      const routes: Record<string, unknown> = { 'widget/session': session };
+      const calls = mockApi(routes);
+      const { rerender } = show();
+      await waitFor(() => expect(calls).toHaveLength(1));
+      await act(async () => {});
+
+      routes['widget/session'] = { ...session, notice };
+      if (who === 'the customer') press('Open support');
+      else
+        rerender(
+          <Widget
+            api="/api/support"
+            inbox="support"
+            locale="en"
+            errors={() => []}
+            openRequest={{}}
+          />
+        );
+      await waitFor(() => expect(card()?.textContent).toContain(notice.title));
+    }
+  );
+
   it('is read out once, and again only when its words change', async () => {
     vi.useFakeTimers({
       shouldAdvanceTime: true,
@@ -3287,11 +3312,10 @@ describe('the notice before a message', () => {
     const calls = mockApi(routes);
     show();
     press('Open support');
-    const region = await waitFor(() => {
-      const found = document.querySelector('.panel > [role="status"]');
-      if (!found) throw new Error('no region');
-      return found;
-    });
+    const region = document.querySelector(
+      '.panel > [role="status"]'
+    ) as HTMLElement;
+    expect(region.textContent).toBe('');
     const said: string[] = [];
     const listen = new MutationObserver(changes => {
       if (changes.some(c => c.addedNodes.length || c.type === 'characterData'))

@@ -2112,13 +2112,17 @@ describe('HelpdeskAdmin', () => {
       title: { en: 'Maintenance' },
       text: {},
     };
-    const openNotice = async (notice: object | null) => {
+    const openNotice = async (
+      notice: object | null,
+      stored: () => Promise<void> = async () => {}
+    ) => {
       const puts: { notice: object }[] = [];
       vi.stubGlobal(
         'fetch',
         vi.fn(async (input: string, init?: RequestInit) => {
           if (init?.method === 'PUT') {
             puts.push(JSON.parse(String(init.body)));
+            await stored();
             return new Response('{"ok":true}');
           }
           const url = String(input);
@@ -2182,6 +2186,75 @@ describe('HelpdeskAdmin', () => {
       save();
       await card.findByText('Showing now');
       expect(puts).toMatchObject([{ notice: { inboxes: [], enabled: true } }]);
+    });
+
+    it('asks for an inbox when the only one it was for is gone, rather than showing it in the one left', async () => {
+      routes['agent/me/'] = { ...me, inboxes: ['support'] };
+      onTestFinished(() => {
+        routes['agent/me/'] = me;
+      });
+      const { puts, card, tick, save } = await openNotice({
+        ...stored,
+        enabled: true,
+      });
+      expect(card.getByText('Not showing')).toBeTruthy();
+      save();
+      expect(card.getByRole('alert').textContent).toBe(
+        'Choose at least one inbox.'
+      );
+      expect(puts).toEqual([]);
+
+      tick('Support');
+      save();
+      await card.findByText('Showing now');
+      expect(puts).toMatchObject([{ notice: { inboxes: [] } }]);
+    });
+
+    it('keeps what is typed while a save is on its way', async () => {
+      let arrive = () => {};
+      const { puts, card, save } = await openNotice(
+        { ...stored, enabled: true },
+        () =>
+          new Promise(resolve => {
+            arrive = resolve;
+          })
+      );
+      const title = () =>
+        card.getByRole('textbox', { name: 'Title' }) as HTMLInputElement;
+      fireEvent.change(title(), { target: { value: 'Maintenance at ten' } });
+      save();
+      fireEvent.change(title(), { target: { value: 'Maintenance at eleven' } });
+      arrive();
+      await card.findByText('Saved');
+      expect(title().value).toBe('Maintenance at eleven');
+      expect(puts).toMatchObject([
+        { notice: { title: { en: 'Maintenance at ten' } } },
+      ]);
+    });
+
+    it('leaves an end nobody edited as it is, in the hour that comes twice too', async () => {
+      const zone = process.env.TZ;
+      process.env.TZ = 'America/New_York';
+      onTestFinished(() => {
+        process.env.TZ = zone;
+      });
+      // The second 01:30 of that night; the first is an hour earlier.
+      const until = '2027-11-07T06:30:00.000Z';
+      const { puts, card, save } = await openNotice({ ...stored, until });
+      const end = card.getByLabelText(
+        'Show until (optional)'
+      ) as HTMLInputElement;
+      expect(end.value).toBe('2027-11-07T01:30');
+      save();
+      await waitFor(() => expect(puts).toMatchObject([{ notice: { until } }]));
+
+      fireEvent.change(end, { target: { value: '2027-11-07T04:00' } });
+      save();
+      await waitFor(() =>
+        expect(puts[1]).toMatchObject({
+          notice: { until: '2027-11-07T09:00:00.000Z' },
+        })
+      );
     });
 
     it('says when a notice has ended', async () => {

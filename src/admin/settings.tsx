@@ -648,6 +648,8 @@ type NoticeSetting = {
 const MAX_NOTICE = 1000;
 const hasVersion = (n: NoticeSetting, l: Locale) =>
   Boolean(n.title[l]?.trim() || n.text[l]?.trim());
+/** As the field shows it, in the agent's own time zone. */
+const endInput = (until: string | null) => until && localInput(new Date(until));
 
 /** What the widget says before anyone writes. */
 function Notice() {
@@ -660,7 +662,6 @@ function Notice() {
   const [notice, setNotice] = useState<NoticeSetting | null>(null);
   const [language, setLanguage] = useState<Locale>(locale);
   const [error, setError] = useState('');
-  // biome-ignore lint/correctness/useExhaustiveDependencies: a refreshed `me` must not drop what is being written.
   useEffect(() => {
     if (!saved.data) return;
     const { inboxes = [], ...stored } = saved.data.notice ?? {
@@ -669,19 +670,27 @@ function Notice() {
       title: {},
       text: {},
     };
-    setNotice({
-      ...stored,
-      // As typed, in the agent's own time zone; saving turns it into a time.
-      until: stored.until && localInput(new Date(stored.until)),
-      // Stored empty for every inbox, shown as all of them ticked.
-      inboxes: me.inboxes.filter(i => !inboxes.length || inboxes.includes(i)),
-    });
-  }, [saved.data]);
+    // Only what loaded first: a save must not replace what was typed since.
+    setNotice(
+      draft =>
+        draft ?? {
+          ...stored,
+          until: endInput(stored.until),
+          // Stored empty for every inbox, shown as all of them ticked.
+          inboxes: me.inboxes.filter(
+            i => !inboxes.length || inboxes.includes(i)
+          ),
+        }
+    );
+  }, [saved.data, me.inboxes]);
   if (!notice) return null;
 
   const live = saved.data?.notice;
+  const named = live?.inboxes ?? [];
   const status =
-    !live?.enabled || !LOCALES.some(l => hasVersion(live, l.key))
+    !live?.enabled ||
+    !LOCALES.some(l => hasVersion(live, l.key)) ||
+    (named.length > 0 && !named.some(i => me.inboxes.includes(i)))
       ? t('admin.noticeOff')
       : !live.until
         ? t('admin.noticeOn')
@@ -691,7 +700,8 @@ function Notice() {
               : 'admin.noticeEnded',
             { date: formatSnooze(live.until, locale) }
           );
-  const several = me.inboxes.length > 1;
+  // A single inbox needs no choice, unless the notice was for one that is gone.
+  const choice = me.inboxes.length > 1 || named.length > 0;
   const change = (part: Partial<NoticeSetting>) => {
     setError('');
     setNotice({ ...notice, ...part });
@@ -713,16 +723,21 @@ function Notice() {
           setError(t('admin.noticeEmpty'));
           return;
         }
-        if (several && notice.inboxes.length === 0) {
+        if (notice.inboxes.length === 0) {
           setError(t('admin.noticePick'));
           return;
         }
         setError('');
-        const all = !several || notice.inboxes.length === me.inboxes.length;
+        const all = notice.inboxes.length === me.inboxes.length;
+        const { until } = notice;
         try {
           const next = {
             ...notice,
-            until: notice.until && new Date(notice.until).toISOString(),
+            // Two times read the same when the clocks go back, so one that was not edited stays as it is.
+            until:
+              live && until === endInput(live.until)
+                ? live.until
+                : until && new Date(until).toISOString(),
             inboxes: all ? [] : notice.inboxes,
           };
           await api('agent/settings', {
@@ -784,7 +799,7 @@ function Notice() {
           onChange={e => change({ until: e.target.value || null })}
         />
       </label>
-      {several && (
+      {choice && (
         <fieldset className="sa-choices">
           <legend className="sa-field">{t('admin.inboxes')}</legend>
           {me.inboxes.map(key => (
