@@ -78,7 +78,7 @@ export function SnoozeControl({
   };
 
   return (
-    <>
+    <div className="sa-snooze">
       <select
         ref={select}
         className="sa-select"
@@ -155,6 +155,6 @@ export function SnoozeControl({
           {t('admin.snoozeFailed')}
         </span>
       )}
-    </>
+    </div>
   );
 }

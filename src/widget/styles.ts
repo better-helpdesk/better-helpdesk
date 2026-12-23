@@ -46,7 +46,8 @@ export const widgetCss = `
 }
 * { box-sizing: border-box; }
 button, input, textarea, select { font: inherit; color: inherit; }
-button { cursor: pointer; }
+:where(button, select, summary, [type="checkbox"], [type="radio"], label:has([type="checkbox"], [type="radio"])) { cursor: pointer; }
+:where(:disabled, label:has(:disabled)) { cursor: default; }
 :focus-visible { outline: 2px solid var(--s-focus); outline-offset: 2px; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 

@@ -12,13 +12,11 @@ export default async function Page() {
       <main id="main">
         {STAFF.includes(role) ? (
           <div className="admin">
-            <div className="admin-inner">
-              <HelpdeskAdmin
-                api="/api/helpdesk"
-                basePath="/helpdesk"
-                locale="en"
-              />
-            </div>
+            <HelpdeskAdmin
+              api="/api/helpdesk"
+              basePath="/helpdesk"
+              locale="en"
+            />
           </div>
         ) : (
           <div className="shell band">

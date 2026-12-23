@@ -4,7 +4,7 @@ import { useResource } from '../ui/api';
 import { HELPDESK_CHANGED, useAdmin } from './context';
 import { Dialog } from './ui';
 
-type SavedView = {
+export type SavedView = {
   id: string;
   name: string;
   query: string;
@@ -22,18 +22,34 @@ const sameFilters = (query: string, current: Record<string, string>) => {
   return [...keys].every(k => saved[k] === now[k]);
 };
 
-/** Saved filter sets, the agent's own and the team's: a row of tabs, and the links that save, rename and delete them, each placed by the caller. */
+/** How many open conversations each entry of the sidebar holds, and how many are snoozed. */
+export type InboxCounts = {
+  all: number;
+  mine: number;
+  unassigned: number;
+  high: number;
+  snoozed: number;
+  inboxes: Record<string, number>;
+};
+
+/** Saved filter sets, the agent's own and the team's, and the links that save, rename and delete them, each placed by the caller. */
 export function SavedViews({
   filters,
   children,
 }: {
   /** The inbox's current filters; an empty value is no filter. */
   filters: Record<string, string>;
-  children: (tabs: ReactNode, actions: ReactNode) => ReactNode;
+  children: (saved: {
+    views: SavedView[];
+    /** The view the current filters are, if any. */
+    active: SavedView | undefined;
+    counts: InboxCounts | undefined;
+    actions: ReactNode;
+  }) => ReactNode;
 }) {
-  const { api, t, navigate, route } = useAdmin();
+  const { api, t } = useAdmin();
   const views = useResource(
-    () => api<{ views: SavedView[] }>('agent/views'),
+    () => api<{ views: SavedView[]; counts: InboxCounts }>('agent/views'),
     'views',
     30_000
   );
@@ -45,27 +61,6 @@ export function SavedViews({
   const [editing, setEditing] = useState<'save' | 'rename' | null>(null);
   const list = views.data?.views ?? [];
   const active = list.find(v => sameFilters(v.query, filters));
-  const tabs = list.length > 0 && (
-    <fieldset className="sa-seg sa-views" aria-label={t('admin.views')}>
-      {list.map(v => (
-        <button
-          key={v.id}
-          type="button"
-          aria-pressed={v === active}
-          title={v.shared ? t('admin.sharedView') : undefined}
-          onClick={() =>
-            navigate({
-              ...Object.fromEntries(new URLSearchParams(v.query)),
-              ...(route.conversation && { conversation: route.conversation }),
-            })
-          }>
-          {v.name}
-          {v.count !== null && <span className="sa-count num"> {v.count}</span>}
-        </button>
-      ))}
-    </fieldset>
-  );
-
   const actions = (
     <>
       {active ? (
@@ -157,5 +152,5 @@ export function SavedViews({
     </>
   );
 
-  return children(tabs, actions);
+  return children({ views: list, active, counts: views.data?.counts, actions });
 }

@@ -417,13 +417,64 @@ export function ContactView({ id }: { id: string }) {
           </div>
         </div>
         {!readOnly && (
-          <button
-            type="button"
-            className="sa-btn"
-            onClick={() => setStarting(true)}>
-            <Svg d={paths.plus} />
-            {t('admin.newConversation')}
-          </button>
+          <div className="sa-toolbar">
+            <button
+              type="button"
+              className="sa-btn"
+              onClick={() => setStarting(true)}>
+              <Svg d={paths.plus} />
+              {t('admin.newConversation')}
+            </button>
+            <button
+              type="button"
+              className="sa-btn"
+              onClick={() => setEditing(true)}>
+              {t('admin.edit')}
+            </button>
+            <Menu
+              label={t('widget.more')}
+              className="sa-btn sa-ghost sa-icon"
+              button={<Svg d={paths.more} />}>
+              {close => (
+                <>
+                  <button
+                    type="button"
+                    className="sa-btn sa-ghost"
+                    onClick={() => {
+                      close();
+                      setMerging(true);
+                    }}>
+                    {t('admin.merge')}
+                  </button>
+                  <button
+                    type="button"
+                    className="sa-btn sa-ghost"
+                    title={c.blocked ? undefined : t('admin.blockHint')}
+                    onClick={async () => {
+                      close();
+                      await api(`agent/contacts/${id}`, {
+                        method: 'PATCH',
+                        body: { blocked: !c.blocked },
+                      });
+                      await detail.refresh();
+                    }}>
+                    {t(c.blocked ? 'admin.unblock' : 'admin.block')}
+                  </button>
+                  <button
+                    type="button"
+                    className="sa-btn sa-ghost sa-danger"
+                    onClick={async () => {
+                      close();
+                      if (!(await confirm.ask())) return;
+                      await api(`agent/contacts/${id}`, { method: 'DELETE' });
+                      navigate({ view: 'contacts' });
+                    }}>
+                    {t('admin.delete')}
+                  </button>
+                </>
+              )}
+            </Menu>
+          </div>
         )}
         <NewConversationDialog
           open={starting}
@@ -434,56 +485,6 @@ export function ContactView({ id }: { id: string }) {
             navigate({ conversation: cid });
           }}
         />
-        {!readOnly && (
-          <button
-            type="button"
-            className="sa-btn"
-            onClick={() => setEditing(true)}>
-            {t('admin.edit')}
-          </button>
-        )}
-        {!readOnly && (
-          <Menu label={t('widget.more')} button="⋯">
-            {close => (
-              <>
-                <button
-                  type="button"
-                  className="sa-btn sa-ghost"
-                  onClick={() => {
-                    close();
-                    setMerging(true);
-                  }}>
-                  {t('admin.merge')}
-                </button>
-                <button
-                  type="button"
-                  className="sa-btn sa-ghost"
-                  title={c.blocked ? undefined : t('admin.blockHint')}
-                  onClick={async () => {
-                    close();
-                    await api(`agent/contacts/${id}`, {
-                      method: 'PATCH',
-                      body: { blocked: !c.blocked },
-                    });
-                    await detail.refresh();
-                  }}>
-                  {t(c.blocked ? 'admin.unblock' : 'admin.block')}
-                </button>
-                <button
-                  type="button"
-                  className="sa-btn sa-ghost sa-danger"
-                  onClick={async () => {
-                    close();
-                    if (!(await confirm.ask())) return;
-                    await api(`agent/contacts/${id}`, { method: 'DELETE' });
-                    navigate({ view: 'contacts' });
-                  }}>
-                  {t('admin.delete')}
-                </button>
-              </>
-            )}
-          </Menu>
-        )}
       </div>
       <div className="sa-split">
         <div className="sa">
@@ -1023,15 +1024,16 @@ function EntityForm({
             {t('admin.cancel')}
           </button>
         )}
-        <button type="submit" className="sa-btn sa-primary">
-          {t('admin.save')}
-        </button>
+        <span className="sa-grow" />
         {status === 'saved' && (
           <span className="sa-muted">{t('admin.saved')}</span>
         )}
         {status === 'error' && (
           <span className="sa-error">{t('admin.error')}</span>
         )}
+        <button type="submit" className="sa-btn sa-primary">
+          {t('admin.save')}
+        </button>
       </div>
     </form>
   );

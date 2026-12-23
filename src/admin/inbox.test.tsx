@@ -4,7 +4,7 @@ import { afterEach, expect, it, onTestFinished, vi } from 'vitest';
 
 import { translator } from '../ui/i18n';
 import { type AdminContext, AdminProvider } from './context';
-import { type ConversationRow, ConversationTable } from './inbox';
+import { ConversationList, type ConversationRow } from './inbox';
 
 afterEach(cleanup);
 
@@ -30,6 +30,7 @@ const context = {
   priorityName: (priority: string) => priority,
   route: {},
   me: {
+    inboxes: ['support'],
     priorities: ['low', 'normal', 'high', 'urgent'],
     inboxHours: {
       support: {
@@ -45,22 +46,27 @@ const context = {
   },
 } as unknown as AdminContext;
 
-const table = (
+const list = (
   rows: ConversationRow[],
   onOpen: (id: string) => void,
   route = {}
 ) => (
   <AdminProvider value={{ ...context, route }}>
-    <ConversationTable rows={rows} onOpen={onOpen} keyboard />
+    <ConversationList
+      rows={rows}
+      onOpen={onOpen}
+      onTag={vi.fn()}
+      onSelect={vi.fn()}
+    />
   </AdminProvider>
 );
 
 it('highlights no conversation until the first j or k, which lands on the first row', () => {
   const onOpen = vi.fn();
-  const { container } = render(table([row('a'), row('b')], onOpen));
+  const { container } = render(list([row('a'), row('b')], onOpen));
   const active = () =>
-    [...container.querySelectorAll('tr[data-active="true"]')].map(
-      tr => tr.textContent
+    [...container.querySelectorAll('li[data-active="true"]')].map(
+      li => li.textContent
     );
 
   expect(active()).toEqual([]);
@@ -74,19 +80,33 @@ it('highlights no conversation until the first j or k, which lands on the first 
 
 it('keeps the highlighted conversation when the rows re-sort', () => {
   const onOpen = vi.fn();
-  const { rerender } = render(table([row('a'), row('b')], onOpen));
+  const { rerender } = render(list([row('a'), row('b')], onOpen));
 
   fireEvent.keyDown(document.body, { key: 'j' });
   fireEvent.keyDown(document.body, { key: 'j' });
-  rerender(table([row('b'), row('a'), row('c')], onOpen));
+  rerender(list([row('b'), row('a'), row('c')], onOpen));
   fireEvent.keyDown(document.body, { key: 'Enter' });
 
   expect(onOpen).toHaveBeenCalledWith('b');
 });
 
+it('leaves Enter to a group of details, which opens and closes on it', () => {
+  const onOpen = vi.fn();
+  render(list([row('a')], onOpen));
+  const details = document.createElement('details');
+  const summary = document.createElement('summary');
+  details.append(summary);
+  document.body.append(details);
+  onTestFinished(() => details.remove());
+
+  fireEvent.keyDown(document.body, { key: 'j' });
+  expect(fireEvent.keyDown(summary, { key: 'Enter' })).toBe(true);
+  expect(onOpen).not.toHaveBeenCalled();
+});
+
 it('leaves j to the text when typed in an editable field, and takes it from inside a shadow root', () => {
-  const { container } = render(table([row('a'), row('b')], vi.fn()));
-  const active = () => container.querySelectorAll('tr[data-active="true"]');
+  const { container } = render(list([row('a'), row('b')], vi.fn()));
+  const active = () => container.querySelectorAll('li[data-active="true"]');
   const editor = document.createElement('div');
   editor.setAttribute('contenteditable', 'true');
   editor.append(document.createElement('b'));
@@ -111,7 +131,7 @@ it('leaves j to the text when typed in an editable field, and takes it from insi
 });
 
 it('leaves j to the text in an element made editable without the attribute', () => {
-  const { container } = render(table([row('a'), row('b')], vi.fn()));
+  const { container } = render(list([row('a'), row('b')], vi.fn()));
   const editor = document.createElement('div');
   // A document in design mode, say: jsdom does not compute isContentEditable.
   Object.defineProperty(editor, 'isContentEditable', { value: true });
@@ -119,11 +139,11 @@ it('leaves j to the text in an element made editable without the attribute', () 
   onTestFinished(() => editor.remove());
 
   fireEvent.keyDown(editor, { key: 'j' });
-  expect(container.querySelectorAll('tr[data-active="true"]')).toHaveLength(0);
+  expect(container.querySelectorAll('li[data-active="true"]')).toHaveLength(0);
 });
 
 it('ignores a keydown without a key, as autofill sends to the field it fills', () => {
-  render(table([row('a')], vi.fn()));
+  render(list([row('a')], vi.fn()));
   const field = document.createElement('input');
   document.body.append(field);
   onTestFinished(() => field.remove());
@@ -139,9 +159,9 @@ it('ignores a keydown without a key, as autofill sends to the field it fills', (
 it('marks the open conversation and moves on from it with j', () => {
   const onOpen = vi.fn();
   const { container } = render(
-    table([row('a'), row('b'), row('c')], onOpen, { conversation: 'b' })
+    list([row('a'), row('b'), row('c')], onOpen, { conversation: 'b' })
   );
-  expect(container.querySelector('tr[aria-current]')?.textContent).toContain(
+  expect(container.querySelector('li[aria-current]')?.textContent).toContain(
     'DG-b'
   );
 
@@ -153,10 +173,10 @@ it('marks the open conversation and moves on from it with j', () => {
 it('takes no keys while the list is hidden behind an open thread', () => {
   const onOpen = vi.fn();
   const { container } = render(
-    table([row('a'), row('b')], onOpen, { conversation: 'a' })
+    list([row('a'), row('b')], onOpen, { conversation: 'a' })
   );
-  const wrap = container.querySelector('.sa-table-wrap') as HTMLElement;
-  wrap.checkVisibility = () => false;
+  const rows = container.querySelector('.sa-rows') as HTMLElement;
+  rows.checkVisibility = () => false;
 
   fireEvent.keyDown(document.body, { key: 'j' });
   fireEvent.keyDown(document.body, { key: 'Enter' });
@@ -170,7 +190,7 @@ it('shows until when a snoozed conversation wakes in place of how long it waited
   });
   const until = new Date(2026, 9, 12, 9);
   const { container } = render(
-    table(
+    list(
       [
         {
           ...row('a'),
@@ -182,13 +202,13 @@ it('shows until when a snoozed conversation wakes in place of how long it waited
       vi.fn()
     )
   );
-  const cell = container.querySelector('td');
-  expect(cell?.textContent).toBe('until Mon 12 Oct, 09:00');
+  const time = container.querySelector('.sa-row-time');
+  expect(time?.textContent).toBe('until Mon 12 Oct, 09:00');
 });
 
 it('marks only unread conversations as unread, waiting or not', () => {
   const { container } = render(
-    table(
+    list(
       [
         { ...row('a'), unread: true },
         { ...row('b'), waitingSince: new Date().toISOString(), unread: false },
@@ -196,16 +216,16 @@ it('marks only unread conversations as unread, waiting or not', () => {
       vi.fn()
     )
   );
-  const links = [...container.querySelectorAll('tbody a')].map(
+  const links = [...container.querySelectorAll('.sa-rows a')].map(
     a => a.textContent
   );
   expect(links).toEqual(['Unread DG-a a', 'DG-b b']);
-  expect(container.querySelectorAll('tr[data-unread]')).toHaveLength(1);
+  expect(container.querySelectorAll('li[data-unread]')).toHaveLength(1);
 });
 
 it('stacks the agents viewing a conversation on its row', () => {
   const { getByRole } = render(
-    table(
+    list(
       [
         {
           ...row('a'),
@@ -234,7 +254,7 @@ it('colours the wait by open hours in an inbox with hours, by the clock in one w
   // Friday 17:30, after closing.
   const waitingSince = '2026-10-23T15:30:00Z';
   const { container } = render(
-    table(
+    list(
       [
         { ...row('a'), waitingSince },
         { ...row('b'), inbox: 'sales', waitingSince },
@@ -242,15 +262,15 @@ it('colours the wait by open hours in an inbox with hours, by the clock in one w
       vi.fn()
     )
   );
-  const tones = [...container.querySelectorAll('td.num .sa-pill')].map(p =>
-    p.getAttribute('data-tone')
+  const tones = [...container.querySelectorAll('.sa-row-time .sa-pill')].map(
+    p => p.getAttribute('data-tone')
   );
   expect(tones).toEqual([null, 'late']);
 });
 
 it('leaves Enter on a button in the open thread to that button', () => {
   const onOpen = vi.fn();
-  render(table([row('a'), row('b')], onOpen, { conversation: 'a' }));
+  render(list([row('a'), row('b')], onOpen, { conversation: 'a' }));
   const button = document.createElement('button');
   document.body.append(button);
   onTestFinished(() => button.remove());

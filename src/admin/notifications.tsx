@@ -59,7 +59,7 @@ export function NotificationBell() {
           ? t('admin.notificationsUnread', { count: String(unread) })
           : t('admin.notifications')
       }
-      className="sa-btn sa-ghost sa-bell"
+      className="sa-btn sa-ghost sa-icon sa-bell"
       popClass="sa-bell-pop"
       onOpen={() => {
         if (unread === 0) return;

@@ -65,6 +65,8 @@ html:has(#theme:checked) {
   --helpdesk-panel-header-bg: #241d18;
   --helpdesk-panel-header-fg: var(--ink);
   --helpdesk-danger: #e4766d;
+  --helpdesk-warning: #e0a35a;
+  --helpdesk-subtle: #2b241f;
 }
 
 * {
@@ -576,21 +578,12 @@ h1 em {
 /* Agent UI shell ------------------------------------------------------- */
 
 .admin {
-  min-height: calc(100dvh - 180px);
-  margin: 0 auto 40px;
-  padding: var(--pad);
-  max-width: 1180px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--bg-sunk);
+  padding: 0 24px 24px;
 }
 
-.admin-inner {
-  min-height: calc(100dvh - 196px);
-  padding: 16px;
-  border-radius: var(--radius-inner);
-  background: var(--surface);
-  box-shadow: var(--shadow);
+/* The agent UI takes the window's width, and the bar above it follows. */
+body:has(.admin) .bar {
+  max-width: none;
 }
 
 .notice {
