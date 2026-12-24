@@ -3184,6 +3184,7 @@ describe('bulk changes', () => {
   }));
   const posts: unknown[] = [];
   let fail: { status: number; error: string; ids?: string[] } | null = null;
+  let unsent: string[] = [];
 
   beforeEach(() => {
     posts.length = 0;
@@ -3200,12 +3201,19 @@ describe('bulk changes', () => {
           posts.push(JSON.parse(String(init?.body)));
           return fail
             ? new Response(JSON.stringify(fail), { status: fail.status })
-            : new Response(JSON.stringify({ ok: true }));
+            : new Response(
+                JSON.stringify(
+                  unsent.length > 0
+                    ? { ok: false, failed: unsent }
+                    : { ok: true }
+                )
+              );
         }
         return respond(url);
       })
     );
     onTestFinished(() => {
+      unsent = [];
       routes['agent/conversations/?'] = { conversations: [conversation] };
       routes['agent/agents/'] = { agents: [] };
     });
@@ -3340,6 +3348,31 @@ describe('bulk changes', () => {
       'None of the selected conversations were changed. It failed on DG-1002.'
     );
     expect(status().textContent).toBe('2 selected');
+  });
+
+  it('leaves only those selected that a text did not reach', async () => {
+    unsent = ['c3'];
+    render(<HelpdeskAdmin basePath="/support" locale="en" />);
+    fireEvent.click(
+      await screen.findByRole('checkbox', { name: 'Select DG-1000' })
+    );
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select DG-1002' }));
+    const bar = screen.getByRole('toolbar', { name: 'Change selected' });
+    fireEvent.change(within(bar).getByRole('combobox', { name: 'Status' }), {
+      target: { value: 'resolved' },
+    });
+
+    expect((await screen.findByRole('alert')).textContent).toContain(
+      'could not be sent to DG-1002.'
+    );
+    await waitFor(() => expect(status().textContent).toBe('1 selected'));
+    expect(
+      (
+        screen.getByRole('checkbox', {
+          name: 'Select DG-1002',
+        }) as HTMLInputElement
+      ).checked
+    ).toBe(true);
   });
 
   it("shows the server's reason for a refusal that names no conversation", async () => {
@@ -4683,6 +4716,7 @@ describe('what an agent wrote or picked', () => {
   });
 
   it('offers a viewer to rename or delete a view of their own, not the team’s', async () => {
+    stubDialogs();
     routes['agent/me/'] = { ...me, agent: { ...me.agent, role: 'viewer' } };
     routes['agent/views/'] = {
       views: [
@@ -4720,5 +4754,13 @@ describe('what an agent wrote or picked', () => {
     );
     expect(screen.queryByRole('button', { name: 'Delete view' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Rename view' })).toBeNull();
+    cleanup();
+
+    show('/support/conversations/?priority=normal');
+    await tray();
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Save as view' })
+    );
+    expect(screen.queryByLabelText('Share with the team')).toBeNull();
   });
 });

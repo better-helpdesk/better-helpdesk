@@ -90,6 +90,8 @@ The handler looks for the conversation a message answers in this order:
 
 A message is added to that conversation only when its DKIM signature verifies and it comes from the customer or another participant on it. Anything else opens a new conversation. A reference number can be guessed, so an unsigned message that quotes one never writes into someone else's thread.
 
+A reply is stored without the history that its mail program quotes below it. A new or a forwarded message is stored whole, since what it quotes may be the point of it.
+
 ## What is dropped
 
 Automated mail, such as an out-of-office reply or a bounce, is kept as an internal note on its conversation when it is signed and answers the thread, and dropped otherwise. It never opens or reopens a conversation.

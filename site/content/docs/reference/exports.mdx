@@ -70,7 +70,7 @@ Every type in the configuration module is exported as well: `HelpdeskConfig`, `I
       description: <>The queries the routes run. Writes through it raise no events. See <a href="#helpdeskstore">HelpdeskStore</a>.</>,
     },
     reference: {
-      type: '(conversation: { number: number; code: string | null }) => string',
+      type: '(conversation: { number: number; code?: string | null }) => string',
       description: "The conversation's reference, such as ACME-1042.",
     },
     createConversation: {

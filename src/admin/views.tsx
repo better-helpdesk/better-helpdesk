@@ -130,7 +130,7 @@ export function SavedViews({
               defaultValue={editing === 'rename' ? active?.name : ''}
             />
           </label>
-          {editing === 'save' && (
+          {editing === 'save' && !readOnly && (
             <label className="sa-toggle">
               <input type="checkbox" name="shared" />
               {t('admin.shareView')}

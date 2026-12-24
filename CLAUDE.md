@@ -2,9 +2,8 @@
 
 ## Claude Code in this repository
 
-- `.claude/settings.json` makes every `git tag` ask first. That prompt is
-  the approval gate for a tag from "Off-limits", so answer it by asking the
-  maintainer, never by finding another route to the remote. A push to `main`
-  has no prompt and needs the maintainer's approval all the same.
+- Neither `git tag` nor a push to `main` has a prompt here. Both need the
+  maintainer's approval from "Off-limits" all the same: ask, and never find
+  another route to the remote.
 - `/release` walks a version from bump to published package. It is
   user-invoked: only the maintainer starts a release.

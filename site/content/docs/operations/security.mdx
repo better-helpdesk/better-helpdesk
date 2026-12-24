@@ -88,7 +88,7 @@ When `ai` is configured, the helpdesk sends conversation text to your model for 
 
 ## What is stored, and for how long
 
-Better Helpdesk stores no passwords and no sessions. For each agent it keeps your user id, name, email and avatar. For customers it keeps contacts, companies, conversations, messages, the page context the widget sent, and the metadata of attachments; the files themselves are in your storage. A visitor token is stored only as a hash. The rate-limit counters hold client addresses, bucketed as above, and are deleted after a day.
+Better Helpdesk stores no passwords and no sessions. For each agent it keeps your user id, name, email and avatar. For customers it keeps contacts, companies, conversations, messages, the page context the widget sent, and the metadata of attachments; the files themselves are in your storage. A visitor token is stored only as a hash. The rate-limit counters hold client addresses, bucketed as above, and the email addresses that wrote in or were sent a code. They are deleted after a day, also for someone whose contact you delete.
 
 Resolved conversations are deleted `retentionDays` after they were resolved, with their files, when your scheduled jobs run. Without `retentionDays` they are kept. For a request to erase someone, `helpdesk.deleteContact()` deletes one person, with their conversations, their files and what they wrote in other people's threads, and `helpdesk.deleteCompany()` deletes everything held for one of your organizations. Agents can delete a contact from the agent UI.
 

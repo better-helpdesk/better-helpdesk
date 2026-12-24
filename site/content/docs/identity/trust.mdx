@@ -30,7 +30,7 @@ Because the helpdesk asks rather than remembers, a change in your app takes effe
 
 ## Agents: `isAgent` and nothing else
 
-The agent UI and every `agent/*` route are open to one kind of caller: a request for which your `identify` returns `isAgent: true`. There are no helpdesk roles, no invitations and no separate agent accounts. Whoever your app says is an agent is one, on that request.
+The agent UI and every `agent/*` route are open to one kind of caller: a request for which your `identify` returns `isAgent: true`. There are no invitations and no separate agent accounts. Whoever your app says is an agent is one, on that request, and what they may do follows from the [role](/docs/inbox/team#roles) your app gives them.
 
 An agent's first request writes an agent row keyed to your user id, holding the name, email and avatar from the identity, so that conversations can be assigned to them and emails can reach them. When someone leaves the team, `helpdesk.removeAgent()` or the team list in the agent UI stops their agent emails; an agent request from them undoes it. As a backstop, an agent who has not opened the agent UI for 30 days gets no emails about new conversations or reminders until they do, unless they are one of the [recipients chosen in Settings](/docs/inbox/team#choose-who-gets-emails-about-new-requests); mentions still reach them. [Remove someone from the team](/docs/inbox/team) walks through it.
 
@@ -57,6 +57,8 @@ Your app proves an address with `emailVerified: true`. A mail domain proves one 
 - When the message that opened a conversation was not proven, the reply email leaves out the subject the customer gave it, so that a stranger's words never come back in a message your domain sends.
 - Proving an address later does not vouch for what was written before it was proven. A contact with unproven messages stays apart, and the proven person gets a contact of their own. A code is the exception: it comes from the very browser that wrote those messages, so they count as verified from then on.
 - Once an address is proven, a visitor token that only typed it stops opening that contact. A token whose browser confirmed the address keeps working.
+
+An email proves the address for whoever sent it, never for an account in your app that names the same address. Unless your identity says `emailVerified`, such an account stays a contact of its own, and the sender becomes another. A conversation that an agent opens to an address, and one you import, goes to the contact that proved the address, or to one nobody can sign in to, so an account whose address you do not verify never sees it.
 
 Where a proven identity already belongs to another contact, the two are merged into the contact that proved it first, provided the newer one has nothing unproven to carry along.
 

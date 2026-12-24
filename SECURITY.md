@@ -6,8 +6,8 @@ thing in the issue tracker.
 
 ## Supported versions
 
-The project is at 0.x. Security fixes go into the latest minor release only,
-as a patch release on it. Upgrade to the latest `0.x` to receive them.
+Security fixes go into a release on top of the latest one, `1.x` today.
+Upgrade to the latest version to receive them.
 
 ## Reporting a vulnerability
 

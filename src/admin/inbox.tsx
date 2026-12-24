@@ -653,7 +653,7 @@ export function Inbox() {
                   rows={rows.filter(r => visibleSelected.includes(r.id))}
                   tags={topTags.data?.tags ?? []}
                   agents={agents.data?.agents ?? []}
-                  onClear={() => setSelected([])}
+                  onSelect={setSelected}
                 />
               )}
             </section>
@@ -751,12 +751,12 @@ function BulkBar({
   rows,
   tags,
   agents,
-  onClear,
+  onSelect,
 }: {
   rows: ConversationRow[];
   tags: string[];
   agents: { id: string; name: string | null; email: string | null }[];
-  onClear: () => void;
+  onSelect: (ids: string[]) => void;
 }) {
   const { api, t, me, priorityName } = useAdmin();
   const [error, setError] = useState<string | null>(null);
@@ -766,6 +766,12 @@ function BulkBar({
   const tagListId = useId();
   const toast = useToast();
   const tooMany = rows.length > BULK_LIMIT;
+  const named = (ids: string[] = []) =>
+    rows
+      .filter(r => ids.includes(r.id))
+      .map(r => r.reference)
+      .join(', ');
+  /** Whether everything went through. */
   const apply = async (change: {
     assigneeId?: string | null;
     status?: string;
@@ -774,25 +780,33 @@ function BulkBar({
     reply?: string;
     note?: string;
   }) => {
-    if (tooMany) return;
+    if (tooMany) return false;
     setError(null);
     try {
-      await api('agent/conversations/bulk', {
-        body: { ids: rows.map(r => r.id), ...change },
-      });
+      const { failed } = await api<{ failed?: string[] }>(
+        'agent/conversations/bulk',
+        {
+          body: { ids: rows.map(r => r.id), ...change },
+        }
+      );
+      if (failed) {
+        setError(t('admin.bulkUnsent', { references: named(failed) }));
+        onSelect(failed);
+        return false;
+      }
       toast.show(t('admin.bulkDone'));
+      return true;
     } catch (e) {
       const failure = e as ApiError;
-      const failed = rows.filter(r => failure.ids?.includes(r.id));
+      const references = named(failure.ids);
       setError(
-        failed.length > 0
-          ? t('admin.bulkFailedOn', {
-              references: failed.map(r => r.reference).join(', '),
-            })
+        references
+          ? t('admin.bulkFailedOn', { references })
           : failure.status === 400 && failure.message
             ? failure.message
             : t('admin.bulkError')
       );
+      return false;
     }
   };
 
@@ -816,7 +830,10 @@ function BulkBar({
         <span className="sa-count num" aria-hidden="true">
           {t('admin.selected', { count: String(rows.length) })}
         </span>
-        <button type="button" className="sa-btn sa-ghost" onClick={onClear}>
+        <button
+          type="button"
+          className="sa-btn sa-ghost"
+          onClick={() => onSelect([])}>
           {t('admin.clearSelection')}
         </button>
         <Select
@@ -876,8 +893,11 @@ function BulkBar({
               if (!body) return;
               const kind = writing;
               setWriting(null);
-              setText('');
-              await apply(kind === 'note' ? { note: body } : { reply: body });
+              if (
+                await apply(kind === 'note' ? { note: body } : { reply: body })
+              ) {
+                setText('');
+              }
             }}>
             <h2>
               {t(writing === 'note' ? 'admin.bulkNote' : 'admin.bulkReply')}

@@ -606,6 +606,7 @@ export function humanizeKey(key: string) {
 
 export function money(value: string | null, currency: string, locale: string) {
   if (value === null) return '';
+  const digits = Number.isInteger(Number(value)) ? 0 : 2;
   return new Intl.NumberFormat(
     locale === 'de'
       ? 'de-CH'
@@ -617,7 +618,8 @@ export function money(value: string | null, currency: string, locale: string) {
     {
       style: 'currency',
       currency,
-      maximumFractionDigits: 0,
+      minimumFractionDigits: digits,
+      maximumFractionDigits: digits,
     }
   ).format(Number(value));
 }

@@ -181,7 +181,7 @@ describe('deleting old conversations', () => {
     for (const id of old) await age(h, id, 4);
     await open(h, 'New');
 
-    const first = await h.support.runJobs({ budgetMs: 1 });
+    const first = await h.support.runJobs({ budgetMs: 0 });
     expect(first.retention).toBe(1);
     expect(await h.count('conversation')).toBe(4);
     const second = await h.support.runJobs();
