@@ -653,7 +653,7 @@ export function Inbox() {
                   rows={rows.filter(r => visibleSelected.includes(r.id))}
                   tags={topTags.data?.tags ?? []}
                   agents={agents.data?.agents ?? []}
-                  onClear={() => setSelected([])}
+                  onSelect={setSelected}
                 />
               )}
             </section>
@@ -746,26 +746,34 @@ function usePanesTop() {
 /** The most conversations the server changes in one bulk request. */
 const BULK_LIMIT = 100;
 
-/** Applies one change to every selected conversation, all or none. */
+/** Applies one change to every selected conversation, all or none; a text reaches those it can. */
 function BulkBar({
   rows,
   tags,
   agents,
-  onClear,
+  onSelect,
 }: {
   rows: ConversationRow[];
   tags: string[];
   agents: { id: string; name: string | null; email: string | null }[];
-  onClear: () => void;
+  onSelect: (ids: string[]) => void;
 }) {
   const { api, t, me, priorityName } = useAdmin();
   const [error, setError] = useState<string | null>(null);
   const [tag, setTag] = useState('');
   const [writing, setWriting] = useState<'reply' | 'note' | null>(null);
-  const [text, setText] = useState('');
+  // Apart, so an unsent note never turns up in a reply to the customer.
+  const [drafts, setDrafts] = useState({ reply: '', note: '' });
+  const kind = writing ?? 'reply';
   const tagListId = useId();
   const toast = useToast();
   const tooMany = rows.length > BULK_LIMIT;
+  const named = (ids: string[] = []) =>
+    rows
+      .filter(r => ids.includes(r.id))
+      .map(r => r.reference)
+      .join(', ');
+  /** Whether everything went through. */
   const apply = async (change: {
     assigneeId?: string | null;
     status?: string;
@@ -774,25 +782,33 @@ function BulkBar({
     reply?: string;
     note?: string;
   }) => {
-    if (tooMany) return;
+    if (tooMany) return false;
     setError(null);
     try {
-      await api('agent/conversations/bulk', {
-        body: { ids: rows.map(r => r.id), ...change },
-      });
+      const { failed } = await api<{ failed?: string[] }>(
+        'agent/conversations/bulk',
+        {
+          body: { ids: rows.map(r => r.id), ...change },
+        }
+      );
+      if (failed) {
+        setError(t('admin.bulkUnsent', { references: named(failed) }));
+        onSelect(failed);
+        return false;
+      }
       toast.show(t('admin.bulkDone'));
+      return true;
     } catch (e) {
       const failure = e as ApiError;
-      const failed = rows.filter(r => failure.ids?.includes(r.id));
+      const references = named(failure.ids);
       setError(
-        failed.length > 0
-          ? t('admin.bulkFailedOn', {
-              references: failed.map(r => r.reference).join(', '),
-            })
+        references
+          ? t('admin.bulkFailedOn', { references })
           : failure.status === 400 && failure.message
             ? failure.message
             : t('admin.bulkError')
       );
+      return false;
     }
   };
 
@@ -816,7 +832,10 @@ function BulkBar({
         <span className="sa-count num" aria-hidden="true">
           {t('admin.selected', { count: String(rows.length) })}
         </span>
-        <button type="button" className="sa-btn sa-ghost" onClick={onClear}>
+        <button
+          type="button"
+          className="sa-btn sa-ghost"
+          onClick={() => onSelect([])}>
           {t('admin.clearSelection')}
         </button>
         <Select
@@ -872,12 +891,13 @@ function BulkBar({
           <form
             onSubmit={async e => {
               e.preventDefault();
-              const body = text.trim();
+              const body = drafts[kind].trim();
               if (!body) return;
-              const kind = writing;
               setWriting(null);
-              setText('');
-              await apply(kind === 'note' ? { note: body } : { reply: body });
+              setDrafts(d => ({ ...d, [kind]: '' }));
+              if (!(await apply({ [kind]: body }))) {
+                setDrafts(d => ({ ...d, [kind]: d[kind] || body }));
+              }
             }}>
             <h2>
               {t(writing === 'note' ? 'admin.bulkNote' : 'admin.bulkReply')}
@@ -890,8 +910,8 @@ function BulkBar({
               <RichEditor
                 className="rt-dialog"
                 label={t(writing === 'note' ? 'admin.note' : 'admin.reply')}
-                value={text}
-                onChange={setText}
+                value={drafts[kind]}
+                onChange={text => setDrafts(d => ({ ...d, [kind]: text }))}
                 t={t}
               />
             </div>

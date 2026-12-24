@@ -1,6 +1,8 @@
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { exportConversations, importConversations } from '../src';
+import type { DatabaseAdapter } from '../src/db/adapter';
+import { createStore } from '../src/db/store';
 import { createHarness } from './harness';
 
 const h = createHarness();
@@ -142,5 +144,93 @@ describe('export and import', () => {
       status: 'open',
       waitingSince: new Date('2026-01-05T10:00:00Z'),
     });
+  });
+
+  const ticket = (email: string, ...ids: (string | undefined)[]) =>
+    JSON.stringify({
+      inbox: 'support',
+      type: 'question',
+      createdAt: '2026-01-05T10:00:00Z',
+      contact: { email },
+      messages: ids.map((emailMessageId, i) => ({
+        author: 'contact',
+        body: `${i}`,
+        createdAt: `2026-01-05T1${i}:00:00Z`,
+        emailMessageId,
+      })),
+    });
+
+  it('keeps the id of the first email, so an answer to it finds its conversation', async () => {
+    await importConversations(h.support.store, [
+      ticket('ada@example.test', '<first@example.test>'),
+    ]);
+    await h.support.handleInbound({
+      messageId: '<second@example.test>',
+      from: { address: 'ada@example.test' },
+      to: ['support@devguard.test'],
+      subject: 'Re: Export',
+      text: 'One more thing',
+      references: ['<first@example.test>'],
+      verified: true,
+      automated: false,
+      attachments: [],
+    });
+    expect(await h.count('conversation')).toBe(1);
+    expect(await h.count('message')).toBe(2);
+  });
+
+  it('leaves nothing of a conversation it could not finish, so a second run imports it whole', async () => {
+    const at = '2026-01-01T00:00:00Z';
+    const text = JSON.stringify({
+      inbox: 'support',
+      type: 'question',
+      createdAt: at,
+      contact: { name: 'Carol', email: 'carol@example.test' },
+      messages: [
+        {
+          author: 'contact',
+          body: 'First',
+          createdAt: at,
+          emailMessageId: '<first@example.test>',
+        },
+        { author: 'agent', body: 'Second', createdAt: at },
+      ],
+    });
+    const breaking = (db: DatabaseAdapter): DatabaseAdapter => ({
+      ...db,
+      transaction: fn => db.transaction(tx => fn(breaking(tx))),
+      create: async (model, values) => {
+        if (model === 'message' && values.body === 'Second')
+          throw new Error('connection lost');
+        return db.create(model, values);
+      },
+    });
+    const { store } = h.support;
+    await expect(
+      importConversations(createStore(breaking(h.adapter), store.options), [
+        text,
+      ])
+    ).rejects.toThrow('connection lost');
+    expect(await h.count('conversation')).toBe(0);
+
+    const report = await importConversations(store, [text]);
+    expect(report).toMatchObject({ created: 1, skipped: 0 });
+    expect(await h.count('message')).toBe(2);
+  });
+
+  it('skips a conversation with an email that is already here, whole, and goes on', async () => {
+    const report = await importConversations(h.support.store, [
+      ticket('a@example.test', undefined, '<1@example.test>'),
+      ticket('b@example.test', undefined, '<1@example.test>'),
+      ticket('c@example.test', '<2@example.test>', '<2@example.test>'),
+      ticket('d@example.test', undefined, '<3@example.test>'),
+    ]);
+    expect(report).toMatchObject({ created: 2, skipped: 2 });
+    expect(report.notes).toHaveLength(2);
+    expect((await h.find('contact')).map(c => c.email).sort()).toEqual([
+      'a@example.test',
+      'd@example.test',
+    ]);
+    expect(await h.count('message')).toBe(4);
   });
 });

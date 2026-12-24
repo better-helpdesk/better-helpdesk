@@ -87,7 +87,8 @@ changelog line. Put `Closes #<issue>` in the description.
 
 A change to an option, route, event, prop or column updates its page under
 `site/content/docs/` in the same pull request. A new user-facing string needs
-both its English and its German text in `src/ui/i18n.ts`.
+its English, German, French and Italian text, in `src/ui/i18n.ts` or, when only
+the agent UI shows it, in `src/admin/i18n.ts`.
 
 ## What will not be merged
 

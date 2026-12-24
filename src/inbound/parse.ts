@@ -5,17 +5,34 @@ import type { InboundMessage } from '../config';
 const QUOTE_START = [
   /^on .+ wrote:?\s*$/i,
   /^am .+ schrieb\b.*:\s*$/i,
-  /^-{2,}\s*(original message|ursprüngliche nachricht)/i,
+  /^le .+ a [ée]crit\s*:\s*$/i,
+  /^il .+ ha scritto\s*:\s*$/i,
+  /^-{2,}\s*(original message|ursprüngliche nachricht|message d'origine|messaggio originale)/i,
   /^_{5,}$/,
-  /^(from|von):\s.+/i,
 ];
+// Outlook quotes with a block of headers. `From:` alone also starts an
+// ordinary line, as in a travel request, so it counts only with a line under it
+// that a mail program writes, or with an address and a date.
+const QUOTED_FROM = /^(from|von|de|da)\s?:\s.+/i;
+const QUOTED_NEXT =
+  /^((sent|gesendet|envoyé|inviato)\s?:\s|(to|an|à|a)\s?:\s.*@)/i;
+const QUOTED_DATE = /^(date|datum|data)\s?:\s/i;
+const FORWARD = /^\s*(fwd?|wg|tr|i)\s?:/i;
 
 /** Drops the quoted history under a reply, keeping what the sender wrote. */
 export function stripQuoted(text: string): string {
   const lines = text.replace(/\r\n/g, '\n').split('\n');
-  // A quote header is one short line; the patterns backtrack on long ones.
+  const at = (index: number) => {
+    // A quote header is one short line; the patterns backtrack on long ones.
+    const line = lines[index] ?? '';
+    return line.length <= 500 ? line.trim() : '';
+  };
   const cut = lines.findIndex(
-    line => line.length <= 500 && QUOTE_START.some(re => re.test(line.trim()))
+    (_, i) =>
+      QUOTE_START.some(re => re.test(at(i))) ||
+      (QUOTED_FROM.test(at(i)) &&
+        (QUOTED_NEXT.test(at(i + 1)) ||
+          (at(i).includes('@') && QUOTED_DATE.test(at(i + 1)))))
   );
   const kept = cut === -1 ? lines : lines.slice(0, cut);
   while (
@@ -64,6 +81,11 @@ export async function toInbound(
       a.value.map(v => v.address ?? '').filter(Boolean)
     );
   const references = parsed.references;
+  const text = (parsed.text ?? '').replace(/\r\n/g, '\n');
+  // Only a reply repeats what we already have; what a forward carries is the message.
+  const answers =
+    Boolean(parsed.inReplyTo || references?.length) &&
+    !FORWARD.test(parsed.subject ?? '');
   return {
     messageId:
       parsed.messageId ??
@@ -72,7 +94,7 @@ export async function toInbound(
     to: [...addresses(parsed.to), ...addresses(parsed.cc)],
     subject: parsed.subject ?? '',
     // The same cap the composers enforce.
-    text: stripQuoted(parsed.text ?? '').slice(0, 20_000),
+    text: (answers ? stripQuoted(text) : text.trim()).slice(0, 20_000),
     inReplyTo: parsed.inReplyTo,
     references: Array.isArray(references)
       ? references

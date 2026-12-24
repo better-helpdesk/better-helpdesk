@@ -1,5 +1,8 @@
+import { readdirSync, readFileSync } from 'node:fs';
+
 import { describe, expect, it } from 'vitest';
 
+import { adminStrings } from '../admin/i18n';
 import {
   dateLocale,
   nextWorkday,
@@ -31,15 +34,13 @@ describe('translator', () => {
   it('speaks French with the placeholders filled in', () => {
     const t = translator('fr');
     expect(t('widget.title')).toBe('Aide et support');
-    expect(t('admin.queuePosition', { index: '2', count: '5' })).toBe(
-      '2 sur 5'
-    );
+    expect(t('thread.searchCount', { n: '2', total: '5' })).toBe('2 sur 5');
   });
 
   it('speaks Italian with the placeholders filled in', () => {
     const t = translator('it');
     expect(t('widget.title')).toBe('Aiuto e supporto');
-    expect(t('admin.queuePosition', { index: '2', count: '5' })).toBe('2 di 5');
+    expect(t('thread.searchCount', { n: '2', total: '5' })).toBe('2 di 5');
   });
 
   it('formats dates in the Swiss variant for Italian', () => {
@@ -62,6 +63,27 @@ describe('translator', () => {
         month: 'long',
       }).format(date)
     ).toBe('lundi 5 octobre');
+  });
+});
+
+describe('the widget', () => {
+  it('asks for no string that only the agent UI has', () => {
+    const agentOnly = new Set(Object.keys(adminStrings.en));
+    const root = new URL('..', import.meta.url);
+    const asked = ['widget/', 'ui/'].flatMap(folder =>
+      readdirSync(new URL(folder, root))
+        .filter(file => /\.tsx?$/.test(file) && !file.includes('.test.'))
+        .flatMap(file =>
+          Array.from(
+            readFileSync(new URL(folder + file, root), 'utf8').matchAll(
+              /'(\w+(?:\.\w+)+)'/g
+            ),
+            ([, key]) => key ?? ''
+          )
+        )
+    );
+    expect(asked).toContain('thread.reply');
+    expect(asked.filter(key => agentOnly.has(key))).toEqual([]);
   });
 });
 

@@ -2,7 +2,7 @@ import { type ReactNode, useEffect, useState } from 'react';
 
 import { useResource } from '../ui/api';
 import { HELPDESK_CHANGED, useAdmin } from './context';
-import { Dialog } from './ui';
+import { Dialog, useOnce } from './ui';
 
 export type SavedView = {
   id: string;
@@ -47,7 +47,8 @@ export function SavedViews({
     actions: ReactNode;
   }) => ReactNode;
 }) {
-  const { api, t } = useAdmin();
+  const { api, t, readOnly } = useAdmin();
+  const once = useOnce();
   const views = useResource(
     () => api<{ views: SavedView[]; counts: InboxCounts }>('agent/views'),
     'views',
@@ -63,7 +64,7 @@ export function SavedViews({
   const active = list.find(v => sameFilters(v.query, filters));
   const actions = (
     <>
-      {active ? (
+      {active && readOnly && active.shared ? null : active ? (
         <>
           <button
             type="button"
@@ -94,8 +95,7 @@ export function SavedViews({
         title={t(editing === 'rename' ? 'admin.renameView' : 'admin.saveView')}
         onClose={() => setEditing(null)}>
         <form
-          onSubmit={async e => {
-            e.preventDefault();
+          onSubmit={once(async e => {
             const form = new FormData(e.currentTarget);
             const name = String(form.get('name') ?? '').trim();
             if (editing === 'rename' && active) {
@@ -116,7 +116,7 @@ export function SavedViews({
             }
             setEditing(null);
             await views.refresh();
-          }}>
+          })}>
           <h2>
             {t(editing === 'rename' ? 'admin.renameView' : 'admin.saveView')}
           </h2>
@@ -130,7 +130,7 @@ export function SavedViews({
               defaultValue={editing === 'rename' ? active?.name : ''}
             />
           </label>
-          {editing === 'save' && (
+          {editing === 'save' && !readOnly && (
             <label className="sa-toggle">
               <input type="checkbox" name="shared" />
               {t('admin.shareView')}

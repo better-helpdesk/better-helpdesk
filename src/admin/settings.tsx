@@ -9,7 +9,7 @@ import { useAdmin } from './context';
 import { formatSnooze, localInput } from './snooze';
 import { humanizeKey, LoadError, useToast } from './ui';
 
-const LOCALES: { key: Locale; label: string }[] = [
+export const LOCALES: { key: Locale; label: string }[] = [
   { key: 'en', label: 'English' },
   { key: 'de', label: 'Deutsch' },
   { key: 'fr', label: 'Français' },
@@ -260,19 +260,11 @@ export function AuditLog() {
 }
 
 /** What the AI may do for the team; only shown when the host configured one. */
-function AiSettings() {
+function AiSettings({ saved }: { saved: Record<AiFeature, boolean> }) {
   const { api, t, readOnly, refreshMe } = useAdmin();
   const toast = useToast();
-  const saved = useResource(
-    () => api<{ ai: Record<AiFeature, boolean> }>('agent/settings'),
-    'settings'
-  );
-  const [ai, setAi] = useState<Record<AiFeature, boolean> | null>(null);
+  const [ai, setAi] = useState(saved);
   const [error, setError] = useState(false);
-  useEffect(() => {
-    if (saved.data) setAi(saved.data.ai);
-  }, [saved.data]);
-  if (!ai) return null;
   return (
     <form
       className="sa-card"
@@ -377,21 +369,13 @@ function Team() {
 type ClosedDay = { date: string; name?: string };
 
 /** The days the team does not work, which every schedule with hours skips. */
-function ClosedDays() {
+function ClosedDays({ saved }: { saved: ClosedDay[] }) {
   const { api, t, locale, readOnly } = useAdmin();
   const toast = useToast();
-  const saved = useResource(
-    () => api<{ closed?: ClosedDay[] }>('agent/settings'),
-    'settings'
-  );
-  const [days, setDays] = useState<ClosedDay[] | null>(null);
+  const [days, setDays] = useState(saved);
   const [date, setDate] = useState('');
   const [name, setName] = useState('');
   const [error, setError] = useState(false);
-  useEffect(() => {
-    if (saved.data) setDays(saved.data.closed ?? []);
-  }, [saved.data]);
-  if (!days) return null;
   const format = (day: string) =>
     new Date(`${day}T12:00:00Z`).toLocaleDateString(locale, {
       weekday: 'short',
@@ -404,7 +388,7 @@ function ClosedDays() {
     if (!date) return;
     setDays(list =>
       [
-        ...(list ?? []).filter(d => d.date !== date),
+        ...list.filter(d => d.date !== date),
         { date, ...(name.trim() ? { name: name.trim() } : {}) },
       ].sort((a, b) => a.date.localeCompare(b.date))
     );
@@ -440,9 +424,7 @@ function ClosedDays() {
             <button
               type="button"
               className="sa-btn sa-ghost"
-              onClick={() =>
-                setDays(list => (list ?? []).filter(x => x !== d))
-              }>
+              onClick={() => setDays(list => list.filter(x => x !== d))}>
               {t('admin.teamRemove')}
             </button>
           )}
@@ -498,27 +480,18 @@ function ClosedDays() {
 }
 
 /** Who hears about new requests: everyone seen lately, or the team members chosen here. */
-function Recipients() {
+function Recipients({ saved }: { saved: string[] }) {
   const { api, t, readOnly } = useAdmin();
   const toast = useToast();
-  const saved = useResource(
-    () => api<{ recipients?: string[] }>('agent/settings'),
-    'settings'
-  );
   const team = useResource(
     () => api<{ agents: TeamMember[] }>('agent/agents'),
     'agents'
   );
-  const [chosen, setChosen] = useState<string[] | null>(null);
-  const [mode, setMode] = useState<'recent' | 'chosen'>('recent');
+  const [chosen, setChosen] = useState(saved);
+  const [mode, setMode] = useState<'recent' | 'chosen'>(
+    saved.length ? 'chosen' : 'recent'
+  );
   const [error, setError] = useState<'pick' | 'save' | null>(null);
-  useEffect(() => {
-    if (!saved.data) return;
-    const ids = saved.data.recipients ?? [];
-    setChosen(ids);
-    setMode(ids.length ? 'chosen' : 'recent');
-  }, [saved.data]);
-  if (!chosen) return null;
   const radio = (value: 'recent' | 'chosen', label: string) => (
     <label className="sa-toggle">
       <input
@@ -574,8 +547,8 @@ function Recipients() {
                   setError(null);
                   setChosen(list =>
                     e.target.checked
-                      ? [...(list ?? []), a.id]
-                      : (list ?? []).filter(id => id !== a.id)
+                      ? [...list, a.id]
+                      : list.filter(id => id !== a.id)
                   );
                 }}
               />
@@ -652,40 +625,27 @@ const hasVersion = (n: NoticeSetting, l: Locale) =>
 const endInput = (until: string | null) => until && localInput(new Date(until));
 
 /** What the widget says before anyone writes. */
-function Notice() {
+function Notice({ saved }: { saved: NoticeSetting | null }) {
   const { api, t, locale, readOnly, me, inboxName } = useAdmin();
   const toast = useToast();
-  const saved = useResource(
-    () => api<{ notice?: NoticeSetting | null }>('agent/settings'),
-    'settings'
-  );
-  const [notice, setNotice] = useState<NoticeSetting | null>(null);
-  const [language, setLanguage] = useState<Locale>(locale);
-  const [error, setError] = useState('');
-  useEffect(() => {
-    if (!saved.data) return;
-    const { inboxes = [], ...stored } = saved.data.notice ?? {
+  const [live, setLive] = useState(saved);
+  const [notice, setNotice] = useState<NoticeSetting>(() => {
+    const { inboxes = [], ...stored } = saved ?? {
       enabled: false,
       until: null,
       title: {},
       text: {},
     };
-    // Only what loaded first: a save must not replace what was typed since.
-    setNotice(
-      draft =>
-        draft ?? {
-          ...stored,
-          until: endInput(stored.until),
-          // Stored empty for every inbox, shown as all of them ticked.
-          inboxes: me.inboxes.filter(
-            i => !inboxes.length || inboxes.includes(i)
-          ),
-        }
-    );
-  }, [saved.data, me.inboxes]);
-  if (!notice) return null;
+    return {
+      ...stored,
+      until: endInput(stored.until),
+      // Stored empty for every inbox, shown as all of them ticked.
+      inboxes: me.inboxes.filter(i => !inboxes.length || inboxes.includes(i)),
+    };
+  });
+  const [language, setLanguage] = useState<Locale>(locale);
+  const [error, setError] = useState('');
 
-  const live = saved.data?.notice;
   const named = live?.inboxes ?? [];
   const status =
     !live?.enabled ||
@@ -744,7 +704,7 @@ function Notice() {
             method: 'PUT',
             body: { notice: next },
           });
-          saved.setData({ notice: next });
+          setLive(next);
           toast.show(t('admin.saved'));
         } catch {
           setError(t('admin.error'));
@@ -852,9 +812,15 @@ function Notice() {
 export function Settings() {
   const { api, t, readOnly, me } = useAdmin();
   const toast = useToast();
-  const saved = useResource(
+  const { data: saved } = useResource(
     () =>
-      api<{ confirmation: Partial<Record<Locale, string>> }>('agent/settings'),
+      api<{
+        confirmation: Partial<Record<Locale, string>>;
+        notice?: NoticeSetting | null;
+        recipients?: string[];
+        closed?: ClosedDay[];
+        ai: Record<AiFeature, boolean>;
+      }>('agent/settings'),
     'settings'
   );
   const [error, setError] = useState(false);
@@ -863,14 +829,14 @@ export function Settings() {
   >({});
   const [language, setLanguage] = useState<Locale>('en');
   useEffect(() => {
-    if (saved.data) setConfirmation(saved.data.confirmation);
-  }, [saved.data]);
+    if (saved) setConfirmation(saved.confirmation);
+  }, [saved]);
 
   return (
     <div className="sa">
       <div className="sa-cols">
         <div className="sa">
-          <Notice />
+          {saved && <Notice saved={saved.notice ?? null} />}
           <form
             className="sa-card"
             onSubmit={async e => {
@@ -919,9 +885,9 @@ export function Settings() {
           </form>
         </div>
         <div className="sa">
-          <Recipients />
-          <ClosedDays />
-          {me.ai && <AiSettings />}
+          {saved && <Recipients saved={saved.recipients ?? []} />}
+          {saved && <ClosedDays saved={saved.closed ?? []} />}
+          {saved && me.ai && <AiSettings saved={saved.ai} />}
           <Team />
         </div>
       </div>

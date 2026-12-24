@@ -57,6 +57,16 @@ type Visitor = {
   confirmed: boolean;
 };
 
+/** Thrown by a job that did part of its work; `payload` is what a retry has left to do. */
+class Unfinished extends Error {
+  constructor(
+    readonly payload: Record<string, unknown>,
+    reason: unknown
+  ) {
+    super(reason instanceof Error ? reason.message : 'Job failed');
+  }
+}
+
 export class HelpdeskError extends Error {
   constructor(
     readonly status: number,
@@ -203,7 +213,7 @@ export function messageIdKey(id: string) {
 export function createHelpdesk(input: HelpdeskConfig) {
   const config: ResolvedConfig = resolveConfig(input);
   const { store } = config;
-  const reference = (c: Pick<Conversation, 'number' | 'code'>) =>
+  const reference = (c: { number: number; code?: string | null }) =>
     formatReference(config.referencePrefix, c.code ?? c.number);
 
   /**
@@ -211,12 +221,14 @@ export function createHelpdesk(input: HelpdeskConfig) {
    * person is. If another contact already holds it, the newer contact is
    * merged into the one that proved it first. A contact that wrote something
    * before anyone proved its address is never merged or proven: the proven
-   * person is a contact of their own, so they never inherit those words.
+   * person is a contact of their own, so they never inherit those words. Nor
+   * does an email prove the address of a host's user, whose account is not the
+   * sender's to vouch for; only the host's own word does.
    */
   async function linkVerified(
     contact: Contact,
     identity: Omit<IdentityInput, 'verified'>,
-    provenName?: string
+    { byHost, name }: { byHost: boolean; name?: string }
   ): Promise<Contact> {
     // Whoever holds an unconfirmed visitor token only typed an address; now
     // that the address is proven, the token must not inherit what it unlocks.
@@ -229,20 +241,19 @@ export function createHelpdesk(input: HelpdeskConfig) {
     if (owner?.id === contact.id) return contact;
     // Confirmed by a code while a host's user holds the address: the words are
     // proven, but the two stay apart, or the code would open that user's.
-    if (
-      owner &&
-      (await store.listIdentities(contact.id)).some(
-        i => i.channel === 'visitor' && i.verified
-      )
-    ) {
+    const held = await store.listIdentities(contact.id);
+    if (owner && held.some(i => i.channel === 'visitor' && i.verified)) {
       return contact;
     }
-    if (await store.hasUnverifiedMessages(contact.id)) {
+    if (
+      (!byHost && held.some(i => i.channel === 'host')) ||
+      (await store.hasUnverifiedMessages(contact.id))
+    ) {
       return (
         owner ??
         store.createContact(
           {
-            name: provenName ?? null,
+            name: name ?? null,
             email: identity.channel === 'email' ? identity.externalId : null,
             locale: contact.locale,
           },
@@ -267,6 +278,13 @@ export function createHelpdesk(input: HelpdeskConfig) {
     );
     if (identity) {
       const { user } = identity;
+      const proven =
+        user.email && user.emailVerified
+          ? {
+              channel: 'email' as const,
+              externalId: normalizeEmail(user.email),
+            }
+          : null;
       let contact = await store.findContactByIdentity('host', user.id, {
         verifiedOnly: true,
       });
@@ -279,11 +297,13 @@ export function createHelpdesk(input: HelpdeskConfig) {
           },
           { channel: 'host', externalId: user.id, verified: true }
         );
-        if (user.email && user.emailVerified) {
-          contact = await linkVerified(contact, {
-            channel: 'email',
-            externalId: normalizeEmail(user.email),
-          });
+        if (proven) {
+          contact = await linkVerified(contact, proven, { byHost: true });
+        }
+      } else if (contact && proven && contact.email === proven.externalId) {
+        // The host may have verified it only since they first wrote.
+        if (await store.claimAddress(contact.id, proven.externalId)) {
+          contact = await store.getContact(contact.id);
         }
       }
       if (contact) await store.markContactSeen(contact.id);
@@ -895,10 +915,21 @@ export function createHelpdesk(input: HelpdeskConfig) {
     }
   }
 
+  /** Writing to one that was merged away would leave it apart from the thread people read. */
+  function refuseMerged(conversation: Conversation) {
+    if (conversation.mergedIntoId) {
+      throw new HelpdeskError(409, 'Conversation merged');
+    }
+  }
+
   async function append(values: Insert<'message'>, files: Attachment[] = []) {
     const message = await store.appendMessage(
       values,
-      files.map(f => f.id)
+      files.map(f => f.id),
+      // The customer is mailed what they have not read in the widget by then.
+      values.authorType !== 'contact' && !values.internal
+        ? { notifyAt: new Date(Date.now() + 2 * 60_000) }
+        : {}
     );
     if (!message) throw new HelpdeskError(400, 'Unknown attachment');
     return message;
@@ -913,10 +944,7 @@ export function createHelpdesk(input: HelpdeskConfig) {
   ) {
     if (!customer.contact) throw new HelpdeskError(401, 'Unauthenticated');
     await refuseBlocked(customer.contact);
-    // Appending would reopen it in the inbox, apart from the thread agents work in.
-    if (conversation.mergedIntoId) {
-      throw new HelpdeskError(409, 'Conversation merged');
-    }
+    refuseMerged(conversation);
     await limitCustomer(request, customer);
     const message = await append(
       {
@@ -980,7 +1008,11 @@ export function createHelpdesk(input: HelpdeskConfig) {
     if (message.authorType === 'agent') {
       await store.enqueueJob(
         'notify-customer',
-        { messageId: message.id },
+        {
+          messageId: message.id,
+          conversationId: conversation.id,
+          contactId: conversation.contactId,
+        },
         { runAt: new Date(Date.now() + 2 * 60_000) }
       );
       await emit(config, {
@@ -1032,6 +1064,7 @@ export function createHelpdesk(input: HelpdeskConfig) {
     /** `claim: false` leaves an unassigned conversation so, for a bulk change that set the assignee itself. */
     { claim = true, files = [] }: { claim?: boolean; files?: Attachment[] } = {}
   ) {
+    refuseMerged(conversation);
     const message = await append(
       {
         conversationId: conversation.id,
@@ -1042,6 +1075,24 @@ export function createHelpdesk(input: HelpdeskConfig) {
       },
       files
     );
+    // The message is written and its email queued. A failure from here on must
+    // not read as unsent, or the agent writes to the customer twice.
+    try {
+      await afterAgentMessage(agentId, conversation, message, notify, claim);
+    } catch (error) {
+      console.error(`[helpdesk] following up on ${message.id} failed`, error);
+    }
+    return message;
+  }
+
+  async function afterAgentMessage(
+    agentId: string,
+    conversation: Conversation,
+    message: Message,
+    notify: string[],
+    claim: boolean
+  ) {
+    const { internal } = message;
     const claimed =
       claim && !internal && !conversation.assigneeId
         ? await store.updateConversation(conversation.id, {
@@ -1052,13 +1103,6 @@ export function createHelpdesk(input: HelpdeskConfig) {
       await store.updateConversation(conversation.id, {
         agentTypingUntil: null,
       });
-    }
-    if (!internal) {
-      await store.enqueueJob(
-        'notify-customer',
-        { messageId: message.id },
-        { runAt: new Date(Date.now() + 2 * 60_000) }
-      );
     }
     const team = notify.length > 0 ? await store.listAgents() : [];
     const agentIds = team
@@ -1088,7 +1132,6 @@ export function createHelpdesk(input: HelpdeskConfig) {
         agentId
       );
     }
-    return message;
   }
 
   /**
@@ -1148,6 +1191,37 @@ export function createHelpdesk(input: HelpdeskConfig) {
   async function sendEmail(message: HelpdeskEmail) {
     if (!config.email) return;
     await config.email.send(message);
+  }
+
+  /**
+   * One mail to each agent, on their own: an address that is refused costs the
+   * others neither their mail nor a second copy, since the retry leaves out
+   * those who have it.
+   */
+  async function mailAgents(
+    payload: Record<string, unknown>,
+    conversation: Conversation,
+    kind: Parameters<typeof recordEmails>[1],
+    recipients: Agent[],
+    write: (to: string) => HelpdeskEmail
+  ) {
+    const reached = [...((payload.reached as string[] | undefined) ?? [])];
+    const sent: string[] = [];
+    const errors: unknown[] = [];
+    for (const agent of recipients) {
+      if (!agent.email || reached.includes(agent.id)) continue;
+      try {
+        await sendEmail(write(agent.email));
+        reached.push(agent.id);
+        sent.push(agent.email);
+      } catch (error) {
+        errors.push(error);
+      }
+    }
+    await recordEmails(conversation, kind, sent);
+    if (errors.length > 0) {
+      throw new Unfinished({ ...payload, reached }, errors[0]);
+    }
   }
 
   async function recordEmails(
@@ -1230,11 +1304,15 @@ export function createHelpdesk(input: HelpdeskConfig) {
         ? ((await store.getMessage(String(payload.messageId)))?.body ?? '')
         : text.last;
       const recipients = await agentRecipients(conversation);
-      for (const agent of recipients) {
-        await sendEmail({
+      await mailAgents(
+        payload,
+        conversation,
+        reopened ? 'agent-reopened' : 'agent-new',
+        recipients,
+        to => ({
           kind: 'agent-new',
           ...(reopened && { reopened }),
-          to: agent.email as string,
+          to,
           locale: 'en',
           reference: reference(conversation),
           subject:
@@ -1243,12 +1321,7 @@ export function createHelpdesk(input: HelpdeskConfig) {
             truncate(plainText(text.first.slice(0, 2000)), 80),
           body: truncate(body, 1000),
           url: agentUrl(conversation),
-        });
-      }
-      await recordEmails(
-        conversation,
-        reopened ? 'agent-reopened' : 'agent-new',
-        recipients.map(a => a.email as string)
+        })
       );
     },
 
@@ -1261,10 +1334,14 @@ export function createHelpdesk(input: HelpdeskConfig) {
       const team = await store.listAgents();
       const recipients = team.filter(a => a.email && ids.includes(a.id));
       const author = team.find(a => a.id === message.agentId);
-      for (const agent of recipients) {
-        await sendEmail({
+      await mailAgents(
+        payload,
+        conversation,
+        'agent-mention',
+        recipients,
+        to => ({
           kind: 'agent-mention',
-          to: agent.email as string,
+          to,
           locale: 'en',
           reference: reference(conversation),
           subject:
@@ -1274,12 +1351,7 @@ export function createHelpdesk(input: HelpdeskConfig) {
           body: truncate(message.body, 1000),
           url: agentUrl(conversation),
           authorName: author?.name ?? author?.email ?? '',
-        });
-      }
-      await recordEmails(
-        conversation,
-        'agent-mention',
-        recipients.map(a => a.email as string)
+        })
       );
     },
 
@@ -1288,13 +1360,20 @@ export function createHelpdesk(input: HelpdeskConfig) {
       if (!message) return;
       const conversation = await store.getConversation(message.conversationId);
       if (!conversation) return;
+      // Whom the agent answered: a merge since then moved the message into
+      // another customer's conversation, and retention may have deleted theirs.
+      const answered = payload.conversationId
+        ? await store.getConversation(String(payload.conversationId))
+        : conversation;
       if (
-        conversation.customerSeenAt &&
-        conversation.customerSeenAt >= message.createdAt
+        answered?.customerSeenAt &&
+        answered.customerSeenAt >= message.createdAt
       ) {
         return;
       }
-      const contact = await store.getContact(conversation.contactId);
+      const contact = await store.getContact(
+        answered?.contactId ?? String(payload.contactId)
+      );
       if (!contact?.email) return;
       const agent = message.agentId
         ? await store.getAgent(message.agentId)
@@ -1302,12 +1381,18 @@ export function createHelpdesk(input: HelpdeskConfig) {
       const thread = (
         await store.listMessages(conversation.id, { includeInternal: false })
       ).map(r => r.message);
-      const inbound = thread.filter(m => m.emailMessageId).at(-1);
-      const ref = reference(conversation);
+      // After a merge the email still speaks of the customer's own
+      // conversation; a reply to its reference finds the merged one.
+      const own =
+        answered?.id === conversation.id
+          ? thread
+          : thread.filter(m => m.contactId === contact.id);
+      const inbound = own.filter(m => m.emailMessageId).at(-1);
+      const ref = reference(answered ?? conversation);
       // Anyone can type any address into a public form; only words their
       // author proved come back in a subject we sign. Proving the address
       // later does not vouch for what was written before.
-      const opening = thread[0];
+      const opening = own[0];
       const proven =
         opening?.authorType === 'agent' ||
         (opening?.verified ??
@@ -1317,12 +1402,12 @@ export function createHelpdesk(input: HelpdeskConfig) {
         to: contact.email,
         locale: toLocale(contact.locale),
         reference: ref,
-        subject: proven ? (conversation.subject ?? undefined) : undefined,
+        subject: proven ? (answered?.subject ?? undefined) : undefined,
         body: message.body,
         agentName: agent?.name ?? '',
         replyTo: config.replyToAddress?.(ref),
         inReplyTo: inbound?.emailMessageId ?? undefined,
-        ratingLinks: await ratingLinks(conversation),
+        ratingLinks: answered ? await ratingLinks(answered) : undefined,
       });
       await recordEmails(conversation, 'customer-reply', [contact.email]);
     },
@@ -1401,28 +1486,21 @@ export function createHelpdesk(input: HelpdeskConfig) {
       const stage = payload.stage === 'breach' ? 'breach' : 'warning';
       const text = await customerText(conversation);
       const recipients = await slaRecipients(conversation);
-      for (const agent of recipients) {
-        await sendEmail({
-          kind: 'agent-sla',
-          to: agent.email as string,
-          locale: 'en',
-          reference: reference(conversation),
-          subject:
-            conversation.title ??
-            conversation.subject ??
-            truncate(plainText(text.first.slice(0, 2000)), 80),
-          body: truncate(text.last, 1000),
-          url: agentUrl(conversation),
-          target,
-          stage,
-          due: String(payload.due),
-        });
-      }
-      await recordEmails(
-        conversation,
-        'agent-sla',
-        recipients.map(a => a.email as string)
-      );
+      await mailAgents(payload, conversation, 'agent-sla', recipients, to => ({
+        kind: 'agent-sla',
+        to,
+        locale: 'en',
+        reference: reference(conversation),
+        subject:
+          conversation.title ??
+          conversation.subject ??
+          truncate(plainText(text.first.slice(0, 2000)), 80),
+        body: truncate(text.last, 1000),
+        url: agentUrl(conversation),
+        target,
+        stage,
+        due: String(payload.due),
+      }));
     },
 
     async 'agent-reminder'(payload) {
@@ -1439,10 +1517,14 @@ export function createHelpdesk(input: HelpdeskConfig) {
       }
       const text = await customerText(conversation);
       const recipients = await agentRecipients(conversation);
-      for (const agent of recipients) {
-        await sendEmail({
+      await mailAgents(
+        payload,
+        conversation,
+        'agent-reminder',
+        recipients,
+        to => ({
           kind: 'agent-reminder',
-          to: agent.email as string,
+          to,
           locale: 'en',
           reference: reference(conversation),
           subject:
@@ -1451,12 +1533,7 @@ export function createHelpdesk(input: HelpdeskConfig) {
             truncate(plainText(text.first.slice(0, 2000)), 80),
           body: truncate(text.last, 1000),
           url: agentUrl(conversation),
-        });
-      }
-      await recordEmails(
-        conversation,
-        'agent-reminder',
-        recipients.map(a => a.email as string)
+        })
       );
     },
 
@@ -1662,7 +1739,7 @@ export function createHelpdesk(input: HelpdeskConfig) {
         const contact = await linkVerified(
           author,
           { channel: 'email', externalId: from },
-          mail.from.name
+          { byHost: false, name: mail.from.name }
         );
         if (
           contact.id !== author.id &&
@@ -1820,13 +1897,28 @@ export function createHelpdesk(input: HelpdeskConfig) {
     await store.deleteConversations(ids);
   }
 
-  async function applyRetention() {
-    if (!config.retentionDays) return 0;
+  /**
+   * One conversation at a time until `until`, and at least one, so every run
+   * gets further. One whose files cannot be deleted does not hold up the rest.
+   */
+  async function applyRetention(until: number) {
+    if (!config.retentionDays) return { purged: 0, failed: false };
     const ids = await store.resolvedConversationIdsBefore(
       new Date(Date.now() - config.retentionDays * 86_400_000)
     );
-    await purgeConversations(ids);
-    return ids.length;
+    let purged = 0;
+    let failed = false;
+    for (const id of ids) {
+      try {
+        await purgeConversations([id]);
+        purged++;
+      } catch (error) {
+        console.error(`[helpdesk] deleting conversation ${id} failed`, error);
+        failed = true;
+      }
+      if (Date.now() >= until) break;
+    }
+    return { purged, failed };
   }
 
   /** Hard-deletes everything held for an organization of the host. */
@@ -2296,26 +2388,32 @@ export function createHelpdesk(input: HelpdeskConfig) {
     report.woken = await step('wake', wakeSnoozed);
     report.reminders = await step('reminders', sendReminders);
     report.sla = await step('sla', sendSlaNotices);
-    report.retention = await step('retention', applyRetention);
     while (Date.now() - started < budgetMs) {
-      const claimed = await store.claimJobs(10);
-      if (claimed.length === 0) break;
-      for (const job of claimed) {
-        const handler = jobHandlers[job.kind];
-        try {
-          if (!handler) throw new Error(`Unknown job kind ${job.kind}`);
-          await handler(job.payload);
-          await store.completeJob(job.id);
-          report.jobs++;
-        } catch (error) {
-          await store.failJob(
-            job,
-            error instanceof Error ? error.message : 'Job failed'
-          );
-          report.failed++;
-        }
+      // One at a time: a claim lasts two minutes, and one held through the
+      // jobs before it could run out and be sent by the next run as well.
+      const [job] = await store.claimJobs(1);
+      if (!job) break;
+      const handler = jobHandlers[job.kind];
+      try {
+        if (!handler) throw new Error(`Unknown job kind ${job.kind}`);
+        await handler(job.payload);
+        await store.completeJob(job.id);
+        report.jobs++;
+      } catch (error) {
+        await store.failJob(
+          job,
+          error instanceof Error ? error.message : 'Job failed',
+          error instanceof Unfinished ? error.payload : undefined
+        );
+        report.failed++;
       }
     }
+    // Last, so that deleting years of files never keeps an email waiting.
+    report.retention = await step('retention', async () => {
+      const { purged, failed } = await applyRetention(started + budgetMs);
+      if (failed) errors.push('retention');
+      return purged;
+    });
     report.errors = errors;
     return report;
   }
@@ -2375,8 +2473,11 @@ export function createHelpdesk(input: HelpdeskConfig) {
     };
     const groupBy = (key: (r: (typeof rows)[number]) => string) => {
       const groups = new Map<string, typeof rows>();
-      for (const r of rows)
-        groups.set(key(r), [...(groups.get(key(r)) ?? []), r]);
+      for (const r of rows) {
+        const group = groups.get(key(r));
+        if (group) group.push(r);
+        else groups.set(key(r), [r]);
+      }
       return [...groups.values()];
     };
     const tags = new Map<string, number>();
@@ -2577,6 +2678,7 @@ export function createHelpdesk(input: HelpdeskConfig) {
     raw: unknown,
     agentId: string | null
   ) {
+    refuseMerged(conversation);
     const data = await checkChange(changeInput.parse(raw));
     const last =
       conversation.status === 'resolved'
@@ -2655,10 +2757,7 @@ export function createHelpdesk(input: HelpdeskConfig) {
     if (!contact && data.email) {
       const email = normalizeEmail(data.email);
       contact =
-        (await store.findContactByIdentity('email', email, {
-          verifiedOnly: false,
-        })) ??
-        (await store.findContactByEmail(email)) ??
+        (await store.findContactForAddress(email)) ??
         (await store.createContact(
           { name: data.name ?? null, email },
           { channel: 'email', externalId: email, verified: false }
@@ -2696,7 +2795,17 @@ export function createHelpdesk(input: HelpdeskConfig) {
         context: {},
         tags: data.tags,
       },
-      { body: data.body, agentId: agent.id }
+      { body: data.body, agentId: agent.id },
+      // On the timeline as a later choice would be, so `retier` leaves it alone.
+      data.tier === undefined
+        ? {}
+        : {
+            event: {
+              agentId: agent.id,
+              kind: 'tier',
+              data: { from: null, to: data.tier },
+            },
+          }
     );
     await afterNewConversation(created, 'host');
     return created;
@@ -2713,9 +2822,7 @@ export function createHelpdesk(input: HelpdeskConfig) {
     }: { agentUserId?: string; internal?: boolean; notify?: string[] } = {}
   ) {
     const conversation = await requireConversation(conversationId);
-    if (conversation.mergedIntoId) {
-      throw new HelpdeskError(409, 'Conversation merged');
-    }
+    refuseMerged(conversation);
     const text = z.string().trim().min(1).max(20_000).parse(body);
     const agent = await agentByUserId(agentUserId);
     if (agent) {
@@ -2727,13 +2834,6 @@ export function createHelpdesk(input: HelpdeskConfig) {
       body: text,
       internal,
     });
-    if (!internal) {
-      await store.enqueueJob(
-        'notify-customer',
-        { messageId: message.id },
-        { runAt: new Date(Date.now() + 2 * 60_000) }
-      );
-    }
     await messageCreated(message);
     return message;
   }

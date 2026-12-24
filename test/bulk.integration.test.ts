@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
-import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { HelpdeskEvent } from '../src';
 import { createHarness } from './harness';
@@ -315,4 +315,49 @@ describe('bulk conversation changes', () => {
       expect(await timeline(b)).toEqual(await timeline(single));
     }
   }, 15_000);
+
+  it('answers every conversation it can and names the ones it could not', async () => {
+    const [a, b, c] = [await open(), await open(), await open()];
+    const { store } = h.support;
+    const append = store.appendMessage;
+    store.appendMessage = async (values, ...rest) => {
+      if (values.conversationId === b) throw new Error('connection lost');
+      return append(values, ...rest);
+    };
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const first = await bulk({ ids: [a, b, c], reply: 'Fixed' });
+    store.appendMessage = append;
+    expect(first.data).toEqual({ ok: false, failed: [b] });
+    expect(
+      (await bulk({ ids: first.data.failed, reply: 'Fixed' })).data
+    ).toEqual({ ok: true });
+    const replies = await h.find('message', { body: 'Fixed' });
+    expect(replies.map(m => m.conversationId).sort()).toEqual([a, b, c].sort());
+    expect(await h.count('job', { kind: 'notify-customer' })).toBe(3);
+  });
+
+  it('does not call a written reply unsent when what follows it fails', async () => {
+    const id = await open();
+    const { store } = h.support;
+    const update = store.updateConversation;
+    store.updateConversation = async () => {
+      throw new Error('connection lost');
+    };
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const res = await bulk({ ids: [id], reply: 'Fixed' });
+    store.updateConversation = update;
+    expect(res.data).toEqual({ ok: true });
+    expect(await h.count('message', { body: 'Fixed' })).toBe(1);
+  });
+
+  it('names a conversation that was merged away as one the reply did not reach', async () => {
+    const [source, target] = [await open(), await open()];
+    await h.call('POST', `agent/conversations/${source}/merge`, {
+      user: 'agent',
+      body: { targetId: target },
+    });
+    expect(
+      (await bulk({ ids: [source, target], reply: 'Fixed' })).data
+    ).toEqual({ ok: false, failed: [source] });
+  });
 });

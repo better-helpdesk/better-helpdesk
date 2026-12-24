@@ -8,7 +8,11 @@ import {
   vi,
 } from 'vitest';
 
-import type { BusinessHours, HelpdeskEvent } from '../src';
+import {
+  type BusinessHours,
+  type HelpdeskEvent,
+  importConversations,
+} from '../src';
 import { createHarness } from './harness';
 
 const office: BusinessHours = {
@@ -323,6 +327,61 @@ describe('the SLA clock', () => {
       slaDueAt: null,
     });
   });
+
+  it('sets the deadlines afresh when an agent accepts a suggested priority', async () => {
+    h.addUser('ada', { orgs: [orgGold] });
+    h.addUser('agent', { isAgent: true });
+    const { id } = await open('ada', { orgId: orgGold.id });
+    await h.update(
+      'conversation',
+      { id },
+      { aiSuggestion: { priority: 'urgent' } }
+    );
+    await h.call('POST', `agent/conversations/${id}/suggestion`, {
+      user: 'agent',
+      body: { action: 'accept' },
+    });
+    expect(await row(id)).toMatchObject({
+      priority: 'urgent',
+      respondBy: at('2026-10-20T14:00:00Z'),
+      resolveBy: at('2026-10-21T10:00:00Z'),
+      slaDueAt: at('2026-10-20T14:00:00Z'),
+    });
+  });
+
+  it('starts at the reply for a conversation imported as resolved', async () => {
+    await importConversations(h.support.store, [
+      JSON.stringify({
+        inbox: 'support',
+        type: 'question',
+        priority: 'urgent',
+        tier: 'gold',
+        status: 'resolved',
+        createdAt: '2025-01-05T10:00:00Z',
+        resolvedAt: '2025-01-06T10:00:00Z',
+        contact: { email: 'ada@gold.test' },
+        messages: [
+          {
+            author: 'contact',
+            body: 'Hi',
+            createdAt: '2025-01-05T10:00:00Z',
+            emailMessageId: '<old@gold.test>',
+          },
+        ],
+      }),
+    ]);
+    const before = await h.findOne('conversation');
+    await h.support.store.appendMessage({
+      conversationId: String(before?.id),
+      authorType: 'contact',
+      contactId: before?.contactId,
+      body: 'It is back',
+    });
+    expect(await row(String(before?.id))).toMatchObject({
+      status: 'open',
+      resolveBy: at('2026-10-21T10:00:00Z'),
+    });
+  });
 });
 
 describe('SLA notices', () => {
@@ -618,6 +677,29 @@ describe('a plan change', () => {
       ).map(e => [e.agentId, e.data])
     ).toEqual([[null, { from: null, to: 'gold' }]]);
     expect(await t.support.refreshTiers({ orgId: 'org-1' })).toBe(0);
+  });
+
+  it('leaves a tier an agent chose when opening the conversation', async () => {
+    t.addUser('ada', { orgs: [{ id: 'org-1', name: 'Acme' }] });
+    t.addUser('agent', { isAgent: true });
+    await open();
+    const contact = await t.findOne('contact');
+    const [company] = await t.find('company');
+    const res = await t.call('POST', 'agent/conversations', {
+      user: 'agent',
+      body: {
+        inbox: 'support',
+        type: 'question',
+        contactId: contact?.id,
+        companyId: company?.id,
+        subject: 'Your call',
+        body: 'As discussed',
+        tier: 'gold',
+      },
+    });
+    const { id } = res.data.conversation;
+    await t.support.refreshTiers({ orgId: 'org-1' });
+    expect(await tierOf(id)).toBe('gold');
   });
 
   it('asks again when the customer writes, and leaves a tier an agent chose', async () => {

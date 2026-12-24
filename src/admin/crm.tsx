@@ -23,6 +23,7 @@ import {
   StaleNotice,
   Svg,
   useConfirm,
+  useOnce,
 } from './ui';
 
 type Contact = {
@@ -123,12 +124,12 @@ function CreateDialog({
   onCreate: (values: Record<string, string>) => Promise<void>;
 }) {
   const { t } = useAdmin();
+  const once = useOnce();
   const [error, setError] = useState(false);
   return (
     <Dialog open={open} title={title} onClose={onClose}>
       <form
-        onSubmit={async e => {
-          e.preventDefault();
+        onSubmit={once(async e => {
           const values = Object.fromEntries(
             [...new FormData(e.currentTarget)].map(([k, v]) => [
               k,
@@ -141,7 +142,7 @@ function CreateDialog({
           } catch {
             setError(true);
           }
-        }}>
+        })}>
         <h2>{title}</h2>
         {fields.map((field, index) => (
           <label key={field.name} className="sa-field">
@@ -170,7 +171,7 @@ function CreateDialog({
 }
 
 export function ContactList() {
-  const { api, t, me, navigate, route, locale } = useAdmin();
+  const { api, t, me, navigate, href, route, locale } = useAdmin();
   const [creating, setCreating] = useState(false);
   const params = new URLSearchParams(
     Object.entries({
@@ -245,7 +246,15 @@ export function ContactList() {
                       <span className="sa-who">
                         <Avatar name={c.name ?? c.email} />
                         <span>
-                          {c.name ?? '—'}
+                          <a
+                            href={href({ contact: c.id })}
+                            onClick={e => {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              navigate({ contact: c.id });
+                            }}>
+                            {c.name ?? c.email ?? '—'}
+                          </a>
                           {c.isTeam && (
                             <span className="sa-pill sa-team">
                               {t('admin.team')}
@@ -565,22 +574,7 @@ export function ContactView({ id }: { id: string }) {
             )}
           </div>
           {me.features.deals && (
-            <div className="sa-card">
-              <h3>{t('admin.deals')}</h3>
-              {data.deals.map(d => (
-                <a
-                  key={d.id}
-                  href={href({ view: 'deals' })}
-                  onClick={e => {
-                    e.preventDefault();
-                    navigate({ view: 'deals' });
-                  }}>
-                  {d.title} · {t(`stage.${d.stage}`)}{' '}
-                  <span className="num sa-muted">
-                    {money(d.value, d.currency, locale)}
-                  </span>
-                </a>
-              ))}
+            <DealsCard deals={data.deals}>
               {!readOnly && (
                 <button
                   type="button"
@@ -591,7 +585,7 @@ export function ContactView({ id }: { id: string }) {
                   {t('admin.newDeal')}
                 </button>
               )}
-            </div>
+            </DealsCard>
           )}
           <div className="sa-card">
             <h3>{t('admin.identities')}</h3>
@@ -685,7 +679,7 @@ export function ContactView({ id }: { id: string }) {
 }
 
 export function CompanyList() {
-  const { api, t, navigate, route } = useAdmin();
+  const { api, t, navigate, href, route } = useAdmin();
   const [creating, setCreating] = useState(false);
   const q = route.q ?? '';
   const list = useResource(
@@ -729,7 +723,15 @@ export function CompanyList() {
                     <td>
                       <span className="sa-who">
                         <Avatar name={c.name} />
-                        {c.name}
+                        <a
+                          href={href({ company: c.id })}
+                          onClick={e => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            navigate({ company: c.id });
+                          }}>
+                          {c.name}
+                        </a>
                       </span>
                     </td>
                     <td className="sa-muted">{c.domain}</td>
@@ -895,11 +897,11 @@ export function CompanyView({ id }: { id: string }) {
             ))}
           </div>
           {me.features.deals && (
-            <DealsCard
-              deals={data.deals}
-              create={{ companyId: id }}
-              onChanged={detail.refresh}
-            />
+            <DealsCard deals={data.deals}>
+              {!readOnly && (
+                <NewDealForm companyId={id} onCreated={detail.refresh} />
+              )}
+            </DealsCard>
           )}
         </aside>
       </div>
@@ -1049,6 +1051,7 @@ function Timeline({
   onLogged: () => void;
 }) {
   const { api, t, locale, readOnly } = useAdmin();
+  const once = useOnce();
   const [kind, setKind] = useState<'note' | 'call' | 'meeting'>('note');
   const [body, setBody] = useState('');
 
@@ -1059,13 +1062,12 @@ function Timeline({
         <form
           className="sa"
           style={{ gap: 8 }}
-          onSubmit={async e => {
-            e.preventDefault();
+          onSubmit={once(async () => {
             if (!body.trim()) return;
             await api('agent/activities', { body: { kind, body, ...target } });
             setBody('');
             onLogged();
-          }}>
+          })}>
           <fieldset className="sa-seg" style={{ justifySelf: 'start' }}>
             {(['note', 'call', 'meeting'] as const).map(k => (
               <button
@@ -1113,15 +1115,12 @@ function Timeline({
 
 function DealsCard({
   deals,
-  create,
-  onChanged,
+  children,
 }: {
   deals: Deal[];
-  create: { contactId?: string; companyId?: string | null };
-  onChanged: () => void;
+  children: React.ReactNode;
 }) {
-  const { api, t, navigate, href, locale, readOnly } = useAdmin();
-  const [title, setTitle] = useState('');
+  const { t, navigate, href, locale } = useAdmin();
   return (
     <div className="sa-card">
       <h3>{t('admin.deals')}</h3>
@@ -1139,34 +1138,40 @@ function DealsCard({
           </span>
         </a>
       ))}
-      {!readOnly && (
-        <form
-          className="sa-toolbar"
-          onSubmit={async e => {
-            e.preventDefault();
-            if (!title.trim()) return;
-            await api('agent/deals', {
-              body: {
-                title,
-                contactId: create.contactId,
-                companyId: create.companyId ?? undefined,
-              },
-            });
-            setTitle('');
-            onChanged();
-          }}>
-          <input
-            className="sa-input sa-grow"
-            aria-label={t('admin.dealTitle')}
-            placeholder={t('admin.newDeal')}
-            value={title}
-            onChange={e => setTitle(e.target.value)}
-          />
-          <button type="submit" className="sa-btn" disabled={!title.trim()}>
-            <Svg d={paths.plus} />
-          </button>
-        </form>
-      )}
+      {children}
     </div>
+  );
+}
+
+function NewDealForm({
+  companyId,
+  onCreated,
+}: {
+  companyId: string;
+  onCreated: () => void;
+}) {
+  const { api, t } = useAdmin();
+  const once = useOnce();
+  const [title, setTitle] = useState('');
+  return (
+    <form
+      className="sa-toolbar"
+      onSubmit={once(async () => {
+        if (!title.trim()) return;
+        await api('agent/deals', { body: { title, companyId } });
+        setTitle('');
+        onCreated();
+      })}>
+      <input
+        className="sa-input sa-grow"
+        aria-label={t('admin.dealTitle')}
+        placeholder={t('admin.newDeal')}
+        value={title}
+        onChange={e => setTitle(e.target.value)}
+      />
+      <button type="submit" className="sa-btn" disabled={!title.trim()}>
+        <Svg d={paths.plus} />
+      </button>
+    </form>
   );
 }

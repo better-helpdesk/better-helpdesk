@@ -1,4 +1,5 @@
 import {
+  type FormEvent,
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
   type RefObject,
@@ -388,6 +389,24 @@ export function useConfirm(t: Translate) {
   return { ask, node };
 }
 
+/** Wraps a form's submit; while one runs, another of the same form, as from a double click, does nothing. */
+export function useOnce() {
+  const running = useRef(new WeakSet<HTMLFormElement>());
+  return (work: (event: FormEvent<HTMLFormElement>) => Promise<unknown>) =>
+    async (event: FormEvent<HTMLFormElement>) => {
+      event.preventDefault();
+      // React clears `currentTarget` once the handler returns.
+      const form = event.currentTarget;
+      if (running.current.has(form)) return;
+      running.current.add(form);
+      try {
+        await work(event);
+      } finally {
+        running.current.delete(form);
+      }
+    };
+}
+
 /** An agent's on/off preference, remembered in this browser. */
 function storedSwitch(key: string, byDefault: boolean) {
   const changed = `${key}:changed`;
@@ -589,6 +608,7 @@ export function humanizeKey(key: string) {
 
 export function money(value: string | null, currency: string, locale: string) {
   if (value === null) return '';
+  const digits = Number.isInteger(Number(value)) ? 0 : 2;
   return new Intl.NumberFormat(
     locale === 'de'
       ? 'de-CH'
@@ -600,7 +620,8 @@ export function money(value: string | null, currency: string, locale: string) {
     {
       style: 'currency',
       currency,
-      maximumFractionDigits: 0,
+      minimumFractionDigits: digits,
+      maximumFractionDigits: digits,
     }
   ).format(Number(value));
 }

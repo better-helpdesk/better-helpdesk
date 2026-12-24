@@ -347,6 +347,35 @@ const referenceCode: Record<Family, Migration> = {
   },
 };
 
+// Deleting a conversation or a message looks for the rows that point at it.
+const REFERRER_INDEXES = '0007_referrer_indexes';
+
+const referrerIndexes: Record<Family, Migration> = {
+  postgres: {
+    up: db =>
+      run(db, [
+        'CREATE INDEX conversation_merged_into_idx ON helpdesk.conversation (merged_into_id)',
+        'CREATE INDEX attachment_message_idx ON helpdesk.attachment (message_id)',
+      ]),
+  },
+  // InnoDB indexes every foreign key by itself.
+  mysql: { up: async () => {} },
+  sqlite: {
+    up: db =>
+      run(db, [
+        'CREATE INDEX helpdesk_conversation_merged_into_idx ON helpdesk_conversation (merged_into_id)',
+        'CREATE INDEX helpdesk_attachment_message_idx ON helpdesk_attachment (message_id)',
+      ]),
+  },
+  mssql: {
+    up: db =>
+      run(db, [
+        'CREATE INDEX helpdesk_conversation_merged_into_idx ON helpdesk.conversation (merged_into_id)',
+        'CREATE INDEX helpdesk_attachment_message_idx ON helpdesk.attachment (message_id)',
+      ]),
+  },
+};
+
 export const migrations: Record<Family, Record<string, Migration>> = {
   postgres: {
     ...postgres,
@@ -361,6 +390,7 @@ export const migrations: Record<Family, Record<string, Migration>> = {
     [REPLY_TARGET]: replyTarget.postgres,
     [CUSTOMER_TYPING]: customerTyping.postgres,
     [REFERENCE_CODE]: referenceCode.postgres,
+    [REFERRER_INDEXES]: referrerIndexes.postgres,
   },
   mysql: {
     '0000_baseline': { up: (db: Db) => createBaseline(db, 'mysql') },
@@ -375,6 +405,7 @@ export const migrations: Record<Family, Record<string, Migration>> = {
     [REPLY_TARGET]: replyTarget.mysql,
     [CUSTOMER_TYPING]: customerTyping.mysql,
     [REFERENCE_CODE]: referenceCode.mysql,
+    [REFERRER_INDEXES]: referrerIndexes.mysql,
   },
   sqlite: {
     '0000_baseline': { up: (db: Db) => createBaseline(db, 'sqlite') },
@@ -392,6 +423,7 @@ export const migrations: Record<Family, Record<string, Migration>> = {
     [REPLY_TARGET]: replyTarget.sqlite,
     [CUSTOMER_TYPING]: customerTyping.sqlite,
     [REFERENCE_CODE]: referenceCode.sqlite,
+    [REFERRER_INDEXES]: referrerIndexes.sqlite,
   },
   mssql: {
     '0000_baseline': { up: (db: Db) => createBaseline(db, 'mssql') },
@@ -407,6 +439,7 @@ export const migrations: Record<Family, Record<string, Migration>> = {
     [REPLY_TARGET]: replyTarget.mssql,
     [CUSTOMER_TYPING]: customerTyping.mssql,
     [REFERENCE_CODE]: referenceCode.mssql,
+    [REFERRER_INDEXES]: referrerIndexes.mssql,
   },
 };
 

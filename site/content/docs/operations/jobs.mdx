@@ -49,7 +49,7 @@ export async function GET(request: Request) {
 { "crons": [{ "path": "/api/cron/helpdesk", "schedule": "*/5 * * * *" }] }
 ```
 
-Keep `maxDuration` above the budget: a run checks the budget before each batch of jobs, so the last batch can finish after it. A schedule of every five minutes needs a Vercel plan that allows it; the Hobby plan runs cron jobs at most once a day.
+Keep `maxDuration` above the budget: a run checks the budget before each job, so the last one can finish after it. A schedule of every five minutes needs a Vercel plan that allows it; the Hobby plan runs cron jobs at most once a day.
 
 </Tab>
 <Tab value="Any other scheduler">
@@ -88,7 +88,7 @@ The route runs with the default budget of 20 seconds, so give the scheduler a ti
 
 ## Delete resolved conversations after a while
 
-Without [`retentionDays`](/docs/reference/configuration#conversations), conversations are kept for good. With it, each run deletes resolved conversations that many days after they were resolved:
+Without [`retentionDays`](/docs/reference/configuration#conversations), conversations are kept for good. With it, each run deletes resolved conversations that many days after they were resolved. It does so after the jobs that are due and within the same budget, so a long backlog goes over several runs and never holds up an email:
 
 ```ts title="lib/helpdesk.ts"
 export const helpdesk = buildHelpdesk({
@@ -97,13 +97,13 @@ export const helpdesk = buildHelpdesk({
 });
 ```
 
-Their messages and attachments go with them. Files are deleted from your storage first, so a storage failure leaves the rows in place for the next run to try again. A conversation a customer reopens is no longer resolved, and its clock starts again when it is resolved next.
+Their messages and attachments go with them. Files are deleted from your storage first, so a storage failure leaves that conversation in place for the next run to try again, and the run goes on with the others. A conversation a customer reopens is no longer resolved, and its clock starts again when it is resolved next.
 
 To delete one person's or one organization's data on request, use `deleteContact` and `deleteCompany`, as in [Call the helpdesk from your own code](/docs/app/own-code#delete-a-customers-data).
 
 ## Find jobs that failed
 
-A job whose handler throws is tried again after 2, 4, 8 and 16 minutes. After the fifth failed attempt it is parked: it stays in the table with its last error and a `run_at` of 31 December 9999, so it is never claimed again. To see the parked ones on Postgres:
+A job whose handler throws is tried again after 2, 4, 8 and 16 minutes. After the fifth failed attempt it is parked: it stays in the table with its last error and a `run_at` of 31 December 9999, so it is never claimed again. A job that never comes back, because a send hangs or the process is killed, counts as failed once its claim of two minutes runs out, and is parked after the fifth time with the error `Did not finish`. When an email to several agents is refused for some of them, the retry leaves out those who have it; after a hang or a killed process an agent can get it twice. To see the parked ones on Postgres:
 
 ```sql
 SELECT kind, payload, attempts, last_error, created_at

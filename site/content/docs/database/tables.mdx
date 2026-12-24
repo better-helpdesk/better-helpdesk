@@ -289,7 +289,7 @@ One row per agent request that is not a `GET` and succeeded, except the typing i
 | `payload` | `jsonb` | no | | |
 | `run_at` | `timestamptz` | no | `now()` | Due from then. 31 December 9999 after the fifth failed attempt, so it is never claimed again. |
 | `attempts` | `integer` | no | `0` | |
-| `locked_until` | `timestamptz` | yes | | A claim, two minutes long. |
+| `locked_until` | `timestamptz` | yes | | A claim, two minutes long. A job claimed five times without finishing is parked. |
 | `last_error` | `text` | yes | | The last failure's message, cut at 2,000 characters. |
 | `created_at` | `timestamptz` | no | `now()` | |
 
@@ -297,9 +297,9 @@ A job's row is deleted once it completes.
 
 | `kind` | Does |
 | --- | --- |
-| `notify-agents` | Sends `agent-new`. |
+| `notify-agents` | Sends `agent-new`. After a partial failure, `reached` in the payload lists the agents who have it; so do `notify-mentioned`, `agent-reminder` and `sla-notice`. |
 | `notify-mentioned` | Sends `agent-mention`. |
-| `notify-customer` | Sends `customer-reply`, two minutes after the reply. |
+| `notify-customer` | Sends `customer-reply`, two minutes after the reply, to the customer of the conversation it was written in, also when that one was merged since, and even if retention deleted it. |
 | `send-receipt` | Sends `customer-receipt`. |
 | `send-code` | Sends `customer-code`. The payload holds the address, not the code. |
 | `agent-reminder` | Sends `agent-reminder`. |

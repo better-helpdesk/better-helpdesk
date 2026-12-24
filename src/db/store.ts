@@ -236,13 +236,14 @@ export type HelpdeskStore = ReturnType<typeof createStore>;
 /** Every query Better Helpdesk makes, written once over the adapter contract. */
 export function createStore(
   adapter: DatabaseAdapter,
-  {
+  options: StoreOptions = {}
+) {
+  const {
     slaClock = () => null,
     priorities = DEFAULT_PRIORITIES,
     defaultPriority = 'normal',
     referenceFormat,
-  }: StoreOptions = {}
-) {
+  } = options;
   const caps = adapter.capabilities;
 
   async function withTags<R extends { id: string }>(
@@ -522,16 +523,9 @@ export function createStore(
     return rows.map(r => r.id);
   }
 
-  async function conversationIdsWhere(where: Where) {
-    const rows = await adapter.findMany<{ id: string }>('conversation', {
-      where,
-      select: ['id'],
-    });
-    return rows.map(r => r.id);
-  }
-
   const store = {
     adapter,
+    options,
 
     async findContactByIdentity(
       channel: IdentityChannel,
@@ -621,13 +615,43 @@ export function createStore(
       );
     },
 
-    /** The oldest contact with this address, however it was proven. */
-    async findContactByEmail(email: string) {
-      const row = await adapter.findOne<Row<'contact'>>('contact', {
-        where: eq('email', email),
-        orderBy: [{ field: 'createdAt' }],
+    /**
+     * Who to file something under that is addressed to `email`: whoever proved
+     * the address, or else a contact nobody can sign in to. Someone who only
+     * typed it into the widget or an account is never the answer.
+     */
+    async findContactForAddress(email: string) {
+      const named = await adapter.findMany<Row<'identity'>>('identity', {
+        where: and(eq('channel', 'email'), eq('externalId', email)),
       });
-      return oneWithTags('contact', row);
+      const owner = named.find(i => i.verified);
+      if (owner) return get('contact', owner.contactId);
+      const candidates = new Map<string, Row<'contact'>>();
+      for (const where of [
+        eq('email', email),
+        ...chunks(named.map(i => i.contactId)).map(ids => oneOf('id', ids)),
+      ]) {
+        for (const c of await adapter.findMany<Row<'contact'>>('contact', {
+          where,
+        })) {
+          candidates.set(c.id, c);
+        }
+      }
+      const reachable = new Set<string>();
+      for (const ids of chunks([...candidates.keys()])) {
+        for (const i of await adapter.findMany<Row<'identity'>>('identity', {
+          where: and(
+            oneOf('contactId', ids),
+            oneOf('channel', ['host', 'visitor'])
+          ),
+        })) {
+          reachable.add(i.contactId);
+        }
+      }
+      const [oldest] = [...candidates.values()]
+        .filter(c => !reachable.has(c.id))
+        .sort((x, y) => x.createdAt.getTime() - y.createdAt.getTime());
+      return oneWithTags('contact', oldest ?? null);
     },
 
     async addIdentity(contactId: string, identity: IdentityInput) {
@@ -747,6 +771,19 @@ export function createStore(
     /** Another address for a visitor who has proven none: one claim for another. */
     async replaceTypedEmail(contactId: string, email: string) {
       await adapter.transaction(async tx => {
+        // Locked and read again: a code entered since has proven the address,
+        // and a proven one is replaced only by a code for the new one.
+        const contact = await tx.findOne('contact', {
+          where: eq('id', contactId),
+          forUpdate: true,
+        });
+        // Merged into another by a code entered in between.
+        if (!contact) return;
+        const held = await tx.findMany<Row<'identity'>>('identity', {
+          where: eq('contactId', contactId),
+          forUpdate: true,
+        });
+        if (held.some(i => i.verified)) return;
         await tx.deleteMany(
           'identity',
           and(eq('contactId', contactId), eq('channel', 'email'))
@@ -883,6 +920,53 @@ export function createStore(
             );
           }
         }
+      });
+    },
+
+    /**
+     * The host vouches for the address of an account that is here already. The
+     * account keeps its contact, and whoever proved the address before joins
+     * it, unless that is another account. True when the contact has changed.
+     */
+    async claimAddress(contactId: string, email: string) {
+      const owner = await adapter.findOne<Row<'identity'>>('identity', {
+        where: and(
+          eq('channel', 'email'),
+          eq('externalId', email),
+          eq('verified', true)
+        ),
+      });
+      if (owner?.contactId === contactId) return false;
+      if (!owner) {
+        await store.addIdentity(contactId, {
+          channel: 'email',
+          externalId: email,
+          verified: true,
+        });
+        return true;
+      }
+      return adapter.transaction(async tx => {
+        const ids = [contactId, owner.contactId];
+        const contacts = await tx.findMany<Row<'contact'>>('contact', {
+          where: oneOf('id', ids),
+          orderBy: [{ field: 'id' }],
+          forUpdate: true,
+        });
+        // Read again under the lock: a code may have moved them to another
+        // address since, and then their conversations are not this account's.
+        const held = await tx.findMany<Row<'identity'>>('identity', {
+          where: eq('contactId', owner.contactId),
+          forUpdate: true,
+        });
+        if (
+          contacts.length < 2 ||
+          !held.some(i => i.id === owner.id && i.verified) ||
+          held.some(i => i.channel === 'host')
+        ) {
+          return false;
+        }
+        await store.mergeContacts(contactId, owner.contactId, tx);
+        return true;
       });
     },
 
@@ -1284,7 +1368,14 @@ export function createStore(
         verified?: boolean;
         emailMessageId?: string;
       },
-      { sla = true }: { sla?: boolean } = {}
+      {
+        sla = true,
+        event,
+      }: {
+        sla?: boolean;
+        /** Written with the conversation, for its timeline. */
+        event?: Omit<Insert<'conversation_event'>, 'conversationId'>;
+      } = {}
     ): Promise<{ conversation: Conversation; message: Message }> {
       return adapter.transaction(async tx => {
         const { tags = [], ...given } = values;
@@ -1328,6 +1419,13 @@ export function createStore(
           emailMessageId: firstMessage.emailMessageId ?? null,
           createdAt: conversation.createdAt,
         });
+        if (event) {
+          await tx.create('conversation_event', {
+            createdAt: now,
+            ...event,
+            conversationId: conversation.id,
+          });
+        }
         return {
           conversation: { ...conversation, tags: [...new Set(tags)] },
           message,
@@ -1418,25 +1516,32 @@ export function createStore(
           ...slaPatch(slaClock(source), source, { status: 'resolved' }, now),
         });
         // An unanswered customer message moves with the source, so the target
-        // takes over its wait, reopening if it was resolved.
+        // takes over its wait and opens, as it would had they written there.
         const waiting =
           source.waitingSince &&
           (!target.waitingSince || source.waitingSince < target.waitingSince)
             ? source.waitingSince
             : target.waitingSince;
+        const opens =
+          source.status === 'open' &&
+          source.waitingSince !== null &&
+          target.status !== 'open';
+        const status = opens ? 'open' : source.status;
         const reopen =
-          source.status !== 'resolved' && target.status === 'resolved';
+          opens ||
+          (source.status !== 'resolved' && target.status === 'resolved');
         await tx.updateMany('conversation', eq('id', targetId), {
           lastMessageAt: latest(target.lastMessageAt, source.lastMessageAt),
           waitingSince: waiting,
           ...(reopen
             ? {
-                status: source.status,
+                status,
                 resolvedAt: null,
+                snoozedUntil: null,
                 ...slaPatch(
                   slaClock(target),
                   target,
-                  { status: source.status },
+                  { status, customerWrote: opens },
                   now
                 ),
               }
@@ -2262,11 +2367,13 @@ export function createStore(
      * A customer message reopens a resolved thread and starts the waiting
      * clock; a public agent reply stops it. The SLA clock follows the status.
      * The message takes its staged files with it; null, with nothing written,
-     * when another message took one first.
+     * when another message took one first. With `notifyAt`, the job that mails
+     * it to the customer is written along with it.
      */
     async appendMessage(
       values: Insert<'message'>,
-      fileIds: string[] = []
+      fileIds: string[] = [],
+      { notifyAt }: { notifyAt?: Date } = {}
     ): Promise<Message | null> {
       return adapter.transaction(async tx => {
         const conversation = await tx.findOne<Row<'conversation'>>(
@@ -2332,6 +2439,17 @@ export function createStore(
             eq('id', values.conversationId),
             patch
           );
+        }
+        if (notifyAt && conversation) {
+          await tx.create('job', {
+            kind: 'notify-customer',
+            payload: {
+              messageId: message.id,
+              conversationId: conversation.id,
+              contactId: conversation.contactId,
+            },
+            runAt: notifyAt,
+          });
         }
         return message;
       });
@@ -2573,15 +2691,24 @@ export function createStore(
         });
         if (due.length === 0) break;
         for (const job of due) {
-          const won = await adapter.updateMany(
-            'job',
-            and(
-              eq('id', job.id),
-              eq('attempts', job.attempts),
-              at('lockedUntil', job.lockedUntil)
-            ),
-            { lockedUntil, attempts: { increment: 1 } }
+          const unchanged = and(
+            eq('id', job.id),
+            eq('attempts', job.attempts),
+            at('lockedUntil', job.lockedUntil)
           );
+          // Its last run never came back to say that it failed.
+          if (job.attempts >= MAX_ATTEMPTS) {
+            await adapter.updateMany('job', unchanged, {
+              lockedUntil: null,
+              lastError: 'Did not finish',
+              runAt: NEVER,
+            });
+            continue;
+          }
+          const won = await adapter.updateMany('job', unchanged, {
+            lockedUntil,
+            attempts: { increment: 1 },
+          });
           if (won === 1) {
             claimed.push({ ...job, lockedUntil, attempts: job.attempts + 1 });
           } else {
@@ -2596,11 +2723,17 @@ export function createStore(
       await adapter.deleteMany('job', eq('id', id));
     },
 
-    async failJob(job: Pick<Job, 'id' | 'attempts'>, error: string) {
+    async failJob(
+      job: Pick<Job, 'id' | 'attempts'>,
+      error: string,
+      /** What is left to do, when part of the job is done. */
+      payload?: Record<string, unknown>
+    ) {
       const dead = job.attempts >= MAX_ATTEMPTS;
       await adapter.updateMany('job', eq('id', job.id), {
         lockedUntil: null,
         lastError: error.slice(0, 2000),
+        ...(payload && { payload }),
         runAt: dead ? NEVER : new Date(Date.now() + 2 ** job.attempts * MINUTE),
       });
     },
@@ -2741,18 +2874,20 @@ export function createStore(
     },
 
     async resolvedConversationIdsBefore(cutoff: Date) {
-      return conversationIdsWhere(
+      return idsOf(
+        'conversation',
         and(eq('status', 'resolved'), lt('resolvedAt', cutoff))
       );
     },
 
     async contactConversationIds(contactId: string) {
-      return conversationIdsWhere(eq('contactId', contactId));
+      return idsOf('conversation', eq('contactId', contactId));
     },
 
     /** The company's conversations, and those of its contacts who wrote in for no other company. */
     async companyConversationIds(companyId: string) {
-      return conversationIdsWhere(
+      return idsOf(
+        'conversation',
         or(
           eq('companyId', companyId),
           inSelect(

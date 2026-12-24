@@ -11,6 +11,7 @@ import {
   paths,
   Svg,
   useConfirm,
+  useOnce,
 } from './ui';
 
 /** A deal this long in one stage is flagged for a nudge. */
@@ -190,6 +191,7 @@ export function DealDialog({
   const { api, t, me, locale, readOnly } = useAdmin();
   const existing = deal && deal !== 'new' ? deal : null;
   const confirm = useConfirm(t);
+  const once = useOnce();
   const [custom, setCustom] = useState(existing?.custom ?? {});
   const [shown, setShown] = useState(deal);
   if (deal !== shown) {
@@ -203,8 +205,7 @@ export function DealDialog({
       onClose={onClose}>
       <form
         key={existing?.id ?? 'new'}
-        onSubmit={async e => {
-          e.preventDefault();
+        onSubmit={once(async e => {
           const form = new FormData(e.currentTarget);
           const value = String(form.get('value') ?? '');
           const close = String(form.get('expectedCloseAt') ?? '');
@@ -229,7 +230,7 @@ export function DealDialog({
             });
           }
           await onSaved();
-        }}>
+        })}>
         <h2>{existing ? t('admin.editDeal') : t('admin.newDeal')}</h2>
         <fieldset disabled={readOnly} style={{ display: 'contents' }}>
           <label className="sa-field">
@@ -268,6 +269,7 @@ export function DealDialog({
                 name="value"
                 type="number"
                 min={0}
+                step={0.01}
                 defaultValue={existing?.value ?? ''}
               />
             </label>

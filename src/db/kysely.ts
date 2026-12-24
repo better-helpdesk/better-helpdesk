@@ -330,7 +330,8 @@ function build(
       searchConversations(query) {
         const q = sql`websearch_to_tsquery('simple', ${query})`;
         return {
-          native: sql<SqlBool>`(search @@ ${q} or id in (select conversation_id from helpdesk.message where search @@ ${q}))`,
+          // `exists`, not `in`: past work_mem the planner scans an `in` list anew for every conversation.
+          native: sql<SqlBool>`(conversation.search @@ ${q} or exists (select 1 from helpdesk.message m where m.conversation_id = conversation.id and m.search @@ ${q}))`,
         };
       },
       async duplicateCandidates(exceptId, words) {

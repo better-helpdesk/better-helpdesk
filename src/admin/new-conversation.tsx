@@ -61,6 +61,11 @@ export function NewConversationDialog({
                   : { email, ...(name && { name }) }),
               },
             });
+            // The next one is for someone else.
+            setContact(fixed ?? null);
+            setEmail('');
+            setName('');
+            setTier('');
             setSubject('');
             setBody('');
             onCreated(conversation.id);

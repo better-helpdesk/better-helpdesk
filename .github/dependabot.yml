@@ -73,7 +73,7 @@ updates:
       time: '05:00'
       timezone: Europe/Zurich
     # Actions are not SemVer to Dependabot, so it takes no per-type cooldown.
-    # The workflows pin major tags, so nearly every update here is a major.
+    # The workflows pin commits, with the version beside them, and Dependabot moves both.
     cooldown:
       default-days: 30
     groups:
