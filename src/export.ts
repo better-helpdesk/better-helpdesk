@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import type { HelpdeskStore } from './db/store';
+import { createStore, type HelpdeskStore } from './db/store';
 import { formatReference } from './domain';
 import type { ImportReport } from './import';
 
@@ -222,20 +222,20 @@ export async function importConversations(
   const agentByEmail = new Map(
     agents.flatMap(a => (a.email ? [[a.email.toLowerCase(), a.id]] : []))
   );
-  const contactFor = async (p: {
-    name?: string | null;
-    email?: string | null;
-  }) => {
+  const contactFor = async (
+    db: HelpdeskStore,
+    p: { name?: string | null; email?: string | null }
+  ) => {
     const email = p.email?.toLowerCase();
     if (email) {
-      const known = await store.findContactForAddress(email);
+      const known = await db.findContactForAddress(email);
       if (known) return known;
-      return store.createContact(
+      return db.createContact(
         { name: p.name ?? null, email },
         { channel: 'email', externalId: email, verified: false }
       );
     }
-    return store.createContact({ name: p.name ?? null, email: null });
+    return db.createContact({ name: p.name ?? null, email: null });
   };
   for (const [index, text] of lines.entries()) {
     const at = `line ${index + 1}`;
@@ -282,133 +282,140 @@ export async function importConversations(
       );
       continue;
     }
-    const contact = await contactFor(c.contact);
-    let companyId = contact.companyId;
-    if (c.company) {
-      const company =
-        (c.company.domain
-          ? await store.findCompanyByDomain(c.company.domain.toLowerCase())
-          : null) ??
-        (await store.findCompanyByName(c.company.name)) ??
-        (await store.createCompany({
-          name: c.company.name,
-          domain: c.company.domain?.toLowerCase() ?? null,
-        }));
-      companyId = company.id;
-      if (!contact.companyId) {
-        await store.updateContact(contact.id, { companyId });
-      }
-    }
     const [first, ...rest] = c.messages;
     if (!first) continue;
-    const createdAt = new Date(c.createdAt);
-    const lastMessageAt = new Date(
-      Math.max(
-        ...c.messages
-          .filter(m => !m.internal)
-          .map(m => Date.parse(m.createdAt)),
-        createdAt.getTime()
-      )
-    );
-    const status = c.status ?? (c.resolvedAt ? 'resolved' : 'open');
-    const lastPublic = [...c.messages].reverse().find(m => !m.internal);
-    const firstAgent = c.messages.find(
-      m => m.author === 'agent' && !m.internal
-    );
-    const firstAgentId =
-      first.author === 'agent'
-        ? agentByEmail.get(first.email?.toLowerCase() ?? '')
-        : undefined;
-    const { conversation } = await store.createConversation(
-      {
-        inbox: c.inbox,
-        type: c.type,
-        kind: c.kind ?? (c.subject ? 'ticket' : 'chat'),
-        channel: c.channel ?? 'api',
-        status,
-        priority: c.priority ?? defaultPriority,
-        tier: c.tier ?? null,
-        subject: c.subject ?? null,
-        title: c.title ?? null,
-        contactId: contact.id,
-        companyId,
-        context: {
-          ...c.context,
-          imported: {
-            ...(c.reference && { reference: c.reference }),
-            ...(source && { source }),
-          },
-        },
-        tags: c.tags,
-        createdAt,
-        lastMessageAt,
-        resolvedAt: c.resolvedAt ? new Date(c.resolvedAt) : null,
-        waitingSince:
-          status !== 'resolved' && lastPublic?.author === 'contact'
-            ? new Date(lastPublic.createdAt)
-            : null,
-        firstRespondedAt: firstAgent ? new Date(firstAgent.createdAt) : null,
-        rating: c.rating ?? null,
-        ratingScore: c.ratingScore ?? null,
-        ratingComment: c.ratingComment ?? null,
-        ratedAt: c.rating
-          ? c.resolvedAt
-            ? new Date(c.resolvedAt)
-            : createdAt
-          : null,
-      },
-      {
-        body: first.body,
-        emailMessageId: first.emailMessageId || undefined,
-        ...(first.author === 'agent'
-          ? { agentId: firstAgentId ?? undefined }
-          : { contactId: contact.id, verified: false }),
-      },
-      { sla: false }
-    );
-    // An opening agent message nobody here wrote still needs its author kind.
-    if (first.author !== 'contact' && !firstAgentId) {
-      await store.adapter.updateMany(
-        'message',
-        { field: 'conversationId', value: conversation.id },
-        {
-          authorType: first.author,
-          agentId: null,
-          contactId: null,
-          internal: first.internal ?? false,
+    // Whole or not at all: a line cut off halfway would be skipped as already
+    // here when the import is run again.
+    await store.adapter.transaction(async tx => {
+      const db = createStore(tx, store.options);
+      const contact = await contactFor(db, c.contact);
+      let companyId = contact.companyId;
+      if (c.company) {
+        const company =
+          (c.company.domain
+            ? await db.findCompanyByDomain(c.company.domain.toLowerCase())
+            : null) ??
+          (await db.findCompanyByName(c.company.name)) ??
+          (await db.createCompany({
+            name: c.company.name,
+            domain: c.company.domain?.toLowerCase() ?? null,
+          }));
+        companyId = company.id;
+        if (!contact.companyId) {
+          await db.updateContact(contact.id, { companyId });
         }
+      }
+      const createdAt = new Date(c.createdAt);
+      const lastMessageAt = new Date(
+        Math.max(
+          ...c.messages
+            .filter(m => !m.internal)
+            .map(m => Date.parse(m.createdAt)),
+          createdAt.getTime()
+        )
       );
-    }
-    for (const m of rest) {
-      const email = m.email?.toLowerCase();
-      const author =
-        m.author === 'contact'
-          ? email && email !== contact.email
-            ? await contactFor(m)
-            : contact
-          : null;
-      if (author && author.id !== contact.id) {
-        await store.addParticipant(conversation.id, author.id);
+      const status = c.status ?? (c.resolvedAt ? 'resolved' : 'open');
+      const lastPublic = [...c.messages].reverse().find(m => !m.internal);
+      const firstAgent = c.messages.find(
+        m => m.author === 'agent' && !m.internal
+      );
+      const firstAgentId =
+        first.author === 'agent'
+          ? agentByEmail.get(first.email?.toLowerCase() ?? '')
+          : undefined;
+      const { conversation } = await db.createConversation(
+        {
+          inbox: c.inbox,
+          type: c.type,
+          kind: c.kind ?? (c.subject ? 'ticket' : 'chat'),
+          channel: c.channel ?? 'api',
+          status,
+          priority: c.priority ?? defaultPriority,
+          tier: c.tier ?? null,
+          subject: c.subject ?? null,
+          title: c.title ?? null,
+          contactId: contact.id,
+          companyId,
+          context: {
+            ...c.context,
+            imported: {
+              ...(c.reference && { reference: c.reference }),
+              ...(source && { source }),
+            },
+          },
+          tags: c.tags,
+          createdAt,
+          lastMessageAt,
+          resolvedAt: c.resolvedAt ? new Date(c.resolvedAt) : null,
+          waitingSince:
+            status !== 'resolved' && lastPublic?.author === 'contact'
+              ? new Date(lastPublic.createdAt)
+              : null,
+          firstRespondedAt: firstAgent ? new Date(firstAgent.createdAt) : null,
+          rating: c.rating ?? null,
+          ratingScore: c.ratingScore ?? null,
+          ratingComment: c.ratingComment ?? null,
+          ratedAt: c.rating
+            ? c.resolvedAt
+              ? new Date(c.resolvedAt)
+              : createdAt
+            : null,
+        },
+        {
+          body: first.body,
+          emailMessageId: first.emailMessageId || undefined,
+          ...(first.author === 'agent'
+            ? { agentId: firstAgentId ?? undefined }
+            : { contactId: contact.id, verified: false }),
+        },
+        { sla: false }
+      );
+      // An opening agent message nobody here wrote still needs its author kind.
+      if (first.author !== 'contact' && !firstAgentId) {
+        await tx.updateMany(
+          'message',
+          { field: 'conversationId', value: conversation.id },
+          {
+            authorType: first.author,
+            agentId: null,
+            contactId: null,
+            internal: first.internal ?? false,
+          }
+        );
       }
-      await store.createMessage({
-        conversationId: conversation.id,
-        authorType: m.author,
-        contactId: author?.id ?? null,
-        agentId:
-          m.author === 'agent' ? (agentByEmail.get(email ?? '') ?? null) : null,
-        body: m.body,
-        internal: m.internal ?? false,
-        verified: m.author === 'contact' ? false : null,
-        emailMessageId: m.emailMessageId || null,
-        createdAt: new Date(m.createdAt),
-      });
-    }
-    for (const p of c.participants ?? []) {
-      const participant = await contactFor(p);
-      if (participant.id !== contact.id) {
-        await store.addParticipant(conversation.id, participant.id);
+      for (const m of rest) {
+        const email = m.email?.toLowerCase();
+        const author =
+          m.author === 'contact'
+            ? email && email !== contact.email
+              ? await contactFor(db, m)
+              : contact
+            : null;
+        if (author && author.id !== contact.id) {
+          await db.addParticipant(conversation.id, author.id);
+        }
+        await db.createMessage({
+          conversationId: conversation.id,
+          authorType: m.author,
+          contactId: author?.id ?? null,
+          agentId:
+            m.author === 'agent'
+              ? (agentByEmail.get(email ?? '') ?? null)
+              : null,
+          body: m.body,
+          internal: m.internal ?? false,
+          verified: m.author === 'contact' ? false : null,
+          emailMessageId: m.emailMessageId || null,
+          createdAt: new Date(m.createdAt),
+        });
       }
-    }
+      for (const p of c.participants ?? []) {
+        const participant = await contactFor(db, p);
+        if (participant.id !== contact.id) {
+          await db.addParticipant(conversation.id, participant.id);
+        }
+      }
+    });
     report.created++;
   }
   return report;

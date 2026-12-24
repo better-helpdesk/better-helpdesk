@@ -30,6 +30,14 @@ describe('stripQuoted', () => {
   it('keeps a line that only looks like a header', () => {
     const text =
       'I cannot book this trip:\nFrom: Zurich\nTo: Basel\nIt shows error 500.';
+    const voyage =
+      'Voici mon trajet :\nDe : Paris\nDate : demain\nLa réservation échoue.';
+    expect(stripQuoted(voyage)).toBe(voyage);
+    expect(
+      stripQuoted(
+        'Merci\n\nDe : Support <s@x.test>\nDate : lundi 1 septembre 2026\nÀ : Carol'
+      )
+    ).toBe('Merci');
     expect(stripQuoted(text)).toBe(text);
   });
 

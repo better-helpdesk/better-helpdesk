@@ -301,20 +301,9 @@ export function createHelpdesk(input: HelpdeskConfig) {
           contact = await linkVerified(contact, proven, { byHost: true });
         }
       } else if (contact && proven && contact.email === proven.externalId) {
-        // Verified after they first wrote. What the account wrote stays its
-        // own, so unlike in linkVerified it keeps its contact.
-        const owner = await store.findContactByIdentity(
-          'email',
-          proven.externalId,
-          { verifiedOnly: true }
-        );
-        if (!owner) {
-          await store.addIdentity(contact.id, { ...proven, verified: true });
-        } else if (
-          owner.id !== contact.id &&
-          !(await store.hasUnverifiedMessages(contact.id))
-        ) {
-          contact = await linkVerified(contact, proven, { byHost: true });
+        // The host may have verified it only since they first wrote.
+        if (await store.claimAddress(contact.id, proven.externalId)) {
+          contact = await store.getContact(contact.id);
         }
       }
       if (contact) await store.markContactSeen(contact.id);
@@ -1082,6 +1071,24 @@ export function createHelpdesk(input: HelpdeskConfig) {
       },
       files
     );
+    // The message is written and its email queued. A failure from here on must
+    // not read as unsent, or the agent writes to the customer twice.
+    try {
+      await afterAgentMessage(agentId, conversation, message, notify, claim);
+    } catch (error) {
+      console.error(`[helpdesk] following up on ${message.id} failed`, error);
+    }
+    return message;
+  }
+
+  async function afterAgentMessage(
+    agentId: string,
+    conversation: Conversation,
+    message: Message,
+    notify: string[],
+    claim: boolean
+  ) {
+    const { internal } = message;
     const claimed =
       claim && !internal && !conversation.assigneeId
         ? await store.updateConversation(conversation.id, {
@@ -1121,7 +1128,6 @@ export function createHelpdesk(input: HelpdeskConfig) {
         agentId
       );
     }
-    return message;
   }
 
   /**
@@ -1185,8 +1191,8 @@ export function createHelpdesk(input: HelpdeskConfig) {
 
   /**
    * One mail to each agent, on their own: an address that is refused costs the
-   * others neither their mail nor a second copy, since the retry goes only to
-   * those still without it.
+   * others neither their mail nor a second copy, since the retry leaves out
+   * those who have it.
    */
   async function mailAgents(
     payload: Record<string, unknown>,
@@ -1195,23 +1201,22 @@ export function createHelpdesk(input: HelpdeskConfig) {
     recipients: Agent[],
     write: (to: string) => HelpdeskEmail
   ) {
-    const unsent = payload.unsent as string[] | undefined;
+    const reached = [...((payload.reached as string[] | undefined) ?? [])];
     const sent: string[] = [];
-    const failed: string[] = [];
-    let reason: unknown;
+    const errors: unknown[] = [];
     for (const agent of recipients) {
-      if (!agent.email || (unsent && !unsent.includes(agent.id))) continue;
+      if (!agent.email || reached.includes(agent.id)) continue;
       try {
         await sendEmail(write(agent.email));
+        reached.push(agent.id);
         sent.push(agent.email);
       } catch (error) {
-        failed.push(agent.id);
-        reason = error;
+        errors.push(error);
       }
     }
     await recordEmails(conversation, kind, sent);
-    if (failed.length > 0) {
-      throw new Unfinished({ ...payload, unsent: failed }, reason);
+    if (errors.length > 0) {
+      throw new Unfinished({ ...payload, reached }, errors[0]);
     }
   }
 
@@ -1371,12 +1376,18 @@ export function createHelpdesk(input: HelpdeskConfig) {
       const thread = (
         await store.listMessages(conversation.id, { includeInternal: false })
       ).map(r => r.message);
-      const inbound = thread.filter(m => m.emailMessageId).at(-1);
-      const ref = reference(conversation);
+      // After a merge the email still speaks of the customer's own
+      // conversation; a reply to its reference finds the merged one.
+      const own =
+        answered.id === conversation.id
+          ? thread
+          : thread.filter(m => m.contactId === contact.id);
+      const inbound = own.filter(m => m.emailMessageId).at(-1);
+      const ref = reference(answered);
       // Anyone can type any address into a public form; only words their
       // author proved come back in a subject we sign. Proving the address
       // later does not vouch for what was written before.
-      const opening = thread[0];
+      const opening = own[0];
       const proven =
         opening?.authorType === 'agent' ||
         (opening?.verified ??
@@ -1386,7 +1397,7 @@ export function createHelpdesk(input: HelpdeskConfig) {
         to: contact.email,
         locale: toLocale(contact.locale),
         reference: ref,
-        subject: proven ? (conversation.subject ?? undefined) : undefined,
+        subject: proven ? (answered.subject ?? undefined) : undefined,
         body: message.body,
         agentName: agent?.name ?? '',
         replyTo: config.replyToAddress?.(ref),
@@ -2779,19 +2790,18 @@ export function createHelpdesk(input: HelpdeskConfig) {
         context: {},
         tags: data.tags,
       },
-      { body: data.body, agentId: agent.id }
-    );
-    if (data.tier !== undefined) {
+      { body: data.body, agentId: agent.id },
       // On the timeline as a later choice would be, so `retier` leaves it alone.
-      await store.recordEvents([
-        {
-          conversationId: created.conversation.id,
-          agentId: agent.id,
-          kind: 'tier',
-          data: { from: null, to: data.tier },
-        },
-      ]);
-    }
+      data.tier === undefined
+        ? {}
+        : {
+            event: {
+              agentId: agent.id,
+              kind: 'tier',
+              data: { from: null, to: data.tier },
+            },
+          }
+    );
     await afterNewConversation(created, 'host');
     return created;
   }

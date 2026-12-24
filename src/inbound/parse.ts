@@ -11,10 +11,12 @@ const QUOTE_START = [
   /^_{5,}$/,
 ];
 // Outlook quotes with a block of headers. `From:` alone also starts an
-// ordinary line, so it counts only with a date or an address right under it.
+// ordinary line, as in a travel request, so it counts only with a line under it
+// that a mail program writes, or with an address and a date.
 const QUOTED_FROM = /^(from|von|de|da)\s?:\s.+/i;
 const QUOTED_NEXT =
-  /^((sent|date|gesendet|datum|envoyé|inviato|data)\s?:\s|(to|an|à|a)\s?:\s.*@)/i;
+  /^((sent|gesendet|envoyé|inviato)\s?:\s|(to|an|à|a)\s?:\s.*@)/i;
+const QUOTED_DATE = /^(date|datum|data)\s?:\s/i;
 const FORWARD = /^\s*(fwd?|wg|tr|i)\s?:/i;
 
 /** Drops the quoted history under a reply, keeping what the sender wrote. */
@@ -28,7 +30,9 @@ export function stripQuoted(text: string): string {
   const cut = lines.findIndex(
     (_, i) =>
       QUOTE_START.some(re => re.test(at(i))) ||
-      (QUOTED_FROM.test(at(i)) && QUOTED_NEXT.test(at(i + 1)))
+      (QUOTED_FROM.test(at(i)) &&
+        (QUOTED_NEXT.test(at(i + 1)) ||
+          (at(i).includes('@') && QUOTED_DATE.test(at(i + 1)))))
   );
   const kept = cut === -1 ? lines : lines.slice(0, cut);
   while (

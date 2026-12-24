@@ -1416,8 +1416,12 @@ export function createHandler(support: Helpdesk) {
     // After the change, so a reply that resolves lands on the resolved thread.
     // One that fails is named, so a second try writes to nobody twice.
     const failed: string[] = [];
-    for (const { updated } of changes) {
-      if (!updated || updated.mergedIntoId) continue;
+    for (const { before, updated } of changes) {
+      if (!note && !reply) break;
+      if (!updated || updated.mergedIntoId) {
+        failed.push(before.id);
+        continue;
+      }
       try {
         if (note) await support.addAgentMessage(agent.id, updated, note, true);
         if (reply) {

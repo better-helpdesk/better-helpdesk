@@ -335,4 +335,29 @@ describe('bulk conversation changes', () => {
     expect(replies.map(m => m.conversationId).sort()).toEqual([a, b, c].sort());
     expect(await h.count('job', { kind: 'notify-customer' })).toBe(3);
   });
+
+  it('does not call a written reply unsent when what follows it fails', async () => {
+    const id = await open();
+    const { store } = h.support;
+    const update = store.updateConversation;
+    store.updateConversation = async () => {
+      throw new Error('connection lost');
+    };
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const res = await bulk({ ids: [id], reply: 'Fixed' });
+    store.updateConversation = update;
+    expect(res.data).toEqual({ ok: true });
+    expect(await h.count('message', { body: 'Fixed' })).toBe(1);
+  });
+
+  it('names a conversation that was merged away as one the reply did not reach', async () => {
+    const [source, target] = [await open(), await open()];
+    await h.call('POST', `agent/conversations/${source}/merge`, {
+      user: 'agent',
+      body: { targetId: target },
+    });
+    expect(
+      (await bulk({ ids: [source, target], reply: 'Fixed' })).data
+    ).toEqual({ ok: false, failed: [source] });
+  });
 });

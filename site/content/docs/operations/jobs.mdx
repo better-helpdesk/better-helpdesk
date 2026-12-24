@@ -103,7 +103,7 @@ To delete one person's or one organization's data on request, use `deleteContact
 
 ## Find jobs that failed
 
-A job whose handler throws is tried again after 2, 4, 8 and 16 minutes. After the fifth failed attempt it is parked: it stays in the table with its last error and a `run_at` of 31 December 9999, so it is never claimed again. A job that never comes back, because a send hangs or the process is killed, counts as failed once its claim of two minutes runs out, and is parked after the fifth time with the error `Did not finish`. An email to several agents is retried only for those it did not reach. To see the parked ones on Postgres:
+A job whose handler throws is tried again after 2, 4, 8 and 16 minutes. After the fifth failed attempt it is parked: it stays in the table with its last error and a `run_at` of 31 December 9999, so it is never claimed again. A job that never comes back, because a send hangs or the process is killed, counts as failed once its claim of two minutes runs out, and is parked after the fifth time with the error `Did not finish`. When an email to several agents is refused for some of them, the retry leaves out those who have it; after a hang or a killed process an agent can get it twice. To see the parked ones on Postgres:
 
 ```sql
 SELECT kind, payload, attempts, last_error, created_at

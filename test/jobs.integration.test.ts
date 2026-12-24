@@ -74,6 +74,29 @@ describe('mail to several agents', () => {
   });
 });
 
+it('mails whoever took the conversation over since the first attempt', async () => {
+  const sent: string[] = [];
+  const h = await make({
+    email: {
+      async send(m) {
+        if (m.to === 'ana@example.test') throw new Error('422');
+        sent.push(m.to);
+      },
+    },
+  });
+  await agents(h, 'ana', 'ben');
+  const id = await open(h, 'Export');
+  const assign = async (name: string) => {
+    const agent = await h.findOne('agent', { email: `${name}@example.test` });
+    await h.update('conversation', { id }, { assigneeId: agent?.id });
+  };
+  await assign('ana');
+  await h.runDueJobs();
+  await assign('ben');
+  await h.runDueJobs();
+  expect(sent).toEqual(['ben@example.test']);
+});
+
 describe('a send that hangs', () => {
   const later = (ms: number) =>
     vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + ms });

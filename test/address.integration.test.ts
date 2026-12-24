@@ -1,6 +1,7 @@
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { type InboundMessage, importConversations } from '../src';
+import { createStore } from '../src/db/store';
 import { importContacts } from '../src/import';
 import { createHarness } from './harness';
 
@@ -173,6 +174,65 @@ describe('a conversation filed under an address', () => {
     h.addUser('eve', { email: JANE });
     expect(await lists(eve)).toEqual(['By email']);
     expect(await h.count('contact', { email: JANE })).toBe(1);
+  });
+
+  it('brings along what the person mailed while their account was unverified', async () => {
+    h.addUser('jane', { email: JANE, emailVerified: false });
+    const jane = { user: 'jane' };
+    await h.call('POST', 'widget/conversations', {
+      ...jane,
+      body: {
+        inbox: 'support',
+        type: 'question',
+        subject: 'Before',
+        body: 'Hello',
+      },
+    });
+    await h.support.handleInbound(mail({ subject: 'By email' }));
+    expect(await lists(jane)).toEqual(['Before']);
+
+    h.addUser('jane', { email: JANE });
+    expect((await lists(jane)).sort()).toEqual(['Before', 'By email']);
+  });
+
+  it('stays with the first of two accounts that claim one address', async () => {
+    const eve = await account();
+    h.addUser('jane', { email: JANE });
+    await h.call('POST', 'widget/conversations', {
+      user: 'jane',
+      body: { inbox: 'support', type: 'question', subject: 'Mine', body: 'x' },
+    });
+    h.addUser('eve', { email: JANE });
+    expect(await lists(eve)).toEqual([]);
+    expect(await lists({ user: 'jane' })).toEqual(['Mine']);
+  });
+
+  it('does not follow a verified account to a person who has just moved to another address', async () => {
+    const { store } = h.support;
+    const email = (externalId: string, verified: boolean) =>
+      ({ channel: 'email', externalId, verified }) as const;
+    const ann = await store.createContact(
+      { name: 'Ann', email: JANE },
+      email(JANE, true)
+    );
+    const late = await store.createContact(
+      { name: 'Jane', email: JANE },
+      { channel: 'host', externalId: 'jane', verified: true }
+    );
+    // The address moves between the lookup and the lock.
+    const racing = createStore(
+      {
+        ...h.adapter,
+        async transaction(fn) {
+          await h.remove('identity', { externalId: JANE });
+          await store.addIdentity(ann.id, email('ann@new.test', true));
+          return h.adapter.transaction(fn);
+        },
+      },
+      store.options
+    );
+    expect(await racing.claimAddress(late.id, JANE)).toBe(false);
+    expect(await h.count('contact')).toBe(2);
   });
 
   it('uses one contact for everything addressed to the same person', async () => {

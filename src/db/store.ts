@@ -236,13 +236,14 @@ export type HelpdeskStore = ReturnType<typeof createStore>;
 /** Every query Better Helpdesk makes, written once over the adapter contract. */
 export function createStore(
   adapter: DatabaseAdapter,
-  {
+  options: StoreOptions = {}
+) {
+  const {
     slaClock = () => null,
     priorities = DEFAULT_PRIORITIES,
     defaultPriority = 'normal',
     referenceFormat,
-  }: StoreOptions = {}
-) {
+  } = options;
   const caps = adapter.capabilities;
 
   async function withTags<R extends { id: string }>(
@@ -524,6 +525,7 @@ export function createStore(
 
   const store = {
     adapter,
+    options,
 
     async findContactByIdentity(
       channel: IdentityChannel,
@@ -918,6 +920,53 @@ export function createStore(
             );
           }
         }
+      });
+    },
+
+    /**
+     * The host vouches for the address of an account that is here already. The
+     * account keeps its contact, and whoever proved the address before joins
+     * it, unless that is another account. True when the contact has changed.
+     */
+    async claimAddress(contactId: string, email: string) {
+      const owner = await adapter.findOne<Row<'identity'>>('identity', {
+        where: and(
+          eq('channel', 'email'),
+          eq('externalId', email),
+          eq('verified', true)
+        ),
+      });
+      if (owner?.contactId === contactId) return false;
+      if (!owner) {
+        await store.addIdentity(contactId, {
+          channel: 'email',
+          externalId: email,
+          verified: true,
+        });
+        return true;
+      }
+      return adapter.transaction(async tx => {
+        const ids = [contactId, owner.contactId];
+        const contacts = await tx.findMany<Row<'contact'>>('contact', {
+          where: oneOf('id', ids),
+          orderBy: [{ field: 'id' }],
+          forUpdate: true,
+        });
+        // Read again under the lock: a code may have moved them to another
+        // address since, and then their conversations are not this account's.
+        const held = await tx.findMany<Row<'identity'>>('identity', {
+          where: eq('contactId', owner.contactId),
+          forUpdate: true,
+        });
+        if (
+          contacts.length < 2 ||
+          !held.some(i => i.id === owner.id && i.verified) ||
+          held.some(i => i.channel === 'host')
+        ) {
+          return false;
+        }
+        await store.mergeContacts(contactId, owner.contactId, tx);
+        return true;
       });
     },
 
@@ -1319,7 +1368,14 @@ export function createStore(
         verified?: boolean;
         emailMessageId?: string;
       },
-      { sla = true }: { sla?: boolean } = {}
+      {
+        sla = true,
+        event,
+      }: {
+        sla?: boolean;
+        /** Written with the conversation, for its timeline. */
+        event?: Omit<Insert<'conversation_event'>, 'conversationId'>;
+      } = {}
     ): Promise<{ conversation: Conversation; message: Message }> {
       return adapter.transaction(async tx => {
         const { tags = [], ...given } = values;
@@ -1363,6 +1419,13 @@ export function createStore(
           emailMessageId: firstMessage.emailMessageId ?? null,
           createdAt: conversation.createdAt,
         });
+        if (event) {
+          await tx.create('conversation_event', {
+            createdAt: now,
+            ...event,
+            conversationId: conversation.id,
+          });
+        }
         return {
           conversation: { ...conversation, tags: [...new Set(tags)] },
           message,

@@ -66,7 +66,7 @@ Each screen is a path under `basePath`; inbox filters are in the query string.
 
 | Section | Path | Shows |
 | --- | --- | --- |
-| `inbox` | `{basePath}/conversations/` | The views and inboxes, the conversation list, bulk actions, and **New conversation**, which opens one in the agent's name to a contact or an address. An address leads to the contact that [proved it](/docs/identity/trust), or to a new one. |
+| `inbox` | `{basePath}/conversations/` | The views and inboxes, the conversation list, bulk actions, and **New conversation**, which opens one in the agent's name to a contact or an address. An address leads to the contact that [proved it](/docs/identity/trust), or else to one nobody can sign in to, which is created when there is none. |
 | | `{basePath}/conversations/{id}/` | One conversation beside the list, with its details. |
 | `contacts` | `{basePath}/contacts/` and `{basePath}/contacts/{id}/` | Contacts, and one contact with its timeline. |
 | `companies` | `{basePath}/companies/` and `{basePath}/companies/{id}/` | Companies, and one company with its timeline. |

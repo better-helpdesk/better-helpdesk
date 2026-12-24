@@ -7,10 +7,10 @@ const h = createHarness();
 beforeEach(() => h.reset());
 afterAll(() => h.close());
 
-async function open(user: string, body: string) {
+async function open(user: string, body: string, subject = 'Export') {
   const res = await h.call('POST', 'widget/conversations', {
     user,
-    body: { inbox: 'support', type: 'question', subject: 'Export', body },
+    body: { inbox: 'support', type: 'question', subject, body },
   });
   expect(res.status).toBe(201);
   return res.data.conversation as { id: string; reference: string };
@@ -317,16 +317,20 @@ describe('merging conversations', () => {
 
   it('mails a reply sent before the merge to the customer it answered', async () => {
     const source = await open('carol', 'Mine');
-    const target = await open('dan', 'His');
+    const target = await open('dan', 'His', 'Something private');
     await h.call('POST', `agent/conversations/${source.id}/messages`, {
       user: 'agent',
       body: { body: 'Hi Carol' },
     });
     await merge(source.id, target.id);
     await h.runDueJobs();
-    expect(
-      h.emails.filter(e => e.kind === 'customer-reply').map(e => e.to)
-    ).toEqual(['carol@example.test']);
+    expect(h.emails.filter(e => e.kind === 'customer-reply')).toEqual([
+      expect.objectContaining({
+        to: 'carol@example.test',
+        subject: 'Export',
+        reference: source.reference,
+      }),
+    ]);
   });
 
   it('takes no message and no change on the side that was merged away', async () => {
