@@ -55,7 +55,7 @@ Your app proves an address with `emailVerified: true`. A mail domain proves one 
 - A signed-in customer's messages count as verified only when your identity says their email is verified.
 - An email reply joins an existing conversation only when it is signed and comes from someone already on it. Otherwise it opens a new one, because a reference number in an address can be guessed.
 - When the message that opened a conversation was not proven, the reply email leaves out the subject the customer gave it, so that a stranger's words never come back in a message your domain sends.
-- Proving an address later does not vouch for what was written before it was proven. A contact with unproven messages stays apart, and the proven person gets a contact of their own. A code is the exception: it comes from the very browser that wrote those messages, so they count as verified from then on.
+- Proving an address later does not vouch for what was written before it was proven. A contact with unproven messages stays apart, and the proven person gets a contact of their own. A code is the exception: it comes from the very browser that wrote those messages, so they count as verified from then on. An account whose address your app verifies later is the other exception: it keeps its contact and what it wrote, and the address counts as proven from the account's next request.
 - Once an address is proven, a visitor token that only typed it stops opening that contact. A token whose browser confirmed the address keeps working.
 
 An email proves the address for whoever sent it, never for an account in your app that names the same address. Unless your identity says `emailVerified`, such an account stays a contact of its own, and the sender becomes another. A conversation that an agent opens to an address, and one you import, goes to the contact that proved the address, or to one nobody can sign in to, so an account whose address you do not verify never sees it.
@@ -70,6 +70,8 @@ Once confirmed, a browser sees the conversations of whoever else proved the same
 
 - the conversations of someone your app has signed in, even under the same address, nor those shared with a company, nor any of these that the visitor takes part in;
 - what someone else started by typing the address without confirming it.
+
+A conversation that an agent opened to the address before the code was entered shows up once the visitor has answered its email.
 
 A visitor who changes a confirmed address confirms the new one the same way, and takes their conversations along. Other browsers that proved only the old address stop seeing them.
 

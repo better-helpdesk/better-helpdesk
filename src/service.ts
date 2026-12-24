@@ -278,6 +278,13 @@ export function createHelpdesk(input: HelpdeskConfig) {
     );
     if (identity) {
       const { user } = identity;
+      const proven =
+        user.email && user.emailVerified
+          ? {
+              channel: 'email' as const,
+              externalId: normalizeEmail(user.email),
+            }
+          : null;
       let contact = await store.findContactByIdentity('host', user.id, {
         verifiedOnly: true,
       });
@@ -290,12 +297,24 @@ export function createHelpdesk(input: HelpdeskConfig) {
           },
           { channel: 'host', externalId: user.id, verified: true }
         );
-        if (user.email && user.emailVerified) {
-          contact = await linkVerified(
-            contact,
-            { channel: 'email', externalId: normalizeEmail(user.email) },
-            { byHost: true }
-          );
+        if (proven) {
+          contact = await linkVerified(contact, proven, { byHost: true });
+        }
+      } else if (contact && proven && contact.email === proven.externalId) {
+        // Verified after they first wrote. What the account wrote stays its
+        // own, so unlike in linkVerified it keeps its contact.
+        const owner = await store.findContactByIdentity(
+          'email',
+          proven.externalId,
+          { verifiedOnly: true }
+        );
+        if (!owner) {
+          await store.addIdentity(contact.id, { ...proven, verified: true });
+        } else if (
+          owner.id !== contact.id &&
+          !(await store.hasUnverifiedMessages(contact.id))
+        ) {
+          contact = await linkVerified(contact, proven, { byHost: true });
         }
       }
       if (contact) await store.markContactSeen(contact.id);

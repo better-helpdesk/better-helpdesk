@@ -771,10 +771,12 @@ export function createStore(
       await adapter.transaction(async tx => {
         // Locked and read again: a code entered since has proven the address,
         // and a proven one is replaced only by a code for the new one.
-        await tx.findOne('contact', {
+        const contact = await tx.findOne('contact', {
           where: eq('id', contactId),
           forUpdate: true,
         });
+        // Merged into another by a code entered in between.
+        if (!contact) return;
         const held = await tx.findMany<Row<'identity'>>('identity', {
           where: eq('contactId', contactId),
           forUpdate: true,

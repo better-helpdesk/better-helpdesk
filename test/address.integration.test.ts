@@ -139,6 +139,42 @@ describe('a conversation filed under an address', () => {
     expect(await reads(jane, id)).toBe(200);
   });
 
+  it('goes to an account from the moment the host verifies its address', async () => {
+    h.addUser('jane', { email: JANE, emailVerified: false });
+    const jane = { user: 'jane' };
+    const write = (body: string) =>
+      h.call('POST', 'widget/conversations', {
+        ...jane,
+        body: { inbox: 'support', type: 'question', body, subject: body },
+      });
+    await write('Before');
+    h.addUser('jane', { email: JANE });
+    await write('After');
+
+    await openTo({ email: JANE });
+    await importOld();
+    await h.support.handleInbound(mail({ subject: 'By email' }));
+
+    expect((await lists(jane)).sort()).toEqual([
+      'After',
+      'Before',
+      'By email',
+      'Old ticket',
+      'Your contract',
+    ]);
+    expect(await h.count('contact', { email: JANE })).toBe(1);
+  });
+
+  it('follows an account that is verified after the person wrote by email', async () => {
+    const eve = await account();
+    await h.support.handleInbound(mail({ subject: 'By email' }));
+    expect(await lists(eve)).toEqual([]);
+
+    h.addUser('eve', { email: JANE });
+    expect(await lists(eve)).toEqual(['By email']);
+    expect(await h.count('contact', { email: JANE })).toBe(1);
+  });
+
   it('uses one contact for everything addressed to the same person', async () => {
     await openTo({ email: JANE });
     await openTo({ email: JANE });
