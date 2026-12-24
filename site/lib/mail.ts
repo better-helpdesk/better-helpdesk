@@ -39,6 +39,11 @@ function render(message: HelpdeskEmail): {
         }\n\nReference: ${message.reference}`,
         replyTo: message.replyTo,
       };
+    case 'customer-code':
+      return {
+        subject: `${message.code} is your code`,
+        text: `Enter ${message.code} in the chat to confirm your address. It works for ten minutes.\n\nIf you did not write to us, ignore this email, and never give the code to anyone.`,
+      };
     case 'agent-new':
     case 'agent-reminder':
     case 'agent-mention':
