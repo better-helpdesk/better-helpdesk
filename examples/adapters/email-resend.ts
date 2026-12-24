@@ -17,6 +17,11 @@ function render(m: HelpdeskEmail) {
         replyTo: m.replyTo,
         headers: m.inReplyTo ? { 'In-Reply-To': m.inReplyTo } : undefined,
       };
+    case 'customer-code':
+      return {
+        subject: `${m.code} is your code`,
+        text: `Enter ${m.code} in the chat to confirm your address. It works for ten minutes.\n\nIf you did not write to us, ignore this email, and never give the code to anyone.`,
+      };
     case 'customer-receipt':
       return {
         subject: `We got your message (${m.reference})`,

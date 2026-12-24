@@ -48,3 +48,30 @@ describe('referenceFormat', () => {
     expect(format(value)).toThrow(/Invalid referenceFormat/);
   });
 });
+
+describe('verifyEmail', () => {
+  const inbox = (support: object, email?: object) => () =>
+    resolveConfig({
+      ...config(),
+      inboxes: { support },
+      email,
+    } as unknown as HelpdeskConfig);
+  const email = { send: async () => {} };
+
+  it('needs an inbox visitors can write to', () => {
+    expect(inbox({ verifyEmail: true }, email)).toThrow(
+      /support.*verifyEmail.*public/
+    );
+  });
+
+  it('needs an adapter to send the code with', () => {
+    expect(inbox({ verifyEmail: true, public: true })).toThrow(
+      /support.*verifyEmail.*email adapter/
+    );
+  });
+
+  it('is fine with both, and off without either', () => {
+    expect(inbox({ verifyEmail: true, public: true }, email)).not.toThrow();
+    expect(inbox({ verifyEmail: false })).not.toThrow();
+  });
+});

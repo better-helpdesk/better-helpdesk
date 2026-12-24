@@ -305,7 +305,25 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--s-focus); o
 .team-notice strong { font-weight: 600; }
 .notice-danger .secondary { color: var(--s-fg); }
 .notice-danger { background: color-mix(in srgb, var(--s-danger) 8%, var(--s-bg)); color: var(--s-danger); justify-items: start; gap: 8px; }
+.verify { display: grid; gap: 10px; }
+.verify p, .reach p { margin: 0; overflow-wrap: anywhere; }
+.verify-code { display: flex; gap: 8px; }
+.verify-code input { flex: 1; min-width: 0; letter-spacing: 0.2em; font-variant-numeric: tabular-nums; }
+.verify-links { display: flex; flex-wrap: wrap; gap: 4px 16px; }
+.verify-actions { display: flex; justify-content: space-between; gap: 8px; }
+.verify-actions .secondary { height: 42px; }
+.verified { display: grid; gap: 12px; padding: 8px 16px; border-bottom: 1px solid var(--s-border); font-size: 13px; }
+.verified-row { display: flex; align-items: center; gap: 8px; }
+.verified-row svg { flex: none; width: 16px; height: 16px; color: var(--s-muted); }
+.verified-row span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.verified-row .link { flex: none; }
+.reach { display: grid; gap: 10px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.reach legend { padding: 0; font-size: 14px; font-weight: 600; }
+/* The message keeps its place while the address is asked for, but gives way to it. */
+.footer:has(.reach) .rt-input { min-height: 48px; max-height: 72px; }
+@media (max-width: 480px) { .verify .link, .verified .link { min-height: 44px; } }
 .msgs { display: flex; flex-direction: column; gap: 12px; }
+.msgs > .verify { padding: 12px 16px; border: 1px solid var(--s-border); border-radius: var(--s-r-bubble); }
 .msgs > .day { align-self: center; padding: 4px 0; font-size: 12px; color: var(--s-muted); }
 .msgs > .notice { align-self: flex-start; max-width: 80%; padding: 12px 16px; border-radius: var(--s-r-bubble); font-size: inherit; }
 .msg-row { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
@@ -337,7 +355,7 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--s-focus); o
 .msg:not(:has(> .rich)):has(.msg-image) :is(a, span):not(:has(img)) { padding: 6px 12px; }
 
 .composer { position: relative; padding: 4px 12px 12px; background: var(--s-bg); box-shadow: 0 -10px 10px var(--s-bg); }
-.footer .primary { border-radius: var(--s-r-dialog); }
+.footer .primary, .reach .secondary, .verify :is(.primary, .secondary) { border-radius: var(--s-r-dialog); }
 .footer[data-pinned] { position: relative; border-top: 0; padding: 4px 16px 16px; box-shadow: 0 -10px 10px var(--s-bg); }
 .footer[data-chat] { padding: 4px 12px 12px; }
 .footer[data-chat] > p { margin: 0 4px; }

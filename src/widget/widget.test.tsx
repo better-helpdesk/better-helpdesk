@@ -3353,3 +3353,253 @@ describe('the notice before a message', () => {
     expect(said[1]).toContain('Wartung beendet');
   });
 });
+
+describe('confirming an address', () => {
+  const EMAIL = 'carol@example.test';
+  const visitor = { ...session, identified: false, orgs: [], uploads: false };
+  const known = {
+    ...visitor,
+    name: null,
+    email: EMAIL,
+    verify: { confirmed: false, pending: true },
+    conversations: [ownThread],
+  };
+  const confirmed = {
+    ...known,
+    name: 'Carol',
+    verify: { confirmed: true, pending: true },
+  };
+  const thread = {
+    'widget/conversations/c1/': {
+      ...posted['widget/conversations/c1/'],
+      conversation: ownThread,
+    },
+  };
+
+  /** Answers by route, each with a body or a status; both may change between calls. */
+  function api(routes: Record<string, unknown>) {
+    const calls: Call[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: string, init?: RequestInit) => {
+        const url = String(input);
+        const path = Object.keys(routes)
+          .filter(k => url.includes(k))
+          .sort((a, b) => b.length - a.length)[0];
+        const answer = path ? routes[path] : {};
+        calls.push({
+          url,
+          method: init?.method ?? 'GET',
+          body: init?.body ? JSON.parse(String(init.body)) : undefined,
+        });
+        return typeof answer === 'number'
+          ? new Response(JSON.stringify({ error: 'Refused' }), {
+              status: answer,
+            })
+          : new Response(JSON.stringify(answer), { status: 200 });
+      })
+    );
+    return calls;
+  }
+  const show = (types?: string[]) =>
+    render(
+      <Widget
+        api="/api/support"
+        inbox="support"
+        locale="en"
+        types={types}
+        errors={() => []}
+      />
+    );
+  const sentTo = (calls: Call[], path: string) =>
+    calls.filter(c => c.method !== 'GET' && c.url.endsWith(path));
+  const click = (name: string) =>
+    fireEvent.click(screen.getByRole('button', { name }));
+  const fill = (label: string, value: string) =>
+    fireEvent.change(screen.getByLabelText(label), { target: { value } });
+
+  async function openThread(routes: Record<string, unknown>) {
+    const calls = api(Object.assign(routes, thread));
+    show();
+    click('Open support');
+    fireEvent.click(
+      await screen.findByRole('button', { name: /Export broken/ })
+    );
+    await screen.findByText('Broken');
+    return calls;
+  }
+
+  it.each([
+    ['a message', undefined, /Send us a message/, 'Message'],
+    ['the only form', ['lead'], null, 'What can we help you with?'],
+  ])(
+    'asks where to reach the visitor only once %s is written, and keeps it when they cancel',
+    async (_, types, open, label) => {
+      const calls = api({
+        'widget/session': { ...visitor, verify: { confirmed: false } },
+        'widget/form': { token: 'form', minSeconds: 0 },
+        ...posted,
+      });
+      show(types);
+      click('Open support');
+      if (open)
+        fireEvent.click(await screen.findByRole('button', { name: open }));
+      const message = await screen.findByRole('textbox', { name: label });
+      expect(screen.queryByLabelText('Work email')).toBeNull();
+
+      message.innerHTML = 'How much is it?';
+      fireEvent.input(message);
+      click('Send message');
+      const email = screen.getByLabelText('Work email');
+      expect(document.activeElement).toBe(email);
+      expect(sentTo(calls, 'widget/conversations/')).toEqual([]);
+
+      fireEvent.keyDown(email, { key: 'Escape' });
+      expect(screen.queryByLabelText('Work email')).toBeNull();
+      expect(message.textContent).toBe('How much is it?');
+
+      click('Send message');
+      fill('Work email', EMAIL);
+      fill('Name (optional)', 'Carol');
+      click('Send message');
+      await screen.findByText('Broken');
+      expect(sentTo(calls, 'widget/conversations/')[0]?.body).toMatchObject({
+        body: 'How much is it?',
+        email: EMAIL,
+        name: 'Carol',
+      });
+    }
+  );
+
+  it('asks a visitor whose address is confirmed for nothing', async () => {
+    const calls = api({
+      'widget/session': confirmed,
+      'widget/form': { token: 'form', minSeconds: 0 },
+      ...posted,
+    });
+    show();
+    click('Open support');
+    fireEvent.click(
+      await screen.findByRole('button', { name: /Send us a message/ })
+    );
+    expect(screen.getByText(`Verified: ${EMAIL}`)).toBeTruthy();
+    const message = screen.getByRole('textbox', { name: 'Message' });
+    message.innerHTML = 'Again';
+    fireEvent.input(message);
+    click('Send message');
+    await screen.findByText('Broken');
+    expect(sentTo(calls, 'widget/conversations/')[0]?.body).toMatchObject({
+      body: 'Again',
+      email: EMAIL,
+    });
+  });
+
+  it('takes the code in the conversation, also pasted with a space, and then shows the address as verified', async () => {
+    const routes: Record<string, unknown> = { 'widget/session': known };
+    const calls = await openThread(routes);
+    expect(
+      screen.getByText(
+        `We sent a code to ${EMAIL}. Enter it to confirm your address.`
+      )
+    ).toBeTruthy();
+    const field = screen.getByRole('textbox', { name: 'Six-digit code' });
+    expect(field.getAttribute('autocomplete')).toBe('one-time-code');
+    expect(field.getAttribute('inputmode')).toBe('numeric');
+    fill('Six-digit code', '123 456');
+    routes['widget/session'] = confirmed;
+    click('Confirm');
+    expect(await screen.findByText(`Verified: ${EMAIL}`)).toBeTruthy();
+    expect(screen.queryByLabelText('Six-digit code')).toBeNull();
+    expect(sentTo(calls, 'widget/code/confirm/')[0]?.body).toEqual({
+      inbox: 'support',
+      code: '123456',
+      email: EMAIL,
+    });
+  });
+
+  it.each([
+    [400, 'That code is not right. Check it and try again.'],
+    [410, 'That code has expired. Send a new one.'],
+    [429, 'Too many attempts. Try again in an hour.'],
+    [500, 'Something went wrong. Please try again.'],
+  ])('says why a code was refused with %i', async (status, text) => {
+    await openThread({
+      'widget/session': known,
+      'widget/code/confirm': status,
+    });
+    fill('Six-digit code', '123456');
+    click('Confirm');
+    expect((await screen.findByRole('alert')).textContent).toBe(text);
+  });
+
+  it('offers a code when none is out, and says when no more can be sent', async () => {
+    const calls = await openThread({
+      'widget/session': {
+        ...known,
+        verify: { confirmed: false, pending: false },
+      },
+      'widget/code/': {},
+    });
+    expect(screen.queryByLabelText('Six-digit code')).toBeNull();
+    click('Send a code');
+    await screen.findByText('A new code is on its way.');
+    expect(sentTo(calls, 'widget/code/')[0]?.body).toEqual({
+      inbox: 'support',
+      email: EMAIL,
+    });
+    expect(screen.getByLabelText('Six-digit code')).toBeTruthy();
+    cleanup();
+
+    await openThread({ 'widget/session': known, 'widget/code/': 429 });
+    click('Send again');
+    expect((await screen.findByRole('alert')).textContent).toBe(
+      'No more codes can be sent right now. Try again in an hour.'
+    );
+  });
+
+  it('changes the address from the card', async () => {
+    const calls = await openThread({ 'widget/session': known });
+    click('Change address');
+    expect(screen.queryByLabelText('Name (optional)')).toBeNull();
+    fill('Work email', 'Carol@New.test');
+    click('Send a code');
+    await screen.findByLabelText('Six-digit code');
+    expect(sentTo(calls, 'widget/code/')[0]?.body).toEqual({
+      inbox: 'support',
+      email: 'carol@new.test',
+    });
+    expect(sentTo(calls, 'widget/contact/')).toEqual([]);
+  });
+
+  it('edits the name at once and asks for a code before a new address counts', async () => {
+    const calls = await openThread({ 'widget/session': confirmed });
+    expect(screen.queryByLabelText('Six-digit code')).toBeNull();
+    click('Your details');
+    fill('Name (optional)', 'Carol Ng');
+    fill('Work email', 'carol@new.test');
+    click('Save');
+    expect(
+      await screen.findByText(/We sent a code to carol@new\.test/)
+    ).toBeTruthy();
+    expect(screen.getByText(`Verified: ${EMAIL}`)).toBeTruthy();
+    expect(sentTo(calls, 'widget/contact/')).toMatchObject([
+      { method: 'PATCH', body: { inbox: 'support', name: 'Carol Ng' } },
+    ]);
+    fill('Six-digit code', '654321');
+    click('Confirm');
+    await waitFor(() =>
+      expect(screen.queryByLabelText('Six-digit code')).toBeNull()
+    );
+    expect(sentTo(calls, 'widget/code/confirm/')[0]?.body).toEqual({
+      inbox: 'support',
+      code: '654321',
+      email: 'carol@new.test',
+    });
+  });
+
+  it('shows none of it where addresses are not confirmed', async () => {
+    await openThread({ 'widget/session': { ...known, verify: null } });
+    expect(screen.queryByLabelText('Six-digit code')).toBeNull();
+    expect(screen.queryByText(/^Verified/)).toBeNull();
+  });
+});

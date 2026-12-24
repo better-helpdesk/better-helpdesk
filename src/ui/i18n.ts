@@ -106,6 +106,28 @@ const en = {
   'thread.confirmEmail':
     "You'll be notified at {email} and here, under {reference}.",
   'thread.confirmHere': "You'll be notified here, under {reference}.",
+  'verify.where': 'Where can we reach you?',
+  'verify.whereHint': 'We email you a code to confirm the address.',
+  'verify.cancel': 'Cancel',
+  'verify.sent': 'We sent a code to {email}. Enter it to confirm your address.',
+  'verify.unsent':
+    'Confirm {email} with a code to open your conversations on any device.',
+  'verify.code': 'Six-digit code',
+  'verify.confirm': 'Confirm',
+  'verify.send': 'Send a code',
+  'verify.again': 'Send again',
+  'verify.resent': 'A new code is on its way.',
+  'verify.change': 'Change address',
+  'verify.wrong': 'That code is not right. Check it and try again.',
+  'verify.expired': 'That code has expired. Send a new one.',
+  'verify.tooMany': 'Too many attempts. Try again in an hour.',
+  'verify.tooManySends':
+    'No more codes can be sent right now. Try again in an hour.',
+  'verify.confirmed': 'Verified: {email}',
+  'verify.details': 'Your details',
+  'verify.changeHint':
+    'A new address replaces this one once you confirm it with a code.',
+  'verify.save': 'Save',
   'thread.bookLead': 'Rather talk it through?',
   'thread.book': 'Book a 30-minute call',
   'thread.sent': 'Sent',
@@ -957,6 +979,32 @@ const de: Record<MessageKey, string> = {
     'Sie werden per E-Mail an {email} und hier benachrichtigt (Referenz {reference}).',
   'thread.confirmHere':
     'Sie werden hier benachrichtigt (Referenz {reference}).',
+  'verify.where': 'Wie erreichen wir Sie?',
+  'verify.whereHint':
+    'Wir senden Ihnen per E-Mail einen Code, um die Adresse zu bestätigen.',
+  'verify.cancel': 'Abbrechen',
+  'verify.sent':
+    'Wir haben einen Code an {email} gesendet. Geben Sie ihn ein, um Ihre Adresse zu bestätigen.',
+  'verify.unsent':
+    'Bestätigen Sie {email} mit einem Code, um Ihre Unterhaltungen auf jedem Gerät zu öffnen.',
+  'verify.code': 'Sechsstelliger Code',
+  'verify.confirm': 'Bestätigen',
+  'verify.send': 'Code senden',
+  'verify.again': 'Erneut senden',
+  'verify.resent': 'Ein neuer Code ist unterwegs.',
+  'verify.change': 'Adresse ändern',
+  'verify.wrong':
+    'Dieser Code stimmt nicht. Prüfen Sie ihn und versuchen Sie es erneut.',
+  'verify.expired': 'Dieser Code ist abgelaufen. Fordern Sie einen neuen an.',
+  'verify.tooMany':
+    'Zu viele Versuche. Versuchen Sie es in einer Stunde erneut.',
+  'verify.tooManySends':
+    'Im Moment können keine weiteren Codes gesendet werden. Versuchen Sie es in einer Stunde erneut.',
+  'verify.confirmed': 'Bestätigt: {email}',
+  'verify.details': 'Ihre Angaben',
+  'verify.changeHint':
+    'Eine neue Adresse ersetzt diese, sobald Sie sie mit einem Code bestätigen.',
+  'verify.save': 'Speichern',
   'thread.bookLead': 'Lieber direkt sprechen?',
   'thread.book': 'Buchen Sie ein 30-Minuten-Gespräch',
   'thread.sent': 'Gesendet',
@@ -1821,6 +1869,30 @@ const fr: Record<MessageKey, string> = {
   'thread.confirmEmail':
     'Vous recevrez une notification à {email} et ici, sous {reference}.',
   'thread.confirmHere': 'Vous recevrez une notification ici, sous {reference}.',
+  'verify.where': 'Où pouvons-nous vous joindre?',
+  'verify.whereHint':
+    'Nous vous envoyons un code par e-mail pour confirmer l’adresse.',
+  'verify.cancel': 'Annuler',
+  'verify.sent':
+    'Nous avons envoyé un code à {email}. Saisissez-le pour confirmer votre adresse.',
+  'verify.unsent':
+    'Confirmez {email} avec un code pour ouvrir vos conversations sur tous vos appareils.',
+  'verify.code': 'Code à six chiffres',
+  'verify.confirm': 'Confirmer',
+  'verify.send': 'Envoyer un code',
+  'verify.again': 'Renvoyer',
+  'verify.resent': 'Un nouveau code est en route.',
+  'verify.change': 'Changer d’adresse',
+  'verify.wrong': 'Ce code n’est pas correct. Vérifiez-le et réessayez.',
+  'verify.expired': 'Ce code a expiré. Demandez-en un nouveau.',
+  'verify.tooMany': 'Trop de tentatives. Réessayez dans une heure.',
+  'verify.tooManySends':
+    'Aucun autre code ne peut être envoyé pour le moment. Réessayez dans une heure.',
+  'verify.confirmed': 'Adresse confirmée: {email}',
+  'verify.details': 'Vos coordonnées',
+  'verify.changeHint':
+    'Une nouvelle adresse remplace celle-ci dès que vous la confirmez avec un code.',
+  'verify.save': 'Enregistrer',
   'thread.bookLead': 'Vous préférez en parler de vive voix?',
   'thread.book': 'Réserver un appel de 30 minutes',
   'thread.sent': 'Envoyé',
@@ -2674,6 +2746,30 @@ const it: Record<MessageKey, string> = {
     'Riceverà una notifica a {email} e qui, con il riferimento {reference}.',
   'thread.confirmHere':
     'Riceverà una notifica qui, con il riferimento {reference}.',
+  'verify.where': 'Dove possiamo contattarLa?',
+  'verify.whereHint':
+    'Le inviamo un codice via e-mail per confermare l’indirizzo.',
+  'verify.cancel': 'Annulla',
+  'verify.sent':
+    'Abbiamo inviato un codice a {email}. Lo inserisca per confermare il Suo indirizzo.',
+  'verify.unsent':
+    'Confermi {email} con un codice per aprire le Sue conversazioni su qualsiasi dispositivo.',
+  'verify.code': 'Codice di sei cifre',
+  'verify.confirm': 'Conferma',
+  'verify.send': 'Invia un codice',
+  'verify.again': 'Invia di nuovo',
+  'verify.resent': 'Un nuovo codice è in arrivo.',
+  'verify.change': 'Cambia indirizzo',
+  'verify.wrong': 'Questo codice non è corretto. Lo controlli e riprovi.',
+  'verify.expired': 'Questo codice è scaduto. Ne richieda uno nuovo.',
+  'verify.tooMany': 'Troppi tentativi. Riprovi tra un’ora.',
+  'verify.tooManySends':
+    'Al momento non è possibile inviare altri codici. Riprovi tra un’ora.',
+  'verify.confirmed': 'Indirizzo confermato: {email}',
+  'verify.details': 'I Suoi dati',
+  'verify.changeHint':
+    'Un nuovo indirizzo sostituisce questo non appena lo conferma con un codice.',
+  'verify.save': 'Salva',
   'thread.bookLead': 'Preferisce parlarne a voce?',
   'thread.book': 'Prenota una chiamata di 30 minuti',
   'thread.sent': 'Inviato',

@@ -122,6 +122,14 @@ The widget shows the notice on Home and above the form of a new message or ticke
 
 The helpdesk runs inside your app, so when the app is down the notice is down with it. Use it for planned work and partial problems, and for an outage link to a status page hosted elsewhere. [Keep support reachable](/docs/operations/production#keep-support-reachable-when-your-product-is-down) has more on that case.
 
+## What a visitor sees when they confirm their address
+
+On an inbox with [`verifyEmail`](/docs/inbox/setup#let-visitors-confirm-their-address), the widget asks a visitor for less up front and offers more afterwards. Nothing changes in your page.
+
+The form holds the message alone. **Send** asks for the address and, optionally, a name; **Cancel** goes back with the message still in the box. In the conversation, a card asks for the code, with buttons to send another one and to change the address. Phones offer the code from the email above the keyboard where they support it. The visitor can ignore the card and go on writing.
+
+Once the address is confirmed, a slim bar under the header says so. **Your details** in it changes the name at once, and the address after a code sent to the new one. The conversations go with the new address; other browsers that confirmed the old one lose sight of them until they confirm the new one.
+
 ## Listen to what the widget does
 
 The widget dispatches DOM events that bubble out of its shadow root, so analytics can listen on `document` without touching the package:
