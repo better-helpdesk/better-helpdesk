@@ -50,12 +50,20 @@ function Picker<T extends Option>({
       setOptions([]);
       return;
     }
+    // An answer to an older search must not land on top of a newer one.
+    let current = true;
+    const show = (rows: never[]) => {
+      if (current) setOptions(rows.slice(0, 8).map(toOption));
+    };
     const timer = setTimeout(() => {
       api<Record<string, never[]>>(`${path}?q=${encodeURIComponent(q)}`)
-        .then(r => setOptions((r[field] ?? []).slice(0, 8).map(toOption)))
-        .catch(() => setOptions([]));
+        .then(r => show(r[field] ?? []))
+        .catch(() => show([]));
     }, 250);
-    return () => clearTimeout(timer);
+    return () => {
+      current = false;
+      clearTimeout(timer);
+    };
   }, [query, api, path, field, toOption]);
 
   return (

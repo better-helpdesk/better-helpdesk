@@ -1,4 +1,5 @@
 import {
+  type FormEvent,
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
   type RefObject,
@@ -386,6 +387,22 @@ export function useConfirm(t: Translate) {
     </Dialog>
   );
   return { ask, node };
+}
+
+/** Wraps a form's submit; while one runs, another, as from a double click, does nothing. */
+export function useOnce() {
+  const running = useRef(false);
+  return (work: (event: FormEvent<HTMLFormElement>) => Promise<unknown>) =>
+    async (event: FormEvent<HTMLFormElement>) => {
+      event.preventDefault();
+      if (running.current) return;
+      running.current = true;
+      try {
+        await work(event);
+      } finally {
+        running.current = false;
+      }
+    };
 }
 
 /** An agent's on/off preference, remembered in this browser. */

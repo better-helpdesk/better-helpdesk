@@ -144,7 +144,13 @@ type TimelineEvent = {
 export const FREE_MAIL =
   /^(gmail|googlemail|outlook|hotmail|live|yahoo|icloud|me|gmx|web|bluewin|proton|protonmail)\./i;
 
-type Unsent = { internal: boolean; reply: string; note: string };
+type Unsent = {
+  internal: boolean;
+  reply: string;
+  note: string;
+  /** Who the note names, so a restored one still notifies them. */
+  mentioned: { id: string; label: string }[];
+};
 
 // Storage can be blocked (private windows, site data off) or full; the composer works without it.
 function readUnsent(key: string): Unsent {
@@ -154,9 +160,10 @@ function readUnsent(key: string): Unsent {
       internal: d.internal === true,
       reply: typeof d.reply === 'string' ? d.reply : '',
       note: typeof d.note === 'string' ? d.note : '',
+      mentioned: Array.isArray(d.mentioned) ? d.mentioned : [],
     };
   } catch {
-    return { internal: false, reply: '', note: '' };
+    return { internal: false, reply: '', note: '', mentioned: [] };
   }
 }
 
@@ -250,7 +257,7 @@ export function ConversationView({
   const unsentKey = `helpdesk.draft.${me.agent.id}.${id}`;
   const [unsent, setUnsent] = useState(() => readUnsent(unsentKey));
   useEffect(() => writeUnsent(unsentKey, unsent), [unsentKey, unsent]);
-  const internal = unsent.internal;
+  const { internal, mentioned } = unsent;
   const body = internal ? unsent.note : unsent.reply;
   const setBody = (update: (current: string) => string) =>
     setUnsent(d => {
@@ -260,9 +267,6 @@ export function ConversationView({
   const setInternal = (next: boolean) =>
     setUnsent(d => ({ ...d, internal: next }));
   const [slashIndex, setSlashIndex] = useState(0);
-  const [mentioned, setMentioned] = useState<{ id: string; label: string }[]>(
-    []
-  );
   const [busy, setBusy] = useState<'send' | 'draft' | 'rewrite' | null>(null);
   const [error, setError] = useState<'send' | 'resolve' | 'action' | null>(
     null
@@ -365,17 +369,22 @@ export function ConversationView({
     }
     // Sent: the text must not stay behind to be sent twice. Storage is cleared
     // directly, as the agent may have left and the state update would be lost.
+    // Whoever went on writing meanwhile keeps what they have.
     const mode = internal ? 'note' : 'reply';
-    writeUnsent(unsentKey, { ...readUnsent(unsentKey), [mode]: '' });
-    setUnsent(d => ({ ...d, [mode]: '' }));
+    const clear = (d: Unsent): Unsent =>
+      d[mode] === body
+        ? { ...d, [mode]: '', ...(internal && { mentioned: [] }) }
+        : d;
+    writeUnsent(unsentKey, clear(readUnsent(unsentKey)));
+    setUnsent(clear);
     unstage(staged);
-    if (internal) setMentioned([]);
     try {
       if (resolve) await patch({ status: 'resolved' });
       else await detail.refresh();
       toast.show(t('thread.sent'));
-      // A note leaves the customer waiting, so only a reply moves the queue on.
-      if (queueOn && !internal) advance();
+      // A note leaves the customer waiting, so only a reply moves the queue on,
+      // and only an agent who is still here.
+      if (queueOn && !internal && root.current) advance();
     } catch {
       setError('resolve');
       await detail.refresh().catch(() => undefined);
@@ -413,8 +422,10 @@ export function ConversationView({
       : [];
   const mention = (agent: { id: string; label: string }) => {
     setBody(current => current.replace(/@[^\s@]*$/, `@${agent.label} `));
-    setMentioned(list =>
-      list.some(m => m.id === agent.id) ? list : [...list, agent]
+    setUnsent(d =>
+      d.mentioned.some(m => m.id === agent.id)
+        ? d
+        : { ...d, mentioned: [...d.mentioned, agent] }
     );
   };
   const picks = slashMatches.length > 0 ? slashMatches : atMatches;

@@ -144,12 +144,10 @@ const en = {
   'form.category.feature': 'Feature',
   'form.message': 'Message',
   'form.name': 'Your name',
-  'form.email': 'Your email',
   'form.organization': 'Organization',
   'form.share': 'Share with my organization',
   'form.send': 'Send message',
   'form.sending': 'Sending…',
-  'form.sent': 'Thanks. We will reply here and by email.',
   'form.error': 'Something went wrong. Please try again.',
   'form.captcha': 'Please confirm you are not a robot first.',
   'form.attachmentsError':
@@ -159,7 +157,6 @@ const en = {
   'form.contextHint': 'Untick anything you do not want to share.',
   'form.screenshot': 'Capture screenshot',
   'form.attach': 'Attach file',
-  'form.pasteHint': 'You can also paste an image.',
   'form.remove': 'Remove',
   'form.attachFailed':
     'The file could not be attached. It may be too large, or neither an image, a PDF nor plain text.',
@@ -278,7 +275,7 @@ const en = {
   'admin.showDetails': 'Details',
   'admin.hideDetails': 'Hide details',
   'admin.confirmMerge':
-    'Merge {name} into this contact? Their conversations and history move here.',
+    'Merge {name} into this contact? Their conversations and history move here, and this person will see all of them. This cannot be undone.',
   'admin.language': 'Language',
   'admin.anyLanguage': 'Any language',
   'admin.slashHint': 'Type / for canned replies',
@@ -1021,12 +1018,10 @@ const de: Record<MessageKey, string> = {
   'form.category.feature': 'Funktionswunsch',
   'form.message': 'Nachricht',
   'form.name': 'Ihr Name',
-  'form.email': 'Ihre E-Mail-Adresse',
   'form.organization': 'Organisation',
   'form.share': 'Mit meiner Organisation teilen',
   'form.send': 'Nachricht senden',
   'form.sending': 'Wird gesendet…',
-  'form.sent': 'Vielen Dank. Wir antworten hier und per E-Mail.',
   'form.error': 'Etwas ist schiefgelaufen. Bitte versuchen Sie es erneut.',
   'form.captcha': 'Bitte bestätigen Sie zuerst, dass Sie kein Roboter sind.',
   'form.attachmentsError':
@@ -1037,7 +1032,6 @@ const de: Record<MessageKey, string> = {
     'Entfernen Sie das Häkchen bei allem, was Sie nicht teilen möchten.',
   'form.screenshot': 'Bildschirmfoto aufnehmen',
   'form.attach': 'Datei anhängen',
-  'form.pasteHint': 'Sie können auch ein Bild einfügen.',
   'form.remove': 'Entfernen',
   'form.attachFailed':
     'Die Datei konnte nicht angehängt werden. Möglicherweise ist sie zu gross oder weder ein Bild noch ein PDF noch reiner Text.',
@@ -1159,7 +1153,7 @@ const de: Record<MessageKey, string> = {
   'admin.showDetails': 'Details',
   'admin.hideDetails': 'Details ausblenden',
   'admin.confirmMerge':
-    '{name} in diesen Kontakt zusammenführen? Unterhaltungen und Verlauf werden hierher verschoben.',
+    '{name} in diesen Kontakt zusammenführen? Unterhaltungen und Verlauf werden hierher verschoben, und diese Person sieht danach alle Unterhaltungen. Das lässt sich nicht rückgängig machen.',
   'admin.language': 'Sprache',
   'admin.anyLanguage': 'Jede Sprache',
   'admin.slashHint': 'Tippen Sie / für Textbausteine',
@@ -1909,12 +1903,10 @@ const fr: Record<MessageKey, string> = {
   'form.category.feature': 'Fonctionnalité',
   'form.message': 'Message',
   'form.name': 'Votre nom',
-  'form.email': 'Votre e-mail',
   'form.organization': 'Organisation',
   'form.share': 'Partager avec mon organisation',
   'form.send': 'Envoyer le message',
   'form.sending': 'Envoi…',
-  'form.sent': 'Merci. Nous répondrons ici et par e-mail.',
   'form.error': 'Une erreur s’est produite. Veuillez réessayer.',
   'form.captcha': 'Veuillez d’abord confirmer que vous n’êtes pas un robot.',
   'form.attachmentsError':
@@ -1924,7 +1916,6 @@ const fr: Record<MessageKey, string> = {
   'form.contextHint': 'Décochez ce que vous ne voulez pas partager.',
   'form.screenshot': 'Faire une capture d’écran',
   'form.attach': 'Joindre un fichier',
-  'form.pasteHint': 'Vous pouvez aussi coller une image.',
   'form.remove': 'Retirer',
   'form.attachFailed':
     'Le fichier n’a pas pu être joint. Il est peut-être trop volumineux, ou ce n’est ni une image, ni un PDF, ni du texte brut.',
@@ -2045,7 +2036,7 @@ const fr: Record<MessageKey, string> = {
   'admin.showDetails': 'Détails',
   'admin.hideDetails': 'Masquer les détails',
   'admin.confirmMerge':
-    'Fusionner {name} dans ce contact? Ses conversations et son historique seront déplacés ici.',
+    'Fusionner {name} dans ce contact? Ses conversations et son historique seront déplacés ici, et cette personne verra toutes les conversations. Cette action est irréversible.',
   'admin.language': 'Langue',
   'admin.anyLanguage': 'Toutes les langues',
   'admin.slashHint': 'Tapez / pour les réponses types',
@@ -2786,12 +2777,10 @@ const it: Record<MessageKey, string> = {
   'form.category.feature': 'Funzionalità',
   'form.message': 'Messaggio',
   'form.name': 'Il Suo nome',
-  'form.email': 'La Sua e-mail',
   'form.organization': 'Organizzazione',
   'form.share': 'Condividi con la mia organizzazione',
   'form.send': 'Invia messaggio',
   'form.sending': 'Invio…',
-  'form.sent': 'Grazie. Risponderemo qui e via e-mail.',
   'form.error': 'Si è verificato un errore. Riprovi.',
   'form.captcha': 'Confermi prima di non essere un robot.',
   'form.attachmentsError':
@@ -2801,7 +2790,6 @@ const it: Record<MessageKey, string> = {
   'form.contextHint': 'Deselezioni ciò che non vuole condividere.',
   'form.screenshot': 'Cattura schermata',
   'form.attach': 'Allega file',
-  'form.pasteHint': 'Può anche incollare un’immagine.',
   'form.remove': 'Rimuovi',
   'form.attachFailed':
     'Non è stato possibile allegare il file. Forse è troppo grande, oppure non è né un’immagine, né un PDF, né testo semplice.',
@@ -2921,7 +2909,7 @@ const it: Record<MessageKey, string> = {
   'admin.showDetails': 'Dettagli',
   'admin.hideDetails': 'Nascondi i dettagli',
   'admin.confirmMerge':
-    'Unire {name} a questo contatto? Le sue conversazioni e la sua cronologia verranno spostate qui.',
+    'Unire {name} a questo contatto? Le sue conversazioni e la sua cronologia verranno spostate qui e questa persona vedrà tutte le conversazioni. L’operazione è irreversibile.',
   'admin.language': 'Lingua',
   'admin.anyLanguage': 'Tutte le lingue',
   'admin.slashHint': 'Digiti / per le risposte predefinite',

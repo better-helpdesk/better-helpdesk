@@ -4340,3 +4340,385 @@ describe('a viewer', () => {
     expect(screen.queryByRole('checkbox', { name: /Select/ })).toBeNull();
   });
 });
+
+describe('what an agent wrote or picked', () => {
+  type Sent = { url: string; method: string; body: Record<string, unknown> };
+  /** Records every write; `answer` may replace the response, or hold it back. */
+  const intercept = (
+    answer: (
+      url: string,
+      init?: RequestInit
+    ) => Promise<Response | undefined> | undefined = () => undefined
+  ) => {
+    const sent: Sent[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: string, init?: RequestInit) => {
+        const url = String(input);
+        const { method = 'GET', body } = init ?? {};
+        if (method !== 'GET' && !url.includes('/typing'))
+          sent.push({ url, method, body: body && JSON.parse(String(body)) });
+        const own = await answer(url, init);
+        if (own) return own;
+        return method === 'GET' ? respond(url) : new Response('{"id":"x"}');
+      })
+    );
+    return sent;
+  };
+  /** An answer that waits until `release`. */
+  const held = () => {
+    let release = () => {};
+    const wait = new Promise<void>(done => {
+      release = done;
+    });
+    return { wait, release: () => act(async () => release()) };
+  };
+  const type = (box: HTMLElement, text: string) => {
+    box.innerHTML = text;
+    fireEvent.input(box);
+  };
+  const show = (path: string) => {
+    window.history.replaceState(null, '', path);
+    render(<HelpdeskAdmin basePath="/support" locale="en" />);
+  };
+  const button = (name: string) => screen.getByRole('button', { name });
+
+  it('keeps what was typed while the reply before it was sending', async () => {
+    const { wait, release } = held();
+    intercept(async url => {
+      if (url.includes('/messages')) await wait;
+      return undefined;
+    });
+    show('/support/conversations/c1/');
+    const reply = await screen.findByRole('textbox', { name: 'Reply' });
+    type(reply, 'First');
+    fireEvent.click(button('Send'));
+    type(reply, 'First, and a second thought');
+    await release();
+    await screen.findByText('Sent');
+    expect(reply.textContent).toBe('First, and a second thought');
+
+    cleanup();
+    show('/support/conversations/c1/');
+    expect(
+      (await screen.findByRole('textbox', { name: 'Reply' })).textContent
+    ).toBe('First, and a second thought');
+  });
+
+  it('notifies a teammate named in a note that was finished after a reload', async () => {
+    routes['agent/agents/'] = {
+      agents: [{ id: 'a2', name: 'Bea', email: 'bea@example.test' }],
+    };
+    onTestFinished(() => {
+      routes['agent/agents/'] = { agents: [] };
+    });
+    const sent = intercept();
+    show('/support/conversations/c1/');
+    await screen.findByRole('textbox', { name: 'Reply' });
+    fireEvent.click(button('Internal note'));
+    const note = () => screen.findByRole('textbox', { name: 'Internal note' });
+    type(await note(), 'Ask @b');
+    await screen.findByRole('listbox', { name: 'Mention a teammate' });
+    fireEvent.keyDown(await note(), { key: 'Enter' });
+    await waitFor(async () =>
+      expect((await note()).textContent).toBe('Ask @Bea ')
+    );
+
+    cleanup();
+    show('/support/conversations/c1/');
+    type(await note(), 'Ask @Bea about it');
+    fireEvent.click(button('Send'));
+    await waitFor(() =>
+      expect(sent.map(s => s.body)).toEqual([
+        { body: 'Ask @Bea about it', internal: true, notify: ['a2'] },
+      ])
+    );
+  });
+
+  it('leaves the agent where they went while the queue’s reply was sending', async () => {
+    const others = ['c2', 'c3'].map((id, i) => ({
+      ...conversation,
+      id,
+      reference: `DG-100${i + 1}`,
+      subject: `Conversation ${i + 1}`,
+    }));
+    routes['agent/conversations/?'] = {
+      conversations: [conversation, ...others],
+    };
+    for (const c of others)
+      routes[`agent/conversations/${c.id}/`] = {
+        ...(original as object),
+        conversation: c,
+      };
+    setQueueOn(true);
+    onTestFinished(() => {
+      routes['agent/conversations/?'] = { conversations: [conversation] };
+      for (const c of others) delete routes[`agent/conversations/${c.id}/`];
+      setQueueOn(false);
+    });
+    const { wait, release } = held();
+    intercept(async url => {
+      if (url.includes('/messages')) await wait;
+      return undefined;
+    });
+    show('/support/conversations/');
+    fireEvent.click(await screen.findByRole('link', { name: /DG-1000/ }));
+    type(await screen.findByRole('textbox', { name: 'Reply' }), 'Fixed');
+    fireEvent.click(button('Send'));
+    fireEvent.click(screen.getByRole('link', { name: 'Inbox' }));
+    fireEvent.click(await screen.findByRole('link', { name: /DG-1002/ }));
+    await screen.findByRole('textbox', { name: 'Reply' });
+    await release();
+    await act(async () => {});
+    expect(window.location.pathname).toBe('/support/conversations/c3/');
+  });
+
+  it('asks who the next new conversation is for', async () => {
+    stubDialogs();
+    const sent = intercept(async (url, init) =>
+      init?.method === 'POST' && url.endsWith('agent/conversations/')
+        ? new Response('{"conversation":{"id":"c1"}}', { status: 201 })
+        : undefined
+    );
+    show('/support/conversations/');
+    const open = async () => {
+      fireEvent.click(
+        await screen.findByRole('button', { name: 'New conversation' })
+      );
+      return within(
+        await screen.findByRole('dialog', { name: 'New conversation' })
+      );
+    };
+    let dialog = await open();
+    const address = () =>
+      dialog.getByLabelText('Email address') as HTMLInputElement;
+    const name = () =>
+      dialog.getByLabelText('Name (optional)') as HTMLInputElement;
+    fireEvent.change(address(), { target: { value: 'jane@example.test' } });
+    fireEvent.change(name(), { target: { value: 'Jane' } });
+    fireEvent.change(dialog.getByLabelText('Subject'), {
+      target: { value: 'Our call' },
+    });
+    type(dialog.getByRole('textbox', { name: 'Message' }), 'As promised');
+    fireEvent.click(dialog.getByRole('button', { name: 'Start conversation' }));
+    await waitFor(() =>
+      expect(sent[0]?.body).toMatchObject({ email: 'jane@example.test' })
+    );
+    await waitFor(() =>
+      expect(window.location.pathname).toBe('/support/conversations/c1/')
+    );
+    fireEvent.click(await screen.findByRole('link', { name: 'Inbox' }));
+    dialog = await open();
+    expect(address().value).toBe('');
+    expect(name().value).toBe('');
+  });
+
+  it('shows the matches for what is in the search field, not for an older search that answered late', async () => {
+    stubDialogs();
+    const slow = held();
+    intercept(async url => {
+      if (!url.includes('agent/contacts/?q=')) return undefined;
+      const first = url.includes('q=ad');
+      if (first) await slow.wait;
+      return new Response(
+        JSON.stringify({
+          contacts: [
+            first ? { id: 'p1', name: 'Ada' } : { id: 'p2', name: 'Grace' },
+          ],
+        })
+      );
+    });
+    show('/support/conversations/');
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'New conversation' })
+    );
+    const search = screen.getByRole('searchbox', { name: 'Find a contact' });
+    fireEvent.change(search, { target: { value: 'ad' } });
+    await waitFor(() =>
+      expect(
+        vi
+          .mocked(fetch)
+          .mock.calls.some(([url]) => String(url).includes('q=ad'))
+      ).toBe(true)
+    );
+    fireEvent.change(search, { target: { value: 'grace' } });
+    await screen.findByRole('button', { name: 'Grace' });
+    await slow.release();
+    expect(screen.getByRole('button', { name: 'Grace' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Ada' })).toBeNull();
+  });
+
+  it('creates one deal on a double click, with a value in cents', async () => {
+    stubDialogs();
+    const { wait, release } = held();
+    const sent = intercept(async (_, init) => {
+      if (init?.method === 'POST') await wait;
+      return undefined;
+    });
+    show('/support/deals/');
+    fireEvent.click(await screen.findByRole('button', { name: 'New deal' }));
+    const dialog = within(screen.getByRole('dialog'));
+    fireEvent.change(dialog.getByLabelText('Title'), {
+      target: { value: 'Pilot' },
+    });
+    const value = dialog.getByLabelText(/^Value/) as HTMLInputElement;
+    fireEvent.change(value, { target: { value: '1250.50' } });
+    expect(value.checkValidity()).toBe(true);
+    const form = value.closest('form') as HTMLFormElement;
+    fireEvent.submit(form);
+    fireEvent.submit(form);
+    await release();
+    await waitFor(() => expect(dialog.queryByText('Pilot')).toBeNull());
+    expect(sent.map(s => s.body)).toEqual([
+      expect.objectContaining({ title: 'Pilot', value: 1250.5 }),
+    ]);
+  });
+
+  it.each([
+    ['contacts', 'Ada', 'contacts/p1'],
+    ['companies', 'Example Ltd', 'companies/o1'],
+  ])('opens an entry of %s by its link', async (view, name, path) => {
+    const entry = {
+      id: path.split('/')[1],
+      name,
+      tags: [],
+      custom: {},
+      leadStage: null,
+      createdAt: new Date().toISOString(),
+    };
+    intercept(async url =>
+      new URL(url, 'https://host.test').pathname.endsWith(`agent/${view}/`)
+        ? new Response(JSON.stringify({ [view]: [entry] }))
+        : url.includes(`agent/${path}`)
+          ? new Response(
+              JSON.stringify({
+                contact: entry,
+                company: view === 'companies' ? entry : null,
+                identities: [],
+                links: [],
+                context: {},
+                contacts: [],
+                conversations: [],
+                timeline: [],
+                deals: [],
+              })
+            )
+          : undefined
+    );
+    show(`/support/${view}/`);
+    const link = await screen.findByRole('link', { name });
+    expect(link.getAttribute('href')).toBe(`/support/${path}/`);
+    const before = window.history.length;
+    fireEvent.click(link);
+    expect(window.location.pathname).toBe(`/support/${path}/`);
+    expect(window.history.length).toBe(before + 1);
+    await screen.findByRole('heading', { name });
+  });
+
+  it('says before a contact is merged that this person will see all conversations', async () => {
+    stubDialogs();
+    const contact = {
+      id: 'p1',
+      name: 'Ada',
+      email: 'ada@example.test',
+      companyId: null,
+      leadStage: null,
+      tags: [],
+      custom: {},
+      createdAt: new Date().toISOString(),
+    };
+    intercept(async url =>
+      url.includes('agent/contacts/?q=')
+        ? new Response(
+            JSON.stringify({ contacts: [{ id: 'p2', name: 'Ada K.' }] })
+          )
+        : url.endsWith('agent/contacts/p1/')
+          ? new Response(
+              JSON.stringify({
+                contact,
+                identities: [],
+                company: null,
+                links: [],
+                conversations: [],
+                timeline: [],
+                deals: [],
+              })
+            )
+          : undefined
+    );
+    show('/support/contacts/p1/');
+    openMenu(await screen.findByRole('button', { name: 'More options' }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Merge/ }));
+    fireEvent.change(
+      within(screen.getByRole('dialog')).getByRole('searchbox'),
+      { target: { value: 'ada' } }
+    );
+    fireEvent.click(await screen.findByRole('button', { name: 'Ada K.' }));
+    expect(
+      await screen.findByText(/this person will see all of them/)
+    ).toBeTruthy();
+  });
+
+  it('loads the settings once for all their cards', async () => {
+    routes['agent/me/'] = { ...me, ai: true };
+    routes['agent/settings/'] = {
+      confirmation: { en: 'Thanks!' },
+      ai: allAi,
+      closed: [{ date: '2099-12-25', name: 'Christmas' }],
+      recipients: [],
+    };
+    onTestFinished(() => {
+      routes['agent/me/'] = me;
+      routes['agent/settings/'] = { confirmation: {} };
+    });
+    intercept();
+    show('/support/settings/');
+    expect(await screen.findByText(/Christmas/)).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'AI' })).toBeTruthy();
+    expect(
+      vi
+        .mocked(fetch)
+        .mock.calls.filter(([url]) => String(url).includes('agent/settings'))
+    ).toHaveLength(1);
+  });
+
+  it('offers a viewer to rename or delete a view of their own, not the team’s', async () => {
+    routes['agent/me/'] = { ...me, agent: { ...me.agent, role: 'viewer' } };
+    routes['agent/views/'] = {
+      views: [
+        {
+          id: 'v1',
+          name: 'Team',
+          query: 'status=open&priority=high',
+          shared: true,
+        },
+        {
+          id: 'v2',
+          name: 'Own',
+          query: 'status=open&priority=low',
+          shared: false,
+        },
+      ],
+    };
+    onTestFinished(() => {
+      routes['agent/me/'] = me;
+      routes['agent/views/'] = { views: [] };
+    });
+    const tray = async () =>
+      fireEvent.click(await screen.findByRole('button', { name: /^Filters/ }));
+    show('/support/conversations/?priority=low');
+    await tray();
+    await screen.findByRole('button', { name: 'Delete view' });
+    expect(button('Rename view')).toBeTruthy();
+    cleanup();
+
+    show('/support/conversations/?priority=high');
+    await tray();
+    // The filters are the team's view, or saving them would be offered.
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: 'Save as view' })).toBeNull()
+    );
+    expect(screen.queryByRole('button', { name: 'Delete view' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Rename view' })).toBeNull();
+  });
+});

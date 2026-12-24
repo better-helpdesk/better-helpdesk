@@ -4,7 +4,8 @@ import { useResource } from '../ui/api';
 import { RichText } from '../ui/rich';
 import { RichEditor, type RichEditorHandle } from '../ui/rich-editor';
 import { useAdmin } from './context';
-import { Dialog, Empty, paths, Svg, useConfirm } from './ui';
+import { LOCALES } from './settings';
+import { Dialog, Empty, paths, Svg, useConfirm, useOnce } from './ui';
 
 type Reply = {
   id: string;
@@ -29,6 +30,7 @@ export function CannedReplies() {
   };
   const heading = t(existing ? 'admin.editCanned' : 'admin.newCanned');
   const confirmDelete = useConfirm(t);
+  const once = useOnce();
 
   return (
     <div className="sa">
@@ -126,8 +128,7 @@ export function CannedReplies() {
         onClose={() => setEditing(null)}>
         <form
           key={existing?.id ?? 'new'}
-          onSubmit={async e => {
-            e.preventDefault();
+          onSubmit={once(async e => {
             if (!draft.trim()) {
               bodyRef.current?.focus();
               return;
@@ -148,7 +149,7 @@ export function CannedReplies() {
             setEditing(null);
             setDraft('');
             await list.refresh();
-          }}>
+          })}>
           <h2>{heading}</h2>
           <label className="sa-field">
             {t('admin.title')}
@@ -166,10 +167,11 @@ export function CannedReplies() {
               name="locale"
               defaultValue={existing?.locale ?? ''}>
               <option value="">{t('admin.anyLanguage')}</option>
-              <option value="en">English</option>
-              <option value="de">Deutsch</option>
-              <option value="fr">Français</option>
-              <option value="it">Italiano</option>
+              {LOCALES.map(({ key, label }) => (
+                <option key={key} value={key}>
+                  {label}
+                </option>
+              ))}
             </select>
           </label>
           <div className="sa-field">
