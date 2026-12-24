@@ -31,7 +31,7 @@ A **participant** is a contact added to a conversation that belongs to someone e
 
 A **conversation** is the unit of support work. Elsewhere you might call it a ticket; the code says conversation. Each one has:
 
-A **reference**, such as `ACME-1042`: the `referencePrefix` and a number from a sequence that starts at 1000. Customers and emails go by it.
+A **reference**, such as `ACME-1042`: the `referencePrefix` and a number from a sequence that starts at 1000, or a random code such as `ACME-321T-345S` when [`referenceFormat`](/docs/reference/configuration#referenceformat) is set. Customers and emails go by it.
 
 An **inbox**, one of the keys of `inboxes`, such as `support` or `sales`. The inbox's configuration decides whether visitors may write to it, when agents are reminded, and what the widget says at the top. Its `allowedOrigins` are pooled with every other inbox's into one list of origins that may call the widget routes. "Inbox" is also the name of the agent UI's screen that lists conversations.
 

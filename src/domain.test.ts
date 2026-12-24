@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
-import { formatReference, parseReference } from './domain';
+import {
+  formatReference,
+  parseReference,
+  referenceCode,
+  referencePattern,
+} from './domain';
 
 describe('references', () => {
   it('round-trips', () => {
@@ -20,6 +25,31 @@ describe('references', () => {
   it('rejects another prefix or trailing text', () => {
     expect(parseReference('DG', 'DIV-7')).toBeUndefined();
     expect(parseReference('DG', 'DG-7x')).toBeUndefined();
+  });
+
+  it('takes the prefix off in either case, and nothing under another one', () => {
+    expect(referenceCode('DG', ' dg-321t-345s ')).toBe('321T-345S');
+    expect(referenceCode('DG', 'DG-1042')).toBe('1042');
+    expect(referenceCode('DG', 'DIV-321T-345S')).toBeUndefined();
+    expect(referenceCode('DG', 'DG-')).toBeUndefined();
+    expect(referenceCode('DG', 'DG-321T\0')).toBeUndefined();
+  });
+
+  it.each([
+    ['###X-###X', 'DG-321T-345S', ['DG-321T-345S']],
+    ['X-#-#-X', 'DG-A-1-2-Z, DG-I-1-2-Z', ['DG-A-1-2-Z']],
+    // Lengthened by the store once the format ran out.
+    ['##', 'DG-12, DG-4711 and UTF-16', ['DG-12', 'DG-4711']],
+    ['####-XX', 'DG-1234-AB', ['DG-1234-AB']],
+    ['###X-###X', 'DG-1042 from before', ['DG-1042']],
+    [null, 'DG-1042, not DG-321T-345S', ['DG-1042']],
+    // Given by an earlier format: no link beats one to half of it.
+    [null, 'DG-1234-AB', []],
+    ['###X-###X', 'DG-1234-5678', []],
+    [null, 'DG-1042-related', ['DG-1042']],
+  ])('finds the references of %s in text', (format, text, found) => {
+    const matches = text.matchAll(referencePattern('DG', format));
+    expect([...matches].map(m => m[0])).toEqual(found);
   });
 });
 

@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 
 import type { HostLink } from '../config';
+import { referencePattern } from '../domain';
 import { useResource } from '../ui/api';
 import { CodeBlock } from '../ui/code-block';
 import {
@@ -424,6 +425,7 @@ export function ConversationView({
     setSlashIndex(0);
     requestAnimationFrame(() => composer.current?.focus());
   };
+  const references = referencePattern(me.referencePrefix, me.referenceFormat);
   const firstName = data.contact?.name?.split(/\s+/)[0] ?? '';
   // Canned replies may say {firstName} and {reference}.
   const fill = (text: string) =>
@@ -799,6 +801,7 @@ export function ConversationView({
                         text={m.body}
                         hosts={m.authorType !== 'agent'}
                         code={text => <CodeBlock text={text} t={t} />}
+                        references={references}
                         reference={reference => (
                           <a
                             href={href({ q: reference, status: 'any' })}

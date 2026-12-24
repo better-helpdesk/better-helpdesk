@@ -30,7 +30,7 @@ export const helpdesk = buildHelpdesk({
     referencePrefix: {
       type: 'string',
       required: true,
-      description: <>Prefix of the human-readable reference, <code>PREFIX-number</code>. <code>ACME</code> gives <code>ACME-1042</code>. Numbers come from the <a href="/docs/database/tables#counter"><code>counter</code></a> table and start at 1000.</>,
+      description: <>Prefix of the human-readable reference, <code>PREFIX-number</code>. <code>ACME</code> gives <code>ACME-1042</code>. Numbers come from the <a href="/docs/database/tables#counter"><code>counter</code></a> table and start at 1000, unless <code>referenceFormat</code> is set.</>,
     },
     adminUrl: {
       type: 'string',
@@ -89,6 +89,11 @@ export const helpdesk = buildHelpdesk({
 
 <TypeTable
   type={{
+    referenceFormat: {
+      type: 'string',
+      default: 'the next number',
+      description: <>Gives new conversations a random reference in this format after the prefix, such as <code>###X-###X</code> for <code>ACME-321T-345S</code>. See <a href="#referenceformat">referenceFormat</a>.</>,
+    },
     types: {
       type: 'string[]',
       default: "['question', 'bug', 'feature', 'lead']",
@@ -273,7 +278,28 @@ Fixed limits that are not configurable are listed under [HTTP routes](/docs/refe
 - `identityTokenSecret` is set and shorter than 32 bytes.
 - An inbox's `hours` fails validation; the message names the inbox. The rules are on [Inboxes](/docs/inbox/inboxes#businesshours).
 - `sla` fails validation: a target without `respond` or `resolve`, a target that is not a positive number of hours, `warnAt` outside 0 to 1, or hours that break the rules above.
+- `referenceFormat` is longer than 32 characters, has no `#` or `X`, or holds anything but `#`, capital letters, digits and single hyphens between them.
 - `priorities` is empty, repeats a word, or has one longer than 50 characters; or an inbox's `defaultPriority` or `priorities.options`, `priorityLabels` or an SLA target names a priority that is not in the list.
+
+## referenceFormat
+
+Numbered references count up, so a customer with two of them can tell how many conversations came in between. With a format, each new conversation gets a random reference instead, which gives nothing away.
+
+In the format, `#` stands for a digit and `X` for a letter other than I and O, which read as 1 and 0. Other capital letters, digits and single hyphens stand for themselves.
+
+| `referenceFormat` | Example | Different references |
+| --- | --- | --- |
+| unset | `ACME-1042` | counts up |
+| `###X-###X` | `ACME-321T-345S` | 576 million |
+| `X-#-#-X` | `ACME-K-4-7-R` | 57,600 |
+| `####` | `ACME-4821` | 10,000 |
+| `2026-####` | `ACME-2026-4821` | 10,000 |
+
+Choose a format with many times more references than you expect conversations. One that fills up still gives every conversation a reference of its own, with digits added at the end: `####` goes on as `#####`. The reference of a deleted conversation can be given out again, which a large format makes unlikely.
+
+You can set, change or remove the format at any time. Existing conversations keep the reference their customers know, and search and email replies find every kind. When you remove it, new conversations take the next number again; the count includes those that got a random reference. The agent UI turns references in messages into links when they are numbered or in the current format.
+
+A reference is a name, not a key: knowing one lets nobody into a conversation, as [Security](/docs/operations/security#inbound-email) describes.
 
 ## Identity
 

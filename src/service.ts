@@ -33,7 +33,7 @@ import type {
   IdentityInput,
   Message,
 } from './db/store';
-import { formatReference, parseReference } from './domain';
+import { formatReference, referenceCode } from './domain';
 import { emit, emitUpdated } from './events';
 import { verifyIdentityToken } from './identity-token';
 import { publishChange } from './realtime';
@@ -186,8 +186,8 @@ export function messageIdKey(id: string) {
 export function createHelpdesk(input: HelpdeskConfig) {
   const config: ResolvedConfig = resolveConfig(input);
   const { store } = config;
-  const reference = (c: Pick<Conversation, 'number'>) =>
-    formatReference(config.referencePrefix, c.number);
+  const reference = (c: Pick<Conversation, 'number' | 'code'>) =>
+    formatReference(config.referencePrefix, c.code ?? c.number);
 
   /**
    * Attaches a verified identity to `contact` and returns who the proven
@@ -1362,10 +1362,10 @@ export function createHelpdesk(input: HelpdeskConfig) {
     } else {
       for (const to of mail.to) {
         const tag = /\+([^@]+)@/.exec(to)?.[1];
-        const number = tag && parseReference(config.referencePrefix, tag);
-        if (number) {
+        const code = tag && referenceCode(config.referencePrefix, tag);
+        if (code) {
           conversation = await followMerges(
-            await store.getConversationByNumber(number)
+            await store.getConversationByReference(code)
           );
           if (conversation) break;
         }
@@ -1739,7 +1739,7 @@ export function createHelpdesk(input: HelpdeskConfig) {
           ? [
               {
                 conversationId: c.id,
-                reference: formatReference(config.referencePrefix, c.number),
+                reference: reference(c),
                 reason: d.reason,
               },
             ]
@@ -2157,7 +2157,7 @@ export function createHelpdesk(input: HelpdeskConfig) {
             ? [
                 {
                   conversationId: r.id,
-                  reference: formatReference(config.referencePrefix, r.number),
+                  reference: reference(r),
                   target: target === 'respond' ? 'response' : 'resolution',
                   tier: r.tier,
                   priority: r.priority,

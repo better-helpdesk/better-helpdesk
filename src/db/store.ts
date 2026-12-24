@@ -1,6 +1,7 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomInt } from 'node:crypto';
 
 import { DEFAULT_PRIORITIES } from '../config';
+import { REFERENCE_LETTERS } from '../domain';
 import { type SlaClockFor, slaPatch, slaStart } from '../sla';
 import {
   clock,
@@ -65,6 +66,8 @@ export type StoreOptions = {
   priorities?: string[];
   /** What a conversation starts at when its caller names none. */
   defaultPriority?: string;
+  /** The host's `referenceFormat`; new conversations go by their number when unset. */
+  referenceFormat?: string;
 };
 
 const MAX_ATTEMPTS = 5;
@@ -222,6 +225,7 @@ export function createStore(
     slaClock = () => null,
     priorities = DEFAULT_PRIORITIES,
     defaultPriority = 'normal',
+    referenceFormat,
   }: StoreOptions = {}
 ) {
   const caps = adapter.capabilities;
@@ -326,7 +330,7 @@ export function createStore(
     }
   }
 
-  async function nextReference(db: DatabaseAdapter) {
+  async function nextNumber(db: DatabaseAdapter) {
     const counter = await db.findOne<Row<'counter'>>('counter', {
       where: eq('name', 'reference'),
       forUpdate: true,
@@ -340,6 +344,40 @@ export function createStore(
       value: { increment: 1 },
     });
     return counter.value;
+  }
+
+  /** The conversation that goes by `code`: its own code, or its number when it has none. */
+  function byReference(code: string) {
+    return or(
+      eq('code', code),
+      // `number` is an int4; a longer digit run is no reference.
+      /^[1-9]\d{0,9}$/.test(code) &&
+        Number(code) <= 2_147_483_647 &&
+        and(eq('number', Number(code)), eq('code', null))
+    );
+  }
+
+  /** Runs in the transaction that creates the conversation: the counter's lock keeps two from taking one code. */
+  async function nextReference(db: DatabaseAdapter) {
+    const taken = async (code: string) =>
+      (await db.count('conversation', byReference(code))) > 0;
+    let number = await nextNumber(db);
+    if (!referenceFormat) {
+      // A format such as `####` may have given this number away as a code.
+      while (await taken(String(number))) number = await nextNumber(db);
+      return { number, code: null };
+    }
+    let format = referenceFormat;
+    for (let draw = 1; ; draw++) {
+      const code = format.replace(/[#X]/g, c =>
+        c === '#'
+          ? String(randomInt(10))
+          : (REFERENCE_LETTERS[randomInt(REFERENCE_LETTERS.length)] as string)
+      );
+      if (!(await taken(code))) return { number, code };
+      // A format running out gives longer codes rather than none.
+      if (draw % 10 === 0) format += '#';
+    }
   }
 
   async function namesOf(model: 'agent' | 'contact', ids: (string | null)[]) {
@@ -383,7 +421,12 @@ export function createStore(
   /** The filters of the agent inbox, shared by its list and its counts. */
   function inboxWhere(filter: InboxFilter): Where {
     const q = filter.query?.trim();
-    const number = q ? Number(q.replace(/^\D+-/, '')) : Number.NaN;
+    // A reference is what follows its prefix, whatever prefix that was. Longer
+    // text is none, and each hyphen in it would add a condition.
+    const references = (q && /^\S{1,100}$/.test(q) ? q.toUpperCase() : '')
+      .split('-')
+      .map((_, i, parts) => parts.slice(i).join('-'))
+      .filter(Boolean);
     return and(
       filter.inbox && eq('inbox', filter.inbox),
       filter.status === 'snoozed'
@@ -418,14 +461,7 @@ export function createStore(
               )),
       // A blocked sender's conversations stay on their contact page only.
       !filter.contactId && notBlocked,
-      q &&
-        or(
-          search(q),
-          // `number` is an int4; a longer digit run is text, not a reference.
-          Number.isSafeInteger(number) &&
-            number <= 2_147_483_647 &&
-            eq('number', number)
-        )
+      q && or(search(q), ...references.map(byReference))
     );
   }
 
@@ -1084,7 +1120,7 @@ export function createStore(
      * Deadlines come from the SLA policy unless `sla` is off, as for an import.
      */
     async createConversation(
-      values: Omit<Tagged<'conversation'>, 'number'>,
+      values: Omit<Tagged<'conversation'>, 'number' | 'code'>,
       firstMessage: {
         body: string;
         contactId?: string;
@@ -1110,7 +1146,7 @@ export function createStore(
             ...(byAgent && { firstRespondedAt: now }),
             ...rest,
             status,
-            number: await nextReference(tx),
+            ...(await nextReference(tx)),
             ...(sla &&
               slaStart(
                 slaClock({
@@ -1155,6 +1191,14 @@ export function createStore(
     async getConversationByNumber(number: number) {
       const row = await adapter.findOne<Row<'conversation'>>('conversation', {
         where: eq('number', number),
+      });
+      return oneWithTags('conversation', row);
+    },
+
+    /** By what follows the prefix in its reference: `1042` or `321T-345S`. */
+    async getConversationByReference(code: string) {
+      const row = await adapter.findOne<Row<'conversation'>>('conversation', {
+        where: byReference(code),
       });
       return oneWithTags('conversation', row);
     },
@@ -1538,6 +1582,7 @@ export function createStore(
         return {
           id: c.id,
           number: c.number,
+          code: c.code,
           inbox: c.inbox,
           tier: c.tier,
           priority: c.priority,
@@ -1650,7 +1695,7 @@ export function createStore(
       );
       const targets = new Map<
         string,
-        { name: string | null; number: number | null }
+        { name: string | null; reference: string | number | null }
       >();
       for (const [resource, model] of Object.entries(AUDIT_TARGETS)) {
         const ids = [
@@ -1674,7 +1719,10 @@ export function createStore(
                 [row.title, row.name, row.subject, row.email].find(
                   (v): v is string => typeof v === 'string' && v !== ''
                 ) ?? null,
-              number: typeof row.number === 'number' ? row.number : null,
+              reference: (row.code ?? row.number ?? null) as
+                | string
+                | number
+                | null,
             });
           }
         }
@@ -1686,7 +1734,7 @@ export function createStore(
           ...r,
           agentName: agent ? (agent.name ?? agent.email) : null,
           targetName: found?.name ?? null,
-          targetNumber: found?.number ?? null,
+          targetReference: found?.reference ?? null,
         };
       });
     },
@@ -1906,11 +1954,12 @@ export function createStore(
           await adapter.findMany<{
             id: string;
             number: number;
+            code: string | null;
             title: string | null;
             subject: string | null;
           }>('conversation', {
             where: oneOf('id', [...new Set(page.map(n => n.conversation_id))]),
-            select: ['id', 'number', 'title', 'subject'],
+            select: ['id', 'number', 'code', 'title', 'subject'],
           })
         ).map(c => [c.id, c])
       );
@@ -1922,6 +1971,7 @@ export function createStore(
                 kind: n.kind,
                 conversation_id: n.conversation_id,
                 number: c.number,
+                code: c.code,
                 subject: c.title ?? c.subject,
                 who: n.who,
                 at: n.at.toISOString(),
@@ -2678,6 +2728,7 @@ export function createStore(
         .map(({ row }) => ({
           id: row.id,
           number: row.number,
+          code: row.code,
           subject: row.subject,
           title: row.title,
         }));

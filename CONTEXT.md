@@ -49,7 +49,9 @@ says **conversation**. Each has:
 
 - A **reference**, `PREFIX-number` such as `ACME-1042`, from
   `referencePrefix` and a sequence that starts at 1000. Customers and emails
-  go by it.
+  go by it. With `referenceFormat` set, a new conversation gets a random
+  **code** instead, `ACME-321T-345S`, kept as text; `number` still counts up
+  behind it but is not its reference, and never shown to customers.
 - An **inbox**, a key of `config.inboxes` (`support`, `sales`). The inbox
   config decides whether anonymous visitors may write (`public`) and from
   which origins, the reminder delay, and the widget's title and reply

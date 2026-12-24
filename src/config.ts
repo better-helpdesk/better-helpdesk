@@ -353,6 +353,13 @@ export type HelpdeskConfig = {
   db: DatabaseAdapter;
   /** Prefix of human-readable references, e.g. `DG` gives `DG-1042`. */
   referencePrefix: string;
+  /**
+   * Gives new conversations a random reference instead of the next number:
+   * `#` is a digit, `X` a letter, and other capitals, digits and single
+   * hyphens stand for themselves, so `###X-###X` gives `DG-321T-345S`.
+   * Existing conversations keep the reference they have.
+   */
+  referenceFormat?: string;
   /** Who answers when more than one person does, e.g. "The Acme team"; the widget names the one person otherwise. */
   teamName?: Partial<Record<Locale, string>>;
   /** Role shown under an agent's name where they sign an email, by agent email. */
@@ -498,6 +505,8 @@ export type ResolvedConfig = HelpdeskConfig & {
   customerUploads(inbox: string): boolean;
 };
 
+const REFERENCE_FORMAT = /^(?=.{1,32}$)(?=.*[#X])[A-Z\d#]+(?:-[A-Z\d#]+)*$/;
+
 export function resolveConfig(config: HelpdeskConfig): ResolvedConfig {
   // Every signed-in user holds a token signed with it, so a short one can be
   // guessed offline and used to sign in as anyone.
@@ -522,6 +531,14 @@ export function resolveConfig(config: HelpdeskConfig): ResolvedConfig {
     if (!parsed.success) {
       throw new Error(`Invalid sla: ${z.prettifyError(parsed.error)}`);
     }
+  }
+  if (
+    config.referenceFormat !== undefined &&
+    !REFERENCE_FORMAT.test(config.referenceFormat)
+  ) {
+    throw new Error(
+      `Invalid referenceFormat ${JSON.stringify(config.referenceFormat)}: use # for a digit and X for a letter, such as "###X-###X", with other capitals, digits and single hyphens as they are, up to 32 characters`
+    );
   }
   const priorities = config.priorities ?? DEFAULT_PRIORITIES;
   const list = priorityList.safeParse(priorities);
@@ -594,6 +611,7 @@ export function resolveConfig(config: HelpdeskConfig): ResolvedConfig {
     slaClock: resolved.slaClock,
     priorities,
     defaultPriority: resolved.defaultPriority,
+    referenceFormat: config.referenceFormat,
   });
   return resolved;
 }

@@ -34,6 +34,8 @@ export type Me = {
   /** The server pushes changes over `agent/events`; polling slows to a fallback. */
   realtime?: boolean;
   referencePrefix: string;
+  /** What new references look like; null while they are numbers. */
+  referenceFormat: string | null;
   types: string[];
   statuses: string[];
   /** Lowest first; the two highest are shown in colour. */
