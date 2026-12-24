@@ -43,6 +43,10 @@ describe('references', () => {
     ['####-XX', 'DG-1234-AB', ['DG-1234-AB']],
     ['###X-###X', 'DG-1042 from before', ['DG-1042']],
     [null, 'DG-1042, not DG-321T-345S', ['DG-1042']],
+    // Given by an earlier format: no link beats one to half of it.
+    [null, 'DG-1234-AB', []],
+    ['###X-###X', 'DG-1234-5678', []],
+    [null, 'DG-1042-related', ['DG-1042']],
   ])('finds the references of %s in text', (format, text, found) => {
     const matches = text.matchAll(referencePattern('DG', format));
     expect([...matches].map(m => m[0])).toEqual(found);

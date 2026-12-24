@@ -421,8 +421,9 @@ export function createStore(
   /** The filters of the agent inbox, shared by its list and its counts. */
   function inboxWhere(filter: InboxFilter): Where {
     const q = filter.query?.trim();
-    // A reference is what follows its prefix, whatever prefix that was.
-    const references = (q && /^\S+$/.test(q) ? q.toUpperCase() : '')
+    // A reference is what follows its prefix, whatever prefix that was. Longer
+    // text is none, and each hyphen in it would add a condition.
+    const references = (q && /^\S{1,100}$/.test(q) ? q.toUpperCase() : '')
       .split('-')
       .map((_, i, parts) => parts.slice(i).join('-'))
       .filter(Boolean);

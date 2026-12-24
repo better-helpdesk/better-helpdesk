@@ -324,8 +324,10 @@ const referenceCode: Record<Family, Migration> = {
   mysql: {
     up: db =>
       run(db, [
-        'ALTER TABLE helpdesk_conversation ADD COLUMN code varchar(255) NULL',
-        'CREATE UNIQUE INDEX helpdesk_conversation_code_key ON helpdesk_conversation (code)',
+        // One statement: MySQL commits each on its own, and half of this could not run again.
+        `ALTER TABLE helpdesk_conversation
+          ADD COLUMN code varchar(255) NULL,
+          ADD UNIQUE INDEX helpdesk_conversation_code_key (code)`,
       ]),
   },
   sqlite: {

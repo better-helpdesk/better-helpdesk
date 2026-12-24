@@ -33,11 +33,13 @@ export function referenceCode(
 /** Finds references in text: numbered ones under any prefix, and those `format` gives. */
 export function referencePattern(prefix = '', format?: string | null) {
   const numbered = '[A-Z]{2,}-\\d{4,}';
-  if (!format) return new RegExp(`\\b${numbered}\\b`, 'g');
+  // Not the start of a longer reference, such as one an earlier format gave.
+  const end = '\\b(?!-[A-Z\\d])';
+  if (!format) return new RegExp(`\\b${numbered}${end}`, 'g');
   const start = prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const code = format
     .replaceAll('X', `[${REFERENCE_LETTERS}]`)
     .replaceAll('#', '\\d');
   // The store lengthens a code by digits once its format runs out.
-  return new RegExp(`\\b(?:${start}-${code}\\d*|${numbered})\\b`, 'g');
+  return new RegExp(`\\b(?:${start}-${code}\\d*|${numbered})${end}`, 'g');
 }

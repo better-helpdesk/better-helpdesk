@@ -1840,6 +1840,17 @@ describe('contact list', () => {
     ).toEqual([{ id: ada?.id, name: ada?.name, email: 'ada@example.test' }]);
   });
 
+  it('answers a long search full of hyphens', async () => {
+    h.addUser('agent', { isAgent: true });
+    const res = await h.call(
+      'GET',
+      `agent/conversations?q=${'A-'.repeat(1500)}1`,
+      { user: 'agent' }
+    );
+    expect(res.status).toBe(200);
+    expect(res.data.conversations).toEqual([]);
+  });
+
   it('answers a reference search longer than any number', async () => {
     h.addUser('agent', { isAgent: true });
     const res = await h.call('GET', 'agent/conversations?q=DG-99999999999', {
