@@ -97,6 +97,50 @@ it('mails whoever took the conversation over since the first attempt', async () 
   expect(sent).toEqual(['ben@example.test']);
 });
 
+it('mails a late reply although retention deleted the merged conversation it was written in', async () => {
+  const h = await make({ retentionDays: 30 });
+  h.addUser('dan');
+  await agents(h, 'ana');
+  const source = await open(h, 'Export');
+  const target = (
+    await h.call('POST', 'widget/conversations', {
+      user: 'dan',
+      body: {
+        inbox: 'support',
+        type: 'question',
+        subject: 'Private',
+        body: 'Hello',
+      },
+    })
+  ).data.conversation;
+  await h.call('POST', `agent/conversations/${source}/messages`, {
+    user: 'ana',
+    body: { body: 'Fixed' },
+  });
+  await h.call('POST', `agent/conversations/${source}/merge`, {
+    user: 'ana',
+    body: { targetId: target.id },
+  });
+  await h.update(
+    'conversation',
+    { id: source },
+    { resolvedAt: new Date(Date.now() - 40 * DAY) }
+  );
+  await h.support.runJobs();
+  expect(await h.count('conversation', { id: source })).toBe(0);
+
+  await h.runDueJobs();
+  const mails = h.emails.filter(m => m.kind === 'customer-reply');
+  expect(mails).toEqual([
+    expect.objectContaining({
+      to: 'carol@example.test',
+      body: 'Fixed',
+      reference: target.reference,
+      subject: undefined,
+    }),
+  ]);
+});
+
 describe('a send that hangs', () => {
   const later = (ms: number) =>
     vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + ms });

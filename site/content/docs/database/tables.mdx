@@ -297,9 +297,9 @@ A job's row is deleted once it completes.
 
 | `kind` | Does |
 | --- | --- |
-| `notify-agents` | Sends `agent-new`. After a partial failure, `unsent` in the payload lists the agents still to reach; so do `notify-mentioned`, `agent-reminder` and `sla-notice`. |
+| `notify-agents` | Sends `agent-new`. After a partial failure, `reached` in the payload lists the agents who have it; so do `notify-mentioned`, `agent-reminder` and `sla-notice`. |
 | `notify-mentioned` | Sends `agent-mention`. |
-| `notify-customer` | Sends `customer-reply`, two minutes after the reply, to the customer of the conversation it was written in, also when that one was merged since. |
+| `notify-customer` | Sends `customer-reply`, two minutes after the reply, to the customer of the conversation it was written in, also when that one was merged since, and even if retention deleted it. |
 | `send-receipt` | Sends `customer-receipt`. |
 | `send-code` | Sends `customer-code`. The payload holds the address, not the code. |
 | `agent-reminder` | Sends `agent-reminder`. |

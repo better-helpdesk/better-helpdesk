@@ -2440,12 +2440,13 @@ export function createStore(
             patch
           );
         }
-        if (notifyAt) {
+        if (notifyAt && conversation) {
           await tx.create('job', {
             kind: 'notify-customer',
             payload: {
               messageId: message.id,
-              conversationId: values.conversationId,
+              conversationId: conversation.id,
+              contactId: conversation.contactId,
             },
             runAt: notifyAt,
           });

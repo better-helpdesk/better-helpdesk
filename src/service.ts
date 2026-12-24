@@ -1008,7 +1008,11 @@ export function createHelpdesk(input: HelpdeskConfig) {
     if (message.authorType === 'agent') {
       await store.enqueueJob(
         'notify-customer',
-        { messageId: message.id, conversationId: conversation.id },
+        {
+          messageId: message.id,
+          conversationId: conversation.id,
+          contactId: conversation.contactId,
+        },
         { runAt: new Date(Date.now() + 2 * 60_000) }
       );
       await emit(config, {
@@ -1357,18 +1361,19 @@ export function createHelpdesk(input: HelpdeskConfig) {
       const conversation = await store.getConversation(message.conversationId);
       if (!conversation) return;
       // Whom the agent answered: a merge since then moved the message into
-      // another customer's conversation.
+      // another customer's conversation, and retention may have deleted theirs.
       const answered = payload.conversationId
         ? await store.getConversation(String(payload.conversationId))
         : conversation;
-      if (!answered) return;
       if (
-        answered.customerSeenAt &&
+        answered?.customerSeenAt &&
         answered.customerSeenAt >= message.createdAt
       ) {
         return;
       }
-      const contact = await store.getContact(answered.contactId);
+      const contact = await store.getContact(
+        answered?.contactId ?? String(payload.contactId)
+      );
       if (!contact?.email) return;
       const agent = message.agentId
         ? await store.getAgent(message.agentId)
@@ -1379,11 +1384,11 @@ export function createHelpdesk(input: HelpdeskConfig) {
       // After a merge the email still speaks of the customer's own
       // conversation; a reply to its reference finds the merged one.
       const own =
-        answered.id === conversation.id
+        answered?.id === conversation.id
           ? thread
           : thread.filter(m => m.contactId === contact.id);
       const inbound = own.filter(m => m.emailMessageId).at(-1);
-      const ref = reference(answered);
+      const ref = reference(answered ?? conversation);
       // Anyone can type any address into a public form; only words their
       // author proved come back in a subject we sign. Proving the address
       // later does not vouch for what was written before.
@@ -1397,12 +1402,12 @@ export function createHelpdesk(input: HelpdeskConfig) {
         to: contact.email,
         locale: toLocale(contact.locale),
         reference: ref,
-        subject: proven ? (answered.subject ?? undefined) : undefined,
+        subject: proven ? (answered?.subject ?? undefined) : undefined,
         body: message.body,
         agentName: agent?.name ?? '',
         replyTo: config.replyToAddress?.(ref),
         inReplyTo: inbound?.emailMessageId ?? undefined,
-        ratingLinks: await ratingLinks(answered),
+        ratingLinks: answered ? await ratingLinks(answered) : undefined,
       });
       await recordEmails(conversation, 'customer-reply', [contact.email]);
     },
