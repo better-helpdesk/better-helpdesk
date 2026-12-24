@@ -65,9 +65,10 @@ code already does. Concretely:
   happens only through `--helpdesk-*` CSS custom properties; the styles are
   the CSS strings in `src/widget/styles.ts` and `src/admin/styles.ts`.
 - **English, German, French and Italian.** Every user-facing string is a
-  key in `src/ui/i18n.ts` with all four languages. The `de`, `fr` and `it`
-  tables are typed against the `en` keys, so a missing or extra translation
-  fails `tsc`. German is Swiss Standard German (`ss`, never `ß`) and
+  key with all four languages, in `src/ui/i18n.ts` when the widget shows it
+  and in `src/admin/i18n.ts` when only the agent UI does. The `de`, `fr` and
+  `it` tables are typed against the `en` keys, so a missing or extra
+  translation fails `tsc`. German is Swiss Standard German (`ss`, never `ß`) and
   addresses the reader as "Sie"; French addresses the reader as "vous" and
   Italian as "Lei".
 

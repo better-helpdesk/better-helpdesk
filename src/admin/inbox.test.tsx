@@ -4,6 +4,7 @@ import { afterEach, expect, it, onTestFinished, vi } from 'vitest';
 
 import { translator } from '../ui/i18n';
 import { type AdminContext, AdminProvider } from './context';
+import { adminStrings } from './i18n';
 import { ConversationList, type ConversationRow } from './inbox';
 
 afterEach(cleanup);
@@ -23,7 +24,7 @@ const row = (id: string): ConversationRow => ({
 });
 
 const context = {
-  t: translator('en'),
+  t: translator('en', adminStrings.en),
   locale: 'en',
   href: () => '#',
   inboxName: (key: string) => key,

@@ -24,6 +24,7 @@ import {
 } from './context';
 import { CompanyList, CompanyView, ContactList, ContactView } from './crm';
 import { DealsBoard } from './deals';
+import { adminStrings } from './i18n';
 import { AwayControl, Inbox } from './inbox';
 import { NotificationBell } from './notifications';
 import { OverviewPage } from './overview';
@@ -91,7 +92,10 @@ export function HelpdeskAdmin({
     wrapped.events = call.events;
     return wrapped;
   }, [apiBase]);
-  const t = useMemo(() => translator(locale, messages), [locale, messages]);
+  const t = useMemo(
+    () => translator(locale, { ...adminStrings[locale], ...messages }),
+    [locale, messages]
+  );
   const root = basePath.replace(/\/$/, '');
   const [route, navigate] = useAdminRoute({
     basePath: root,
