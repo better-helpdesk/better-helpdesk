@@ -2974,6 +2974,8 @@ describe('home, messages and help', () => {
       await within(panel).findByRole('button', { name: /Export broken/ })
     );
     await within(panel).findByText('Broken');
+    // On the page, on opening the panel, and once the thread counts as seen.
+    await waitFor(() => expect(sessionLoads).toBe(3));
     const before = threadLoads;
     const sessions = sessionLoads;
 
