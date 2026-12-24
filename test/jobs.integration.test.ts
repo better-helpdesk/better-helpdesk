@@ -80,10 +80,14 @@ describe('a send that hangs', () => {
 
   it('is given up on, and holds back no other mail', async () => {
     const sent: string[] = [];
+    let hung = () => {};
     const h = await make({
       email: {
         async send(m) {
-          if (subject(m) === 'Stuck') await new Promise(() => {});
+          if (subject(m) === 'Stuck') {
+            hung();
+            await new Promise(() => {});
+          }
           sent.push(String(subject(m)));
         },
       },
@@ -96,7 +100,9 @@ describe('a send that hangs', () => {
       later(3 * MINUTE);
       await Promise.race([
         h.support.runJobs(),
-        new Promise(resolve => setTimeout(resolve, 400)),
+        new Promise<void>(resolve => {
+          hung = resolve;
+        }),
       ]);
     }
     expect(sent.sort()).toEqual(['Export', 'Invoice']);
