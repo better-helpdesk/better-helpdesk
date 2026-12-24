@@ -220,7 +220,8 @@ export function createHandler(support: Helpdesk) {
     const customer = await support.resolveCustomer(request, { create: false });
     const conversations = await store.listCustomerConversations(
       customer.contact?.id ?? null,
-      customer.companies.map(c => c.id)
+      customer.companies.map(c => c.id),
+      { byCode: customer.visitor?.confirmed }
     );
     const last = await store.lastMessages(conversations.map(c => c.id));
     const key = url.searchParams.get('inbox') ?? '';
@@ -281,6 +282,14 @@ export function createHandler(support: Helpdesk) {
       identified: Boolean(customer.identity),
       name: customer.identity?.user.name ?? customer.contact?.name ?? null,
       email: customer.identity?.user.email ?? customer.contact?.email ?? null,
+      // Set where a visitor confirms their address; never for the host's users.
+      verify:
+        inbox?.verifyEmail && !customer.identity
+          ? {
+              confirmed: customer.visitor?.confirmed ?? false,
+              pending: await support.codePending(customer),
+            }
+          : null,
       orgs: await support.namedOrgs(customer.identity),
       types: config.types,
       help: Boolean(config.help),
@@ -329,6 +338,36 @@ export function createHandler(support: Helpdesk) {
       minSeconds: config.formMinSeconds ?? 0,
     })
   );
+
+  const address = z.email().max(MAX_ADDRESS).optional();
+
+  define('POST', 'widget/code', async ({ request, body }) => {
+    const data = z
+      .object({ inbox: z.string(), email: address })
+      .parse(await body());
+    await support.sendCode(request, data.inbox, data.email);
+    return json({ ok: true });
+  });
+
+  define('POST', 'widget/code/confirm', async ({ request, body }) => {
+    const data = z
+      .object({
+        inbox: z.string(),
+        code: z.string().regex(/^\d{6}$/),
+        email: address,
+      })
+      .parse(await body());
+    await support.confirmCode(request, data.inbox, data.code, data.email);
+    return json({ ok: true });
+  });
+
+  define('PATCH', 'widget/contact', async ({ request, body }) => {
+    const data = z
+      .object({ inbox: z.string(), name: z.string().trim().max(200) })
+      .parse(await body());
+    await support.renameVisitor(request, data.inbox, data.name);
+    return json({ ok: true });
+  });
 
   define('POST', 'widget/conversations', async ({ request, body }) => {
     const { conversation, visitorToken } = await support.createConversation(

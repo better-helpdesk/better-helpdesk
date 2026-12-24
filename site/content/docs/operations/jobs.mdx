@@ -3,7 +3,7 @@ title: Run jobs and retention
 description: Call runJobs on a schedule so emails go out, reminders fire, snoozes wake and old conversations are deleted.
 ---
 
-Better Helpdesk runs no background process. Work that should not hold up a request is queued in the `helpdesk.job` table, and nothing happens to it until your app calls `helpdesk.runJobs()`. Every email goes through that queue, so does AI triage, and the same call wakes snoozed conversations, queues reminders and SLA notices, and applies retention. Run it every minute or every few minutes. [How it works](/docs/how-it-works#what-runs-where) explains why this work waits for your scheduler.
+Better Helpdesk runs no background process. Work that should not hold up a request is queued in the `helpdesk.job` table, and nothing happens to it until your app calls `helpdesk.runJobs()`. Every email goes through that queue, so does AI triage, and the same call wakes snoozed conversations, queues reminders and SLA notices, and applies retention. Run it every minute or every few minutes; every minute when an inbox has [`verifyEmail`](/docs/inbox/setup#let-visitors-confirm-their-address), since a visitor is waiting for the code. [How it works](/docs/how-it-works#what-runs-where) explains why this work waits for your scheduler.
 
 ## Pick a scheduler
 

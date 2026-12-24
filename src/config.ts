@@ -193,8 +193,18 @@ export type InboxConfig = {
   };
   /** Linked under the first-message form, per locale. */
   privacyUrl?: Partial<Record<Locale, string>>;
-  /** Send a receipt when someone writes in; for inboxes whose people are not signed in. */
+  /**
+   * Send a receipt when someone writes in; for inboxes whose people are not
+   * signed in. With `verifyEmail`, a visitor's waits for their confirmation.
+   */
   receipt?: boolean;
+  /**
+   * Visitors confirm their address in the widget with a code sent to it. It
+   * then opens their conversations in any browser that confirms the same
+   * address, but never those of a signed-in customer. Needs `public` and the
+   * `email` adapter.
+   */
+  verifyEmail?: boolean;
   /**
    * False, and nobody writing in here can attach files, by widget or email,
    * even with `storage` set; agents still can. For a public inbox whose
@@ -208,6 +218,18 @@ export type InboxConfig = {
 };
 
 export type HelpdeskEmail =
+  | {
+      /**
+       * Someone gave this address in the widget of an inbox with `verifyEmail`.
+       * It may not have been the reader: tell them to ignore the mail then,
+       * and never to pass the code on.
+       */
+      kind: 'customer-code';
+      to: string;
+      locale: Locale;
+      /** Six digits, good for at least ten minutes from now. */
+      code: string;
+    }
   | {
       kind: 'customer-reply';
       to: string;
@@ -519,6 +541,11 @@ export function resolveConfig(config: HelpdeskConfig): ResolvedConfig {
     );
   }
   for (const [key, inbox] of Object.entries(config.inboxes)) {
+    if (inbox.verifyEmail && !(inbox.public && config.email)) {
+      throw new Error(
+        `Inbox ${key} has verifyEmail, which needs ${inbox.public ? 'the email adapter to send the code' : 'public: true, since only visitors confirm an address'}`
+      );
+    }
     if (!inbox.hours) continue;
     const parsed = businessHours.safeParse(inbox.hours);
     if (!parsed.success)

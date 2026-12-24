@@ -24,6 +24,8 @@ Two routes are not called by browsers and answer only to a bearer secret: the in
 
 Identity tokens are HS256 JWTs signed with `identityTokenSecret`, and expire. Every signed-in user on another origin holds one, so the secret must resist offline guessing; `buildHelpdesk` throws on a secret shorter than 32 bytes.
 
+The codes that confirm an address are signed the same way, with a key of their own; [below](#codes-that-confirm-an-address) is how they are guarded.
+
 Rating links, which let a customer rate a resolved conversation from the reply email, are signed with a key the package generates and keeps in its own `setting` table, and expire after 30 days. A link opens a small page with a button, and only the button records the rating, so a mail scanner that follows every link rates nothing. The page refuses to be framed and sends no referrer, because its URL carries the signature.
 
 ## Rate limits
@@ -36,17 +38,33 @@ Anything a stranger can trigger costs something: a row, an email, perhaps a call
 | Signed-in customer writes | `customerRateLimit`, default 60 | Contact |
 | Inbound mail from one address | 30 | Sender address, signed and unsigned mail apart |
 | Inbound mail from one domain | 100 | Sender domain, signed and unsigned mail apart |
+| Codes sent | 5 | Visitor |
+| Codes sent | 5 | Address, whatever its `+tag` |
+| Guesses at a code | 5 | Visitor |
+| Guesses at a code | 20 | Address |
+| Codes sent | 200 | The whole helpdesk |
 | Receipts to people who write in | 200 | The whole helpdesk |
 | Agent notices of new conversations | 200 | Your signed-in users apart from everyone else |
 | AI triage of new conversations | 100 | Your signed-in users apart from everyone else |
 
-The first four limits refuse the request or the message. The last three refuse nothing: past them, the helpdesk stops sending receipts, agent notices or triage requests until the hour is over. [HTTP routes](/docs/reference/routes#limits) lists the same limits.
+The first four limits refuse the request or the message. The limits on codes refuse the request for a code or the guess, never a visitor's message: past them, a first message is stored and no code goes out. The three limits after them refuse nothing: past them, the helpdesk stops sending receipts, agent notices or triage requests until the hour is over. [HTTP routes](/docs/reference/routes#limits) lists the same limits.
 
 The client address comes from your proxy. By default the helpdesk takes the last hop of `X-Forwarded-For`, the one your own proxy appended, since everything left of it is the client's to forge. If your setup differs, `clientIp` tells the helpdesk where to look.
 
 Inbound mail over its budget is treated according to whether it was signed. Signed mail is refused with a 429, so the relay can retry later. Unsigned mail is dropped quietly, because refusing it would send a bounce to whatever address its forged From names. A signed reply from someone already on the conversation spends only its own sender's budget, so a flood from other addresses at the same domain cannot cut a conversation off.
 
 The visitor form also carries a hidden field that people never see. A submission that fills it is answered as if it succeeded, and nothing is stored.
+
+## Codes that confirm an address
+
+With `verifyEmail`, an inbox lets a visitor prove an address with six digits sent to it. Six digits can be guessed, and anyone can have them sent to a stranger, so:
+
+- A code works for one browser, one address and one stretch of ten to twenty minutes. It is an HMAC over the three, worked out again to check it and compared in constant time. It is stored nowhere, not even in the queue the email leaves from.
+- Guesses are counted before they are compared, and only for an address a code was sent to.
+- Sending counts against the client address as every visitor write does, and against the budgets above.
+- A blocked address gets no code. The answer is the one any other address gets, and it does not say either whether the address already has conversations or an account.
+
+What a confirmed address opens, and that it never opens what a sign-in guards, is in [Identity and trust](/docs/identity/trust#a-code-proves-an-address-not-a-person).
 
 ## Inbound email
 

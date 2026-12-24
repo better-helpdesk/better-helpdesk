@@ -67,7 +67,7 @@ The migrator records what it applied in `migration`, and takes `migration_lock` 
 | `contact_id` | `uuid` | no | | `contact.id`; deleted with the contact. |
 | `channel` | `text` | no | | `host`, `email` or `visitor`. The type also allows `github`, which the package does not write. |
 | `external_id` | `text` | no | | The host user id, the email address, or the SHA-256 of a visitor token. |
-| `verified` | `boolean` | no | | The host or a DKIM signature proved it. |
+| `verified` | `boolean` | no | | The host or a DKIM signature proved it, or a code. On a `visitor` row, that this browser confirmed the contact's address with one. |
 | `created_at` | `timestamptz` | no | `now()` | |
 | `last_used_at` | `timestamptz` | no | `now()` | A visitor token unused for 30 days stops opening its contact. |
 
@@ -243,6 +243,7 @@ One row per agent request that is not a `GET` and succeeded, except the typing i
 | `closed` | The days closed in the agent UI's settings, each `{ date, name? }`, in date order. |
 | `recipients` | The agent ids chosen to receive emails about new requests; empty means everyone seen in the last 30 days. |
 | `rating-link-secret` | The key that signs rating links, generated on first use. |
+| `email-code-secret` | The key behind the codes that confirm an address, generated on first use. |
 | `views:shared` | Saved views shared with the team. |
 | `views:agent:{agentId}` | An agent's own saved views. |
 | `notifications-seen:{agentId}` | When the agent last read their notifications. |
@@ -300,6 +301,7 @@ A job's row is deleted once it completes.
 | `notify-mentioned` | Sends `agent-mention`. |
 | `notify-customer` | Sends `customer-reply`, two minutes after the reply. |
 | `send-receipt` | Sends `customer-receipt`. |
+| `send-code` | Sends `customer-code`. The payload holds the address, not the code. |
 | `agent-reminder` | Sends `agent-reminder`. |
 | `sla-notice` | Sends `agent-sla`. |
 | `ai-triage` | Runs AI triage. |

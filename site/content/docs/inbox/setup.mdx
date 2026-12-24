@@ -55,6 +55,23 @@ sales: {
 
 The origins of all inboxes form one list, and it applies to every widget route, not only to the inbox it is written under. [Add the widget](/docs/widget/add#on-another-origin) covers the rest of a cross-origin setup.
 
+## Let visitors confirm their address
+
+A visitor's conversations live in the browser they wrote from. Set `verifyEmail: true` to let them open those conversations elsewhere, and to know that the address they gave is theirs:
+
+```ts title="lib/helpdesk.ts"
+support: { public: true, verifyEmail: true },
+```
+
+The visitor writes first. **Send** then asks where to reach them, and the message goes out at once; it never waits for the code. The conversation shows a card that asks for the six digits from the email, and it stays there until they are entered. Someone who enters them on another device finds the conversations confirmed on the first one, never those of a [signed-in customer](/docs/identity/trust#a-code-proves-an-address-not-a-person).
+
+Before you turn it on:
+
+- Handle the [`customer-code`](/docs/email/messages#customer-code) kind in your email adapter. `buildHelpdesk` throws when there is no adapter.
+- Run your [jobs](/docs/operations/jobs) every minute. The code goes out with them, and the visitor is waiting for it.
+
+With `receipt: true` as well, a visitor's receipt goes out once they have confirmed, so they never get two emails for one message.
+
 ## Confirm receipt by email
 
 Set `receipt: true` to send the customer a receipt when a conversation opens. It suits an inbox whose people are not signed in, who otherwise have only the widget to return to. Receipts go through your [email adapter](/docs/email/send), so they need one.

@@ -17,9 +17,9 @@ The **host** is your app, the one Better Helpdesk is mounted in. It owns users, 
 
 `identify(request)` is the function through which the host says who is asking. It returns an **identity**: a `user`, the `orgs` they belong to, and `isAgent`. From another origin, where `identify` cannot see the session, the host signs an **identity token** instead, a short-lived JWT the widget sends along. A token never grants the agent UI.
 
-In the database, an identity row is one way the helpdesk knows a person: a channel (`host` for your user id, `email` for an address, `visitor` for a browser token), the id in that channel, and whether it is **verified**, meaning proven by your app or by a signed email rather than only typed in. One person can have several.
+In the database, an identity row is one way the helpdesk knows a person: a channel (`host` for your user id, `email` for an address, `visitor` for a browser token), the id in that channel, and whether it is **verified**, meaning proven by your app, by a signed email or by a code sent to the address, rather than only typed in. One person can have several.
 
-A **customer** is anyone on the widget's side, signed in or not. A **visitor** is a customer nobody has signed in, known only by the visitor token their browser keeps.
+A **customer** is anyone on the widget's side, signed in or not. A **visitor** is a customer nobody has signed in, known only by the visitor token their browser keeps. On an inbox with `verifyEmail`, a visitor can **confirm** their address with a **code** sent to it. That signs nobody in: it opens what others who proved the address wrote, never what a signed-in customer did.
 
 ## Contacts and companies
 
@@ -71,7 +71,7 @@ A **lead stage** sits on a contact or a company, and a **deal stage** sits on a 
 
 ## Email
 
-**Outbound** mail goes through your `email.send` adapter as one of six kinds: `customer-reply`, `customer-receipt` (the acknowledgement sent when the inbox has `receipt`), `agent-new`, `agent-reminder`, `agent-mention` (to a teammate picked with `@` in an internal note), and `agent-sla` (a service-level warning or breach).
+**Outbound** mail goes through your `email.send` adapter as one of seven kinds: `customer-reply`, `customer-receipt` (the acknowledgement sent when the inbox has `receipt`), `customer-code` (the code that confirms a visitor's address), `agent-new`, `agent-reminder`, `agent-mention` (to a teammate picked with `@` in an internal note), and `agent-sla` (a service-level warning or breach).
 
 **Inbound** mail arrives when a **relay**, any service that can forward a raw message to a URL, posts it to `{basePath}/inbound/` with `inboundWebhookSecret`. A message is **verified** when its From domain signed it. A reply finds its conversation by the message ids it answers, or by the reference in a plus-address such as `support+ACME-1042@example.com`, which `replyToAddress` puts into the Reply-To header.
 

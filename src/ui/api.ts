@@ -203,12 +203,15 @@ export function useEvents(
   api: Api,
   path: string,
   enabled: boolean,
-  onChange: (change: StreamChange) => void
+  onChange: (change: StreamChange) => void,
+  /** Who is listening: the server settles that once per stream, so a new one starts over. */
+  caller = ''
 ) {
   const listener = useRef(onChange);
   listener.current = onChange;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `caller` names who the stream is for.
   useEffect(() => {
     if (!enabled || !api.events) return;
     return api.events(path, change => listener.current(change));
-  }, [api, path, enabled]);
+  }, [api, path, enabled, caller]);
 }

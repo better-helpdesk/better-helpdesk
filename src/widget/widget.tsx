@@ -1,4 +1,5 @@
 import {
+  type ComponentProps,
   Fragment,
   type ReactNode,
   useCallback,
@@ -121,6 +122,8 @@ type Session = {
   identified: boolean;
   name: string | null;
   email: string | null;
+  /** Set where a visitor confirms their address with a code; `pending` once one was sent. */
+  verify?: { confirmed: boolean; pending: boolean } | null;
   orgs: { id: string; name: string }[];
   types: string[];
   help: boolean;
@@ -263,6 +266,7 @@ function attribution() {
 const Icon = {
   chat: 'M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z',
   close: 'M18 6 6 18M6 6l12 12',
+  check: 'M20 6 9 17l-5-5',
   back: 'M15 18l-6-6 6-6',
   next: 'M9 18l6-6-6-6',
   more: 'M6 12h.01M12 12h.01M18 12h.01',
@@ -531,7 +535,9 @@ export function Widget(props: WidgetProps) {
       // Typing shows only in the open thread, not in the list the session carries.
       if (change.kind !== 'typing') void session.refresh();
       changes.dispatchEvent(new CustomEvent('change', { detail: change }));
-    }
+    },
+    // A confirmed address can make this browser part of another contact.
+    `${session.data?.email ?? ''}:${session.data?.verify?.confirmed ?? ''}`
   );
   // A support page opens on the customer's conversations once there are any,
   // before Home's recent list can paint and take a click the switch would undo.
@@ -865,6 +871,20 @@ export function Widget(props: WidgetProps) {
             )}
           </div>
           {!hero && agentNote}
+          {data?.verify?.confirmed &&
+            data.email &&
+            !hero &&
+            view.name !== 'types' &&
+            view.name !== 'help' && (
+              <VerifiedBar
+                api={api}
+                t={t}
+                inbox={inbox}
+                name={data.name}
+                email={data.email}
+                onChanged={refreshSession}
+              />
+            )}
           {single && view.name !== 'thread' && hasConversations && (
             <Tabs
               t={t}
@@ -1069,6 +1089,15 @@ export function Widget(props: WidgetProps) {
                 }
               }}
               email={data?.email ?? null}
+              confirm={
+                data?.email && data.verify && !data.verify.confirmed
+                  ? {
+                      inbox,
+                      email: data.email,
+                      pending: data.verify.pending,
+                    }
+                  : null
+              }
               bookingUrl={data?.inbox?.bookingUrl ?? null}
               confirmation={data?.confirmation ?? null}
               onBook={reference =>
@@ -1528,8 +1557,12 @@ function NewMessage({
     setBody(b => (b.trim() ? b : (prefill.message ?? b)));
   }, [prefill]);
   const message = useRef<RichEditorHandle>(null);
-  const [name, setName] = useState('');
-  const [email, setEmail] = useState('');
+  // Where addresses are confirmed, the visitor writes first and Send asks for
+  // theirs; once it is confirmed, nothing is left to ask.
+  const { verify } = session;
+  const [name, setName] = useState((verify && session.name) ?? '');
+  const [email, setEmail] = useState((verify && session.email) ?? '');
+  const [asking, setAsking] = useState(false);
   const [website, setWebsite] = useState('');
   // A visitor's first message carries a token signed when the form opened.
   const formCheck = useRef<Promise<{
@@ -1659,6 +1692,10 @@ function NewMessage({
       message.current?.focus();
       return;
     }
+    if (verify && !verify.confirmed && !asking && !created.current) {
+      setAsking(true);
+      return;
+    }
     setState('sending');
     try {
       const sent: Record<string, unknown> = technical ? {} : attribution();
@@ -1704,7 +1741,11 @@ function NewMessage({
           priority: priority || undefined,
           ...(session.identified
             ? {}
-            : { name: name || undefined, email, website }),
+            : {
+                name: name || undefined,
+                email: verify?.confirmed ? session.email : email,
+                website,
+              }),
         };
         const post = async (formToken: string | undefined) =>
           api<{
@@ -1745,6 +1786,7 @@ function NewMessage({
         }
         created.current = result.conversation;
         setSent(true);
+        setAsking(false);
       }
       const { id, reference } = created.current;
       for (const file of files) {
@@ -1842,13 +1884,15 @@ function NewMessage({
             <span className="fine" role="status">
               {busy && t('form.sending')}
             </span>
-            <button
-              type="submit"
-              className="send"
-              aria-label={t('form.send')}
-              disabled={busy}>
-              <Svg d={Icon.send} />
-            </button>
+            {!asking && (
+              <button
+                type="submit"
+                className="send"
+                aria-label={t('form.send')}
+                disabled={busy}>
+                <Svg d={Icon.send} />
+              </button>
+            )}
           </>
         )}
       </div>
@@ -1862,6 +1906,36 @@ function NewMessage({
       {box}
     </div>
   );
+
+  const contactFields = (
+    <>
+      <label className="field">
+        {t('form.workEmail')}
+        <input
+          type="email"
+          required
+          value={email}
+          // biome-ignore lint/a11y/noAutofocus: Send hands over to this field when it asks for the address.
+          autoFocus={asking}
+          onChange={e => setEmail(e.target.value)}
+          autoComplete="email"
+        />
+      </label>
+      <label className="field">
+        {t('form.nameOptional')}
+        <input
+          type="text"
+          value={name}
+          onChange={e => setName(e.target.value)}
+          autoComplete="name"
+        />
+      </label>
+    </>
+  );
+  const stopAsking = () => {
+    setAsking(false);
+    message.current?.focus();
+  };
 
   return (
     <form
@@ -1966,25 +2040,7 @@ function NewMessage({
           )}
           {!session.identified && (
             <>
-              <label className="field">
-                {t('form.workEmail')}
-                <input
-                  type="email"
-                  required
-                  value={email}
-                  onChange={e => setEmail(e.target.value)}
-                  autoComplete="email"
-                />
-              </label>
-              <label className="field">
-                {t('form.nameOptional')}
-                <input
-                  type="text"
-                  value={name}
-                  onChange={e => setName(e.target.value)}
-                  autoComplete="name"
-                />
-              </label>
+              {!verify && contactFields}
               <input
                 type="text"
                 name="website"
@@ -2137,6 +2193,28 @@ function NewMessage({
             {t(sent ? 'form.attachmentsError' : 'form.error')}
           </p>
         )}
+        {asking && (
+          <fieldset
+            className="reach"
+            disabled={busy}
+            onKeyDown={e => {
+              if (e.key !== 'Escape') return;
+              e.preventDefault();
+              stopAsking();
+            }}>
+            <legend>{t('verify.where')}</legend>
+            <p className="fine">{t('verify.whereHint')}</p>
+            {contactFields}
+            <div className="verify-actions">
+              <button type="button" className="secondary" onClick={stopAsking}>
+                {t('verify.cancel')}
+              </button>
+              <button type="submit" className="primary">
+                {t('form.send')}
+              </button>
+            </div>
+          </fieldset>
+        )}
         {pinned && messageField}
         {!session.identified && session.inbox?.privacyUrl && (
           <p className="fine">
@@ -2146,7 +2224,7 @@ function NewMessage({
             </a>
           </p>
         )}
-        {!pinned && (
+        {!pinned && !asking && (
           <button type="submit" className="primary" disabled={busy}>
             {busy ? t('form.sending') : t('form.send')}
           </button>
@@ -2425,6 +2503,7 @@ function Thread({
   query,
   onQuery,
   email,
+  confirm,
   bookingUrl,
   confirmation,
   onBook,
@@ -2448,6 +2527,11 @@ function Thread({
   query: string | undefined;
   onQuery: (query: string | undefined) => void;
   email: string | null;
+  /** The address a visitor has yet to confirm. */
+  confirm: Omit<
+    ComponentProps<typeof CodeCard>,
+    'api' | 't' | 'onChanged'
+  > | null;
   bookingUrl: string | null;
   /** An agent-set text replacing the default confirmation. */
   confirmation: string | null;
@@ -2839,6 +2923,18 @@ function Thread({
               </Fragment>
             );
           })}
+          {confirm && data.conversation.own && (
+            <CodeCard
+              {...confirm}
+              api={api}
+              t={t}
+              onChanged={confirmed => {
+                onSeen();
+                // The card is gone; without this, focus drops out of the phone sheet's trap.
+                if (confirmed) editor.current?.focus();
+              }}
+            />
+          )}
           {typing && (
             <span className="typing" role="status">
               {who
@@ -3006,6 +3102,337 @@ function LoadFailed({ t, onRetry }: { t: Translate; onRetry: () => void }) {
           {t('thread.retry')}
         </button>
       </div>
+    </div>
+  );
+}
+
+const intoView = (element: HTMLElement | null) =>
+  element?.scrollIntoView({ block: 'nearest' });
+
+/** A visitor's address, which a new code has to confirm, and once one is confirmed their name. */
+function ContactDetails({
+  api,
+  t,
+  inbox,
+  name: savedName,
+  email: savedEmail,
+  onCancel,
+  onSaved,
+}: {
+  api: Api;
+  t: Translate;
+  inbox: string;
+  /** Left out, only the address is asked for. */
+  name?: string | null;
+  email: string;
+  onCancel: () => void;
+  /** With the address a code went to, when it changed. */
+  onSaved: (email: string | null) => void;
+}) {
+  const withName = savedName !== undefined;
+  const [name, setName] = useState(savedName ?? '');
+  const [email, setEmail] = useState(savedEmail);
+  const [saving, setSaving] = useState(false);
+  const [failed, setFailed] = useState('');
+  const save = async () => {
+    const next = email.trim().toLowerCase();
+    setSaving(true);
+    setFailed('');
+    try {
+      if (name.trim() !== (savedName ?? '')) {
+        await api('widget/contact', { method: 'PATCH', body: { inbox, name } });
+      }
+      if (next !== savedEmail) {
+        await api('widget/code', { body: { inbox, email: next } });
+      }
+      onSaved(next === savedEmail ? null : next);
+    } catch (error) {
+      setFailed(sendError(error));
+      setSaving(false);
+    }
+  };
+  return (
+    <form
+      ref={intoView}
+      className="verify"
+      aria-label={t(withName ? 'verify.details' : 'verify.change')}
+      onKeyDown={e => {
+        if (e.key !== 'Escape') return;
+        e.preventDefault();
+        onCancel();
+      }}
+      onSubmit={e => {
+        e.preventDefault();
+        void save();
+      }}>
+      <label className="field">
+        {t('form.workEmail')}
+        <input
+          type="email"
+          required
+          value={email}
+          // biome-ignore lint/a11y/noAutofocus: opened by a button to change just this.
+          autoFocus
+          onChange={e => setEmail(e.target.value)}
+          autoComplete="email"
+        />
+      </label>
+      {withName && (
+        <>
+          <p className="fine">{t('verify.changeHint')}</p>
+          <label className="field">
+            {t('form.nameOptional')}
+            <input
+              type="text"
+              maxLength={200}
+              value={name}
+              onChange={e => setName(e.target.value)}
+              autoComplete="name"
+            />
+          </label>
+        </>
+      )}
+      {failed && (
+        <p className="error" role="alert">
+          {t(failed)}
+        </p>
+      )}
+      <div className="verify-actions">
+        <button type="button" className="secondary" onClick={onCancel}>
+          {t('verify.cancel')}
+        </button>
+        <button type="submit" className="primary" disabled={saving}>
+          {t(withName ? 'verify.save' : 'verify.send')}
+        </button>
+      </div>
+    </form>
+  );
+}
+
+const statusOf = (error: unknown) =>
+  error instanceof ApiError ? error.status : 0;
+
+const sendError = (error: unknown) =>
+  statusOf(error) === 429 ? 'verify.tooManySends' : 'form.error';
+
+const CODE_ERRORS: Record<number, string> = {
+  400: 'verify.wrong',
+  410: 'verify.expired',
+  429: 'verify.tooMany',
+};
+
+/** Confirms `email` with the code sent to it: the address on file, or one to replace it. */
+function CodeForm({
+  api,
+  t,
+  inbox,
+  email,
+  pending,
+  focus,
+  onConfirmed,
+  onChange,
+}: {
+  api: Api;
+  t: Translate;
+  inbox: string;
+  email: string;
+  pending: boolean;
+  /** Take the typing over, when the reader's own click brought this up. */
+  focus: boolean;
+  onConfirmed: () => void;
+  onChange: () => void;
+}) {
+  const [code, setCode] = useState('');
+  const [sent, setSent] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState('');
+  const waiting = pending || sent;
+  const run = async (
+    work: () => Promise<unknown>,
+    done: () => void,
+    explain: (error: unknown) => string
+  ) => {
+    setBusy(true);
+    setFailed('');
+    setSent(false);
+    try {
+      await work();
+      done();
+    } catch (error) {
+      setFailed(explain(error));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const send = () =>
+    run(
+      () => api('widget/code', { body: { inbox, email } }),
+      () => setSent(true),
+      sendError
+    );
+  const confirm = () =>
+    run(
+      () => api('widget/code/confirm', { body: { inbox, code, email } }),
+      onConfirmed,
+      error => CODE_ERRORS[statusOf(error)] ?? 'form.error'
+    );
+  return (
+    <form
+      className="verify"
+      aria-label={t('verify.confirm')}
+      onSubmit={e => {
+        e.preventDefault();
+        void (waiting ? confirm() : send());
+      }}>
+      <p>{t(waiting ? 'verify.sent' : 'verify.unsent', { email })}</p>
+      {waiting ? (
+        <div className="verify-code">
+          <input
+            type="text"
+            inputMode="numeric"
+            autoComplete="one-time-code"
+            pattern="[0-9]{6}"
+            required
+            aria-label={t('verify.code')}
+            // biome-ignore lint/a11y/noAutofocus: only after the reader's own click.
+            autoFocus={focus}
+            value={code}
+            // A code is often pasted with a space in it.
+            onChange={e =>
+              setCode(e.target.value.replace(/\D/g, '').slice(0, 6))
+            }
+          />
+          <button type="submit" className="primary" disabled={busy}>
+            {t('verify.confirm')}
+          </button>
+        </div>
+      ) : (
+        <button type="submit" className="primary" disabled={busy}>
+          {t('verify.send')}
+        </button>
+      )}
+      {failed && (
+        <p className="error" role="alert">
+          {t(failed)}
+        </p>
+      )}
+      <div className="verify-links">
+        {waiting && (
+          <button
+            type="button"
+            className="link"
+            disabled={busy}
+            onClick={() => void send()}>
+            {t('verify.again')}
+          </button>
+        )}
+        <button type="button" className="link" onClick={onChange}>
+          {t('verify.change')}
+        </button>
+        <span className="fine" role="status">
+          {sent && t('verify.resent')}
+        </span>
+      </div>
+    </form>
+  );
+}
+
+/** In the conversation until the visitor's address is confirmed; it can be ignored. */
+function CodeCard({
+  onChanged,
+  ...props
+}: Omit<
+  ComponentProps<typeof CodeForm>,
+  'focus' | 'onConfirmed' | 'onChange'
+> & { onChanged: (confirmed: boolean) => void }) {
+  const [editing, setEditing] = useState(false);
+  const [touched, setTouched] = useState(false);
+  if (editing) {
+    return (
+      <ContactDetails
+        {...props}
+        onCancel={() => setEditing(false)}
+        onSaved={() => {
+          setEditing(false);
+          onChanged(false);
+        }}
+      />
+    );
+  }
+  return (
+    <CodeForm
+      key={props.email}
+      {...props}
+      focus={touched}
+      onConfirmed={() => onChanged(true)}
+      onChange={() => {
+        setTouched(true);
+        setEditing(true);
+      }}
+    />
+  );
+}
+
+/** Who a visitor is known as here, once a code confirmed the address. */
+function VerifiedBar({
+  onChanged,
+  ...props
+}: {
+  api: Api;
+  t: Translate;
+  inbox: string;
+  name: string | null;
+  email: string;
+  onChanged: () => void;
+}) {
+  const { t, email } = props;
+  // The new address, while its code is out.
+  const [next, setNext] = useState<string | null>(null);
+  const [open, setOpen] = useState(false);
+  const toggle = useRef<HTMLButtonElement>(null);
+  const close = () => {
+    setOpen(false);
+    setNext(null);
+    toggle.current?.focus();
+  };
+  return (
+    <div className="verified">
+      <div className="verified-row">
+        <Svg d={Icon.check} />
+        <span role="status">{t('verify.confirmed', { email })}</span>
+        <button
+          ref={toggle}
+          type="button"
+          className="link"
+          aria-expanded={open}
+          onClick={() => (open ? close() : setOpen(true))}>
+          {t('verify.details')}
+        </button>
+      </div>
+      {open &&
+        (next ? (
+          <CodeForm
+            {...props}
+            email={next}
+            pending
+            focus
+            onConfirmed={() => {
+              onChanged();
+              close();
+            }}
+            onChange={() => setNext(null)}
+          />
+        ) : (
+          <ContactDetails
+            {...props}
+            onCancel={close}
+            onSaved={changed => {
+              onChanged();
+              if (changed) setNext(changed);
+              else close();
+            }}
+          />
+        ))}
     </div>
   );
 }

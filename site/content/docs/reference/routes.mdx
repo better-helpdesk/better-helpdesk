@@ -27,7 +27,7 @@ export { handle as GET, handle as POST, handle as PATCH, handle as PUT, handle a
 | Mail relay | `Authorization: Bearer {inboundWebhookSecret}` | `inbound` |
 | Scheduler | `Authorization: Bearer {jobsSecret}` | `jobs` |
 
-A visitor token is issued by `POST widget/conversations` to an anonymous visitor, and stops working after 30 days unused. An invalid identity token is refused with 401.
+A visitor token is issued by `POST widget/conversations` to an anonymous visitor, and stops working after 30 days unused. One whose browser confirmed its address with a code also opens the conversations of others who proved that address; see [Identity and trust](/docs/identity/trust#a-code-proves-an-address-not-a-person). An invalid identity token is refused with 401.
 
 A customer **can see** a conversation they opened, one they were added to as a participant, and one shared with a company the caller's identity lists in `orgs`. A conversation they cannot see answers 404. Routes marked **author** also require the caller to be the conversation's own contact, and answer 403 otherwise.
 
@@ -37,6 +37,9 @@ A customer **can see** a conversation they opened, one they were added to as a p
 | --- | --- | --- | --- |
 | `GET` | `widget/session` | Anyone | The caller, their conversations and what the widget shows; `?inbox=`, `?locale=` and `?org=`, the organization the widget files under, which `resolveTier` is asked about for the priorities on offer. |
 | `GET` | `widget/form` | Anyone | A form token, `{ token, minSeconds }`, for a visitor's first message; see [Keep bots out of the widget](/docs/widget/bot-protection). |
+| `POST` | `widget/code` | Visitor | Sends a code to `email`, or to the address on file: `{ inbox, email? }`. Until an address is confirmed, a new `email` replaces it at once. |
+| `POST` | `widget/code/confirm` | Visitor | Confirms the address with the code: `{ inbox, code, email? }`, with the `email` the code was sent to when it is a new one. 400 `Wrong code`, 410 `Code expired`, 429 `Too many attempts`. |
+| `PATCH` | `widget/contact` | Visitor | Changes the visitor's name: `{ inbox, name }`. |
 | `POST` | `widget/conversations` | Customer, or a visitor on a `public` inbox | Opens a conversation; see [the body](#opening-a-conversation). |
 | `GET` | `widget/conversations/{id}` | Can see | The conversation, its public messages and its attachments. |
 | `POST` | `widget/conversations/{id}/messages` | Can see | Adds a message: `body`, `attachments` or both (400 for neither). From the author, `attachments` takes up to 20 ids of uploads started below; each file must be in storage (409 otherwise) and on no message yet (400 otherwise). |
@@ -49,6 +52,8 @@ A customer **can see** a conversation they opened, one they were added to as a p
 | `GET` | `widget/conversations/{id}/attachments/{attachmentId}` | Can see | Redirects to a presigned download URL. |
 | `GET` | `widget/help` | Anyone | Searches the host's documentation through `help`; `?q=` and `?locale=`. |
 | `GET` | `widget/events` | Customer | An event stream of changes to the conversations the caller can see, internal notes and the customer's own typing left out. 404 without [`realtime`](/docs/reference/configuration#conversations). |
+
+The three routes marked **Visitor** need the visitor token (401 without it) and an `inbox` with [`verifyEmail`](/docs/inbox/inboxes#inboxconfig) (404 otherwise). On such an inbox, `widget/session` carries `verify`, `{ confirmed, pending }`, for a caller who is not signed in: whether this browser confirmed its address, and whether a code went to it in the last hour or so. It is `null` everywhere else.
 
 A conversation in `widget/session` and `widget/conversations/{id}` carries its `kind`, `chat` or `ticket`, `typing`, true while an agent writes a reply, `respondBy`, the time the team aims to answer by while nobody has, and `ratingScore`. `widget/session` says with `realtime` whether `widget/events` is there, carries with `captcha` the adapter's `client` when this caller must solve it (`null` otherwise), lists under the inbox the `priorities` this caller may pick with their descriptions (`null` for a visitor or a tier the inbox does not offer them to), and carries `priorityLabels` and `ratingScale`. Its `notice` is the team's notice for that inbox, `{ lang, title, text }` with the text in the message format, and `null` when it is off, past its end, empty or meant for other inboxes. `lang` is the language asked for, or another one when that has no version.
 
@@ -252,6 +257,8 @@ A failed job runs again after 2, 4, 8 and 16 minutes, and is kept with its last 
 | --- | --- |
 | Anonymous conversations, messages and uploads, per IP address (IPv6 per /64) | `anonymousRateLimit` an hour, 20 by default |
 | Signed-in customer's conversations, messages and uploads | `customerRateLimit` an hour, 60 by default |
+| Codes sent | 5 an hour per visitor and per address, 200 in all |
+| Guesses at a code | 5 an hour per visitor, 20 per address |
 | Receipts | 200 an hour |
 | New-conversation notices to agents | 200 an hour, each for host users and for everyone else |
 | AI triage | 100 an hour, each for host users and for everyone else |
@@ -261,4 +268,4 @@ A failed job runs again after 2, 4, 8 and 16 minutes, and is kept with its last 
 | JSON body | 256 KiB |
 | Inbound message | 25 MiB |
 
-Over a customer limit, the route answers 429. Over the receipt, notice and triage caps, the conversation is stored and the email or triage is skipped.
+Over a customer limit or one on codes, the route answers 429; a visitor's first message is stored without a code. Over the receipt, notice and triage caps, the conversation is stored and the email or triage is skipped.

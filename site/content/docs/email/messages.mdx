@@ -3,12 +3,13 @@ title: Email messages
 description: Every HelpdeskEmail kind the email adapter receives, its fields, and when it is sent.
 ---
 
-The `email.send(message)` adapter receives a `HelpdeskEmail`, a union of six kinds told apart by `kind`. The package decides when to send and to whom; the adapter decides how the message looks and how it is delivered. Every message is sent from a job, so it goes out when [`runJobs`](/docs/reference/routes#jobs) runs, and a throw from `send` retries the job. Related guide: [Send email](/docs/email/send).
+The `email.send(message)` adapter receives a `HelpdeskEmail`, a union of seven kinds told apart by `kind`. The package decides when to send and to whom; the adapter decides how the message looks and how it is delivered. Every message is sent from a job, so it goes out when [`runJobs`](/docs/reference/routes#jobs) runs, and a throw from `send` retries the job. Related guide: [Send email](/docs/email/send).
 
 | `kind` | To | Sent when |
 | --- | --- | --- |
 | `customer-reply` | The customer | An agent posts a reply that is not internal |
-| `customer-receipt` | The customer | A conversation opens in an inbox with `receipt: true` |
+| `customer-receipt` | The customer | A conversation opens in an inbox with `receipt: true`; with `verifyEmail`, once the visitor has confirmed their address |
+| `customer-code` | Whoever's address a visitor typed | A visitor gives an address in an inbox with `verifyEmail: true`, or asks for another code |
 | `agent-new` | Agents | A conversation opens, or a customer writes on a resolved one |
 | `agent-reminder` | Agents | A customer has waited longer than the inbox's `reminderAfterHours` |
 | `agent-mention` | The agents picked | An agent picks teammates with `@` in an internal note |
@@ -18,14 +19,14 @@ Every kind has these fields:
 
 <TypeTable
   type={{
-    kind: { type: 'string', required: true, description: 'Which of the six messages this is.' },
+    kind: { type: 'string', required: true, description: 'Which of the seven messages this is.' },
     to: { type: 'string', required: true, description: 'One recipient address.' },
     locale: {
       type: "'en' | 'de' | 'fr' | 'it'",
       required: true,
       description: <>For customer mail, the contact's locale; anything starting with <code>de</code> is German, with <code>fr</code> French and with <code>it</code> Italian. Agent mail is always <code>en</code>.</>,
     },
-    reference: { type: 'string', required: true, description: <>The conversation's reference, such as <code>ACME-1042</code>.</> },
+    reference: { type: 'string', required: true, description: <>The conversation's reference, such as <code>ACME-1042</code>. Not on a <code>customer-code</code>, which belongs to no conversation.</> },
   }}
 />
 
@@ -74,6 +75,18 @@ Each rating link opens `{basePath}/rate/` on the origin of `adminUrl`, with a si
 />
 
 Receipts are capped at 200 an hour across the whole helpdesk.
+
+## customer-code
+
+<TypeTable
+  type={{
+    code: { type: 'string', required: true, description: 'Six digits, which may start with a zero. Good for at least ten minutes from the send, and at most twenty.' },
+  }}
+/>
+
+Anyone can type anyone's address, so the reader may never have written to you. Say that they can ignore the email in that case, and that they should give the code to nobody. The message carries none of the visitor's own words, not even their name, so that nobody can send a text of theirs through your domain.
+
+The code is worked out when the job runs and is not in the `job` table. No email goes out for a blocked address, or when the address was confirmed or corrected before the job ran. [Security model](/docs/operations/security#codes-that-confirm-an-address) lists the limits.
 
 ## agent-new and agent-reminder
 
@@ -130,4 +143,4 @@ Sent to the assignee, or to the whole team when there is none, and to every supe
 
 ## Recorded sends
 
-After a send, the conversation's timeline gets an `email.sent` row in [`conversation_event`](/docs/database/tables#conversation_event) with the kind and recipients. A reopened `agent-new` is recorded as `agent-reopened`.
+After a send of any kind but `customer-code`, the conversation's timeline gets an `email.sent` row in [`conversation_event`](/docs/database/tables#conversation_event) with the kind and recipients. A reopened `agent-new` is recorded as `agent-reopened`.

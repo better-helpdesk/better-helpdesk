@@ -42,23 +42,36 @@ On the widget's side there are three kinds of caller, and the helpdesk trusts ea
 
 A **signed-in customer** is someone your `identify` returns without `isAgent`, or someone an identity token names. Their contact is found or created by your user id, so their conversations follow them from device to device.
 
-A **visitor** is someone nobody vouches for. A visitor may write only to an inbox marked `public`, and must give an email address to do so. The widget then receives a visitor token, 32 random bytes that it keeps in the browser's local storage; the helpdesk stores only a hash of it. The token is how the same browser finds the visitor's conversations again. It stops working after 30 days without use, and typing a different address in the same browser makes a different contact, never a way into the first one.
+A **visitor** is someone nobody vouches for. A visitor may write only to an inbox marked `public`, and must give an email address to do so. The widget then receives a visitor token, 32 random bytes that it keeps in the browser's local storage; the helpdesk stores only a hash of it. The token is how the same browser finds the visitor's conversations again. It stops working after 30 days without use, and typing a different address in the same browser makes a different contact, never a way into the first one. On an inbox with [`verifyEmail`](/docs/inbox/setup#let-visitors-confirm-their-address), a visitor can also prove the address with a code.
 
 An **email sender** is someone whose message arrived through the inbound route. Who they are depends on whether their domain signed the message, which [Security model](/docs/operations/security#inbound-email) covers.
 
 ## Verified and unverified
 
-The address a visitor types is a claim, not a fact. Anyone can type anyone's address into a public form. So the helpdesk keeps track, for each identity and each customer message, of whether it was **verified**: proven by your app or by the sender's mail domain, rather than only asserted.
+The address a visitor types is a claim, not a fact. Anyone can type anyone's address into a public form. So the helpdesk keeps track, for each identity and each customer message, of whether it was **verified**: proven by your app, by the sender's mail domain or by a code sent to the address, rather than only asserted.
 
-Your app proves an address with `emailVerified: true`. A mail domain proves one by signing the message. Nothing else does, and that distinction shows up in several places:
+Your app proves an address with `emailVerified: true`. A mail domain proves one by signing the message. A visitor proves one by entering the code that was sent to it, for the browser they enter it in. Nothing else does, and that distinction shows up in several places:
 
 - A signed-in customer's messages count as verified only when your identity says their email is verified.
 - An email reply joins an existing conversation only when it is signed and comes from someone already on it. Otherwise it opens a new one, because a reference number in an address can be guessed.
 - When the message that opened a conversation was not proven, the reply email leaves out the subject the customer gave it, so that a stranger's words never come back in a message your domain sends.
-- Proving an address later does not vouch for what was written before it was proven. A contact with unproven messages stays apart, and the proven person gets a contact of their own.
-- Once an address is proven, a visitor token that only typed it stops opening that contact.
+- Proving an address later does not vouch for what was written before it was proven. A contact with unproven messages stays apart, and the proven person gets a contact of their own. A code is the exception: it comes from the very browser that wrote those messages, so they count as verified from then on.
+- Once an address is proven, a visitor token that only typed it stops opening that contact. A token whose browser confirmed the address keeps working.
 
 Where a proven identity already belongs to another contact, the two are merged into the contact that proved it first, provided the newer one has nothing unproven to carry along.
+
+## A code proves an address, not a person
+
+A code sent to an address shows that whoever enters it can read that mailbox. It does not show that they are the user your app knows by that address, so it signs nobody in, and it opens less than a sign-in does.
+
+Once confirmed, a browser sees the conversations of whoever else proved the same address, by a code in another browser or by signed email. It never sees:
+
+- the conversations of someone your app has signed in, even under the same address, nor those shared with a company, nor any of these that the visitor takes part in;
+- what someone else started by typing the address without confirming it.
+
+A visitor who changes a confirmed address confirms the new one the same way, and takes their conversations along. Other browsers that proved only the old address stop seeing them.
+
+Your sign-in has the last word. When someone signs up with a confirmed address, the visitor's conversations move to that user, as they do for any proven address, and the browser's token stops opening them. From then on the way in is your login.
 
 ## Another origin: identity tokens
 

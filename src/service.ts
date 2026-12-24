@@ -47,6 +47,14 @@ export type Customer = {
   identity: Identity | null;
   contact: Contact | null;
   companies: Company[];
+  /** The browser token that found `contact`, by its hash; null for the host's users. */
+  visitor: Visitor | null;
+};
+
+type Visitor = {
+  token: string;
+  /** This browser proved the contact's address with a code. */
+  confirmed: boolean;
 };
 
 export class HelpdeskError extends Error {
@@ -66,6 +74,15 @@ const MAX_TRIAGES_PER_HOUR = 100;
 const MAX_INBOUND_PER_SENDER_PER_HOUR = 30;
 const MAX_INBOUND_PER_DOMAIN_PER_HOUR = 100;
 const VISITOR_IDLE_DAYS = 30;
+const CODE_WINDOW_MS = 10 * 60_000;
+/** Windows a code is still recognised for, to say that it expired rather than that it is wrong. */
+const CODE_MEMORY = 12;
+const MAX_CODES_PER_HOUR = 200;
+const MAX_CODES_PER_CONTACT_PER_HOUR = 5;
+const MAX_CODES_PER_ADDRESS_PER_HOUR = 5;
+const MAX_GUESSES_PER_CONTACT_PER_HOUR = 5;
+// Above the contact's, so one browser cannot lock everyone else out of an address.
+const MAX_GUESSES_PER_ADDRESS_PER_HOUR = 20;
 /** What a clock is called in events and email, by the column it writes to. */
 const SLA_TARGET_NAMES: Record<string, 'response' | 'resolution' | 'reply'> = {
   respond: 'response',
@@ -201,15 +218,25 @@ export function createHelpdesk(input: HelpdeskConfig) {
     identity: Omit<IdentityInput, 'verified'>,
     provenName?: string
   ): Promise<Contact> {
-    // Whoever holds this contact's visitor token only typed an address; now
+    // Whoever holds an unconfirmed visitor token only typed an address; now
     // that the address is proven, the token must not inherit what it unlocks.
-    await store.removeIdentities(contact.id, 'visitor');
+    await store.removeUnconfirmedVisitors(contact.id);
     const owner = await store.findContactByIdentity(
       identity.channel,
       identity.externalId,
       { verifiedOnly: true }
     );
     if (owner?.id === contact.id) return contact;
+    // Confirmed by a code while a host's user holds the address: the words are
+    // proven, but the two stay apart, or the code would open that user's.
+    if (
+      owner &&
+      (await store.listIdentities(contact.id)).some(
+        i => i.channel === 'visitor' && i.verified
+      )
+    ) {
+      return contact;
+    }
     if (await store.hasUnverifiedMessages(contact.id)) {
       return (
         owner ??
@@ -263,15 +290,25 @@ export function createHelpdesk(input: HelpdeskConfig) {
       const companies = await store.companiesByExternalOrgIds(
         identity.orgs.map(o => o.id)
       );
-      return { identity, contact, companies };
+      return { identity, contact, companies, visitor: null };
     }
-    const token = request.headers.get('x-helpdesk-visitor');
-    const contact =
-      token && VISITOR_TOKEN.test(token)
-        ? await store.findVisitor(hashToken(token), VISITOR_IDLE_DAYS)
-        : null;
-    if (contact) await store.markContactSeen(contact.id);
-    return { identity: null, contact, companies: [] };
+    const header = request.headers.get('x-helpdesk-visitor');
+    const token =
+      header && VISITOR_TOKEN.test(header) ? hashToken(header) : null;
+    const found = token
+      ? await store.findVisitor(token, VISITOR_IDLE_DAYS)
+      : null;
+    if (!token || !found) {
+      return { identity: null, contact: null, companies: [], visitor: null };
+    }
+    const { contact, confirmed } = found;
+    await store.markContactSeen(contact.id);
+    return {
+      identity: null,
+      contact,
+      companies: [],
+      visitor: { token, confirmed },
+    };
   }
 
   function identityFromToken(request: Request) {
@@ -296,7 +333,11 @@ export function createHelpdesk(input: HelpdeskConfig) {
     const { contact } = customer;
     if (!contact) return false;
     if (conversation.contactId === contact.id) return true;
-    return store.isParticipant(conversation.id, contact.id);
+    return (
+      (await store.isParticipant(conversation.id, contact.id)) &&
+      (!customer.visitor?.confirmed ||
+        (await store.isOpenToCode(conversation.id)))
+    );
   }
 
   async function requireVisible(customer: Customer, id: string) {
@@ -577,7 +618,11 @@ export function createHelpdesk(input: HelpdeskConfig) {
           externalId: normalizeEmail(data.email),
           verified: false,
         });
-        customer = { ...customer, contact };
+        customer = {
+          ...customer,
+          contact,
+          visitor: { token: hashToken(visitorToken), confirmed: false },
+        };
       }
     }
 
@@ -645,12 +690,175 @@ export function createHelpdesk(input: HelpdeskConfig) {
       {
         body: data.body,
         contactId: contact.id,
-        // A host user's words are theirs only if the host proved their address.
-        verified: Boolean(customer.identity?.user.emailVerified),
+        verified: provenAuthor(customer),
       }
     );
-    await afterNewConversation(created, customer.identity ? 'host' : 'other');
+    const { visitor } = customer;
+    const unconfirmed = Boolean(
+      inbox.verifyEmail && visitor && !visitor.confirmed
+    );
+    await afterNewConversation(created, customer.identity ? 'host' : 'other', {
+      receipt: !unconfirmed,
+    });
+    if (
+      unconfirmed &&
+      visitor &&
+      contact.email &&
+      !(await store.wasHit(codeSent(visitor, contact.email)))
+    ) {
+      // Over budget, the widget offers to send one later; the message is in.
+      await requestCode(visitor, contact, contact.email);
+    }
     return { conversation: created.conversation, visitorToken };
+  }
+
+  /** A host user's words are theirs only if the host proved their address, a visitor's only once a code did. */
+  const provenAuthor = ({ identity, visitor }: Customer) =>
+    Boolean(identity?.user.emailVerified || visitor?.confirmed);
+
+  // Confirming an address -------------------------------------------------------
+
+  const codeSent = (visitor: Visitor, email: string) =>
+    `code-sent:${visitor.token}:${email}`;
+
+  /**
+   * Six digits for one browser, one address and ten minutes. Nothing is
+   * stored: whoever has the secret can work the code out again to check it.
+   */
+  function codeFor(
+    secret: string,
+    token: string,
+    email: string,
+    window: number
+  ) {
+    const digest = createHmac('sha256', secret)
+      .update(`code:${token}:${window}:${email}`)
+      .digest();
+    return String(digest.readUIntBE(0, 6) % 1_000_000).padStart(6, '0');
+  }
+
+  const codeWindow = () => Math.floor(clock().getTime() / CODE_WINDOW_MS);
+  const codeSecret = () => ownSecret('email-code-secret');
+
+  /** The visitor behind a request about their address, on an inbox that asks for one to be confirmed. */
+  async function requireVisitor(request: Request, inbox: string) {
+    if (
+      !Object.hasOwn(config.inboxes, inbox) ||
+      !config.inboxes[inbox]?.verifyEmail
+    ) {
+      throw new HelpdeskError(404, 'Not found');
+    }
+    const { contact, visitor } = await resolveCustomer(request, {
+      create: false,
+    });
+    if (!contact || !visitor) throw new HelpdeskError(401, 'Unauthenticated');
+    return { contact, visitor };
+  }
+
+  /**
+   * Queues a code for `email`; false, with nothing changed, once a budget is
+   * spent. Anyone can type a stranger's address, so the budgets keep this from
+   * flooding a mailbox. Whether the address is blocked shows only when the job
+   * runs, so the caller cannot tell.
+   */
+  async function requestCode(
+    visitor: Visitor,
+    contact: Contact,
+    email: string
+  ) {
+    // Every tag after a plus lands in the same mailbox.
+    const mailbox = email.replace(/\+[^@]*@/, '@');
+    for (const [key, max] of [
+      [`codes:contact:${contact.id}`, MAX_CODES_PER_CONTACT_PER_HOUR],
+      [`codes:address:${mailbox}`, MAX_CODES_PER_ADDRESS_PER_HOUR],
+      ['codes', MAX_CODES_PER_HOUR],
+    ] as const) {
+      if ((await store.hitRateLimit(key)) > max) return false;
+    }
+    // Until a code confirms one, the address is only what they typed, so a
+    // corrected one counts at once. A blocked contact keeps the one it was
+    // blocked with.
+    if (!visitor.confirmed && email !== contact.email && !contact.blocked) {
+      await store.replaceTypedEmail(contact.id, email);
+    }
+    await store.hitRateLimit(codeSent(visitor, email));
+    await store.enqueueJob('send-code', { visitor: visitor.token, email });
+    return true;
+  }
+
+  /** Sends a code to `email`, or to the address on file; a confirmed address stays until the new one is. */
+  async function sendCode(request: Request, inbox: string, email?: string) {
+    const { contact, visitor } = await requireVisitor(request, inbox);
+    const address = email ? normalizeEmail(email) : contact.email;
+    if (!address) throw new HelpdeskError(400, 'Email required');
+    await limitAnonymous(request);
+    if (!(await requestCode(visitor, contact, address))) {
+      throw new HelpdeskError(429, 'Too many requests');
+    }
+  }
+
+  async function confirmCode(
+    request: Request,
+    inbox: string,
+    code: string,
+    email?: string
+  ) {
+    const { contact, visitor } = await requireVisitor(request, inbox);
+    const address = email ? normalizeEmail(email) : contact.email;
+    if (!address) throw new HelpdeskError(400, 'Email required');
+    for (const [key, max] of [
+      [`guesses:contact:${contact.id}`, MAX_GUESSES_PER_CONTACT_PER_HOUR],
+      [`guesses:address:${address}`, MAX_GUESSES_PER_ADDRESS_PER_HOUR],
+    ] as const) {
+      if ((await store.hitRateLimit(key)) > max) {
+        throw new HelpdeskError(429, 'Too many attempts');
+      }
+    }
+    // Without this, a code could be guessed for an address nothing was sent to.
+    if (!(await store.wasHit(codeSent(visitor, address)))) {
+      throw new HelpdeskError(410, 'Code expired');
+    }
+    const secret = await codeSecret();
+    const now = codeWindow();
+    const age = Array.from({ length: CODE_MEMORY }, (_, i) =>
+      timingSafeEqual(
+        Buffer.from(codeFor(secret, visitor.token, address, now - i)),
+        Buffer.from(code)
+      )
+    ).indexOf(true);
+    if (age < 0 || contact.blocked || (await store.isEmailBlocked(address))) {
+      throw new HelpdeskError(400, 'Wrong code');
+    }
+    // The window it was sent in and the next one, so ten minutes at least.
+    if (age > 1) throw new HelpdeskError(410, 'Code expired');
+    const waiting = visitor.confirmed ? [] : await withoutReceipt(contact.id);
+    if (!(await store.confirmVisitor(contact.id, visitor.token, address))) {
+      throw new HelpdeskError(401, 'Unauthenticated');
+    }
+    for (const conversation of waiting) await queueReceipt(conversation);
+  }
+
+  /** What an unconfirmed visitor opened and nobody has answered: its receipt waited for the confirmation. */
+  async function withoutReceipt(contactId: string) {
+    const conversations = await Promise.all(
+      (await store.contactConversationIds(contactId)).map(store.getConversation)
+    );
+    return conversations.filter(
+      (c): c is Conversation =>
+        c !== null &&
+        c.channel !== 'agent' &&
+        c.status !== 'resolved' &&
+        !c.firstRespondedAt &&
+        Boolean(config.inboxes[c.inbox]?.verifyEmail)
+    );
+  }
+
+  /** The name agents see; the visitor's own to change. */
+  async function renameVisitor(request: Request, inbox: string, name: string) {
+    const { contact } = await requireVisitor(request, inbox);
+    await refuseBlocked(contact);
+    await limitAnonymous(request);
+    await store.updateContact(contact.id, { name: name || null });
   }
 
   /** Anonymous writes share one hourly budget per address. */
@@ -716,8 +924,7 @@ export function createHelpdesk(input: HelpdeskConfig) {
         authorType: 'contact',
         contactId: customer.contact.id,
         body,
-        // A host user's words are theirs only if the host proved their address.
-        verified: Boolean(customer.identity?.user.emailVerified),
+        verified: provenAuthor(customer),
       },
       files
     );
@@ -766,7 +973,8 @@ export function createHelpdesk(input: HelpdeskConfig) {
    */
   async function afterNewConversation(
     { conversation, message }: { conversation: Conversation; message: Message },
-    origin: 'host' | 'other'
+    origin: 'host' | 'other',
+    { receipt = true }: { receipt?: boolean } = {}
   ) {
     // Opened by an agent: nobody on the team needs telling, and the customer gets the message itself.
     if (message.authorType === 'agent') {
@@ -790,8 +998,21 @@ export function createHelpdesk(input: HelpdeskConfig) {
         conversationId: conversation.id,
       });
     }
-    // A receipt goes to whatever address the form was given; the cap keeps a
-    // flood of forms from making us a mail cannon.
+    if (receipt) await queueReceipt(conversation);
+    if (
+      config.ai &&
+      (await store.hitRateLimit(`triages:${origin}`)) <= MAX_TRIAGES_PER_HOUR
+    ) {
+      await store.enqueueJob('ai-triage', { conversationId: conversation.id });
+    }
+    await emit(config, { kind: 'conversation.created', conversation, message });
+  }
+
+  /**
+   * A receipt goes to whatever address the form was given; the cap keeps a
+   * flood of forms from making us a mail cannon.
+   */
+  async function queueReceipt(conversation: Conversation) {
     if (
       config.inboxes[conversation.inbox]?.receipt &&
       (await store.hitRateLimit('receipts')) <= MAX_RECEIPTS_PER_HOUR
@@ -800,13 +1021,6 @@ export function createHelpdesk(input: HelpdeskConfig) {
         conversationId: conversation.id,
       });
     }
-    if (
-      config.ai &&
-      (await store.hitRateLimit(`triages:${origin}`)) <= MAX_TRIAGES_PER_HOUR
-    ) {
-      await store.enqueueJob('ai-triage', { conversationId: conversation.id });
-    }
-    await emit(config, { kind: 'conversation.created', conversation, message });
   }
 
   async function addAgentMessage(
@@ -1111,6 +1325,33 @@ export function createHelpdesk(input: HelpdeskConfig) {
         ratingLinks: await ratingLinks(conversation),
       });
       await recordEmails(conversation, 'customer-reply', [contact.email]);
+    },
+
+    /**
+     * The code is worked out here, so its ten minutes start when it leaves, and
+     * it never lies in the job table. Dropped when nobody waits for it any more.
+     */
+    async 'send-code'(payload) {
+      const token = String(payload.visitor);
+      const email = String(payload.email);
+      const found = await store.findVisitor(token, VISITOR_IDLE_DAYS);
+      if (!found) return;
+      const { contact, confirmed } = found;
+      if (
+        // Confirmed meanwhile, or the address was corrected before this ran.
+        confirmed === (contact.email === email) ||
+        contact.blocked ||
+        !(await store.wasHit(codeSent({ token, confirmed }, email))) ||
+        (await store.isEmailBlocked(email))
+      ) {
+        return;
+      }
+      await sendEmail({
+        kind: 'customer-code',
+        to: email,
+        locale: toLocale(contact.locale),
+        code: codeFor(await codeSecret(), token, email, codeWindow()),
+      });
     },
 
     async 'send-receipt'(payload) {
@@ -2536,6 +2777,15 @@ export function createHelpdesk(input: HelpdeskConfig) {
     refreshTeamClosed,
     setTeamClosed,
     formToken,
+    codePending: async ({ contact, visitor }: Customer) =>
+      Boolean(
+        visitor &&
+          contact?.email &&
+          (await store.wasHit(codeSent(visitor, contact.email)))
+      ),
+    sendCode,
+    confirmCode,
+    renameVisitor,
     canReadAudit,
     allowedSuggestion,
     draftReply,

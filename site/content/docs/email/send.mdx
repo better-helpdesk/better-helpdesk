@@ -7,7 +7,7 @@ Better Helpdesk sends no mail of its own. It hands every outgoing message to an 
 
 ## Write the adapter
 
-The adapter receives a `HelpdeskEmail`, one of five kinds, and turns it into a call to your mailer. This one sends plain text over SMTP with Nodemailer:
+The adapter receives a `HelpdeskEmail`, whose `kind` says what it is about, and turns it into a call to your mailer. This one sends plain text over SMTP with Nodemailer:
 
 ```ts title="lib/helpdesk-email.ts"
 import type { HelpdeskEmail } from 'better-helpdesk';
@@ -32,6 +32,11 @@ function render(message: HelpdeskEmail) {
         replyTo: message.replyTo,
         inReplyTo: message.inReplyTo,
         references: message.inReplyTo,
+      };
+    case 'customer-code':
+      return {
+        subject: `${message.code} is your code`,
+        text: `Enter ${message.code} in the chat to confirm your address. It works for ten minutes.\n\nIf you did not write to us, ignore this email, and never give the code to anyone.`,
       };
     case 'customer-receipt':
       return {
@@ -88,7 +93,7 @@ Every email is queued as a job and sent when the jobs run. Until something runs 
 
 ## Which kind goes where
 
-`customer-reply` and `customer-receipt` go to the customer. A reply goes out two minutes after the agent sends it, and not at all if the customer has read it in the widget by then; a receipt goes out only from an inbox with `receipt: true`. `agent-new`, `agent-reminder` and `agent-mention` go to agents. [Email messages](/docs/email/messages) says when each kind is sent and lists its fields.
+`customer-reply`, `customer-receipt` and `customer-code` go to the customer. A reply goes out two minutes after the agent sends it, and not at all if the customer has read it in the widget by then; a receipt goes out only from an inbox with `receipt: true`, and a code only from one with [`verifyEmail: true`](/docs/inbox/setup#let-visitors-confirm-their-address). `agent-new`, `agent-reminder` and `agent-mention` go to agents. [Email messages](/docs/email/messages) says when each kind is sent and lists its fields.
 
 An `agent-new` or `agent-reminder` goes to every agent who has opened the agent UI in the last 30 days, or only to the assignee when the conversation is assigned to one of them. A mention goes to every agent picked, however long ago they last opened it, as long as they have not been removed; [Remove someone from the team](/docs/inbox/team) covers removal. Agent emails always carry `locale: 'en'`; customer emails carry the customer's locale, `en`, `de`, `fr` or `it`, so a template can pick its language from it.
 

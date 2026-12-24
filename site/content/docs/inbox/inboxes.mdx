@@ -71,7 +71,12 @@ inboxes: {
     receipt: {
       type: 'boolean',
       default: 'false',
-      description: <>Send a <a href="/docs/email/messages#customer-receipt"><code>customer-receipt</code></a> when a conversation opens here, for inboxes whose people are not signed in.</>,
+      description: <>Send a <a href="/docs/email/messages#customer-receipt"><code>customer-receipt</code></a> when a conversation opens here, for inboxes whose people are not signed in. With <code>verifyEmail</code>, a visitor's receipt waits until they have confirmed their address.</>,
+    },
+    verifyEmail: {
+      type: 'boolean',
+      default: 'false',
+      description: <>Visitors confirm their address in the widget with a code sent to it, which then opens their conversations in every browser that confirms the same address. Signed-in customers never see any of it. Needs <code>public</code> and the <code>email</code> adapter; <code>buildHelpdesk</code> throws without them. See <a href="/docs/inbox/setup#let-visitors-confirm-their-address">Let visitors confirm their address</a>.</>,
     },
     uploads: {
       type: 'boolean',

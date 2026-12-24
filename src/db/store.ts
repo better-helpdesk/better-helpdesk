@@ -176,6 +176,15 @@ const notBlocked = notInSelect(
   eq('blocked', true)
 );
 
+/**
+ * Someone else's conversation a code may still open: neither a signed-in
+ * customer's nor shared with a company, which only the host's sign-in opens.
+ */
+const openToCode = and(
+  eq('sharedWithCompany', false),
+  notInSelect('contactId', 'identity', 'contactId', eq('channel', 'host'))
+);
+
 const TAGS = {
   conversation: ['conversation_tag', 'conversationId'],
   contact: ['contact_tag', 'contactId'],
@@ -211,6 +220,12 @@ for (const [model, table] of Object.entries(helpdeskModel)) {
     ]);
   }
 }
+
+/** Keys built from an address can outgrow the column; their hash cannot. */
+const rateKey = (name: string) =>
+  name.length <= 200
+    ? name
+    : `sha256:${createHash('sha256').update(name).digest('hex')}`;
 
 function latest<T extends Date | null>(a: T, b: Date | null): T {
   return (b && (!a || b > a) ? b : a) as T;
@@ -536,7 +551,8 @@ export function createStore(
 
     /**
      * The contact behind a visitor token, if the token was used recently;
-     * each use keeps it alive for another `idleDays`.
+     * each use keeps it alive for another `idleDays`. `confirmed` says that
+     * this browser proved the contact's address with a code.
      */
     async findVisitor(tokenHash: string, idleDays: number) {
       const identity = await adapter.findOne<Row<'identity'>>('identity', {
@@ -553,7 +569,8 @@ export function createStore(
         and(eq('id', identity.id), lt('lastUsedAt', ago(HOUR))),
         { lastUsedAt: clock() }
       );
-      return get('contact', identity.contactId);
+      const contact = await get('contact', identity.contactId);
+      return contact && { contact, confirmed: identity.verified };
     },
 
     /** The widget polls; one write every few minutes is enough for "last seen". */
@@ -715,20 +732,42 @@ export function createStore(
       });
     },
 
-    async removeIdentities(contactId: string, channel: IdentityChannel) {
+    /** Drops the tokens of browsers that only typed the contact's address. */
+    async removeUnconfirmedVisitors(contactId: string) {
       await adapter.deleteMany(
         'identity',
-        and(eq('contactId', contactId), eq('channel', channel))
+        and(
+          eq('contactId', contactId),
+          eq('channel', 'visitor'),
+          eq('verified', false)
+        )
       );
+    },
+
+    /** Another address for a visitor who has proven none: one claim for another. */
+    async replaceTypedEmail(contactId: string, email: string) {
+      await adapter.transaction(async tx => {
+        await tx.deleteMany(
+          'identity',
+          and(eq('contactId', contactId), eq('channel', 'email'))
+        );
+        await tx.create('identity', {
+          contactId,
+          channel: 'email',
+          externalId: email,
+          verified: false,
+        });
+        await tx.updateMany('contact', eq('id', contactId), { email });
+      });
     },
 
     /**
      * Moves everything `sourceId` owns onto `targetId`, then deletes the source.
      * The target keeps its own fields and takes the source's where it has none.
      */
-    async mergeContacts(targetId: string, sourceId: string) {
+    async mergeContacts(targetId: string, sourceId: string, db = adapter) {
       if (targetId === sourceId) return;
-      await adapter.transaction(async tx => {
+      await db.transaction(async tx => {
         const locked = await tx.findMany<Row<'contact'>>('contact', {
           where: oneOf('id', [sourceId, targetId]),
           orderBy: [{ field: 'id' }],
@@ -779,13 +818,21 @@ export function createStore(
           }
         }
         // Identities move rather than copy: a copied verified row would collide
-        // with its own original and be skipped. No visitor token survives a
-        // merge on either side: it proves nothing about the merged person.
+        // with its own original and be skipped. A visitor token proves nothing
+        // about the merged person, unless a code confirmed the one address both
+        // sides go by; beside a host identity it would be a way around the
+        // host's sign-in.
+        const both = oneOf('contactId', [sourceId, targetId]);
+        const sameProof =
+          source?.email &&
+          source.email === target?.email &&
+          (await tx.count('identity', and(both, eq('channel', 'host')))) === 0;
         await tx.deleteMany(
           'identity',
           and(
-            oneOf('contactId', [sourceId, targetId]),
-            eq('channel', 'visitor')
+            both,
+            eq('channel', 'visitor'),
+            sameProof && eq('verified', false)
           )
         );
         const held = await tx.findMany<Row<'identity'>>('identity', {
@@ -836,6 +883,115 @@ export function createStore(
             );
           }
         }
+      });
+    },
+
+    /**
+     * The browser holding `tokenHash` proved `email` with a code: it becomes the
+     * contact's address and what the browser wrote before counts as verified.
+     * The contact joins one that proved the address earlier, but never one with
+     * a host identity: a code must not open what the host's sign-in guards.
+     * False when the token no longer opens the contact.
+     */
+    async confirmVisitor(contactId: string, tokenHash: string, email: string) {
+      // Read before the transaction: MySQL would show the rest of it the
+      // database as of this read, not as of the locks.
+      const proven = await adapter.findMany<Row<'identity'>>('identity', {
+        where: and(
+          eq('verified', true),
+          or(
+            and(eq('channel', 'email'), eq('externalId', email)),
+            and(
+              eq('channel', 'visitor'),
+              inSelect('contactId', 'contact', 'id', eq('email', email))
+            )
+          )
+        ),
+      });
+      const ids = [...new Set([contactId, ...proven.map(i => i.contactId)])];
+      return adapter.transaction(async tx => {
+        // Locked before the identities are read, so a sign-up that turns one of
+        // them into a host contact is either seen here or waits for this.
+        const contacts = await tx.findMany<Row<'contact'>>('contact', {
+          where: oneOf('id', ids),
+          orderBy: [{ field: 'id' }],
+          forUpdate: true,
+        });
+        const held = await tx.findMany<Row<'identity'>>('identity', {
+          where: oneOf('contactId', ids),
+          forUpdate: true,
+        });
+        /** The identity named, or without an id any verified one of the channel. */
+        const has = (
+          id: string,
+          channel: IdentityChannel,
+          externalId?: string
+        ) =>
+          held.find(
+            i =>
+              i.contactId === id &&
+              i.channel === channel &&
+              (externalId === undefined
+                ? i.verified
+                : i.externalId === externalId)
+          );
+        const signedIn = (id: string) =>
+          held.some(i => i.contactId === id && i.channel === 'host');
+        const contact = contacts.find(c => c.id === contactId);
+        const token = has(contactId, 'visitor', tokenHash);
+        if (!contact || !token || signedIn(contactId)) return false;
+
+        if (!token.verified) {
+          await tx.updateMany('identity', eq('id', token.id), {
+            verified: true,
+          });
+          await tx.updateMany('message', eq('contactId', contactId), {
+            verified: true,
+          });
+        }
+        if (contact.email !== email) {
+          // Whoever holds the old mailbox later must not find this contact by
+          // it, and another browser that proved the old address not the new one.
+          await tx.deleteMany(
+            'identity',
+            and(
+              eq('contactId', contactId),
+              or(
+                and(eq('channel', 'email'), eq('externalId', contact.email)),
+                and(eq('channel', 'visitor'), ne('id', token.id))
+              )
+            )
+          );
+          await tx.updateMany('contact', eq('id', contactId), { email });
+        }
+        const owner = held.find(
+          i => i.channel === 'email' && i.externalId === email && i.verified
+        );
+        const own = has(contactId, 'email', email);
+        // One contact at a time holds an address as verified.
+        const verified = !owner || owner.contactId === contactId;
+        if (!own) {
+          await tx.create('identity', {
+            contactId,
+            channel: 'email',
+            externalId: email,
+            verified,
+          });
+        } else if (verified && !own.verified) {
+          await tx.updateMany('identity', eq('id', own.id), { verified });
+        }
+
+        const target = contacts
+          .filter(
+            c =>
+              c.id !== contactId &&
+              c.email === email &&
+              (has(c.id, 'email', email)?.verified || has(c.id, 'visitor')) &&
+              !signedIn(c.id)
+          )
+          .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())[0];
+        if (target) await store.mergeContacts(target.id, contactId, tx);
+        return true;
       });
     },
 
@@ -1304,6 +1460,16 @@ export function createStore(
       });
     },
 
+    /** Whether `openToCode` lets a visitor known by a code see it as a participant. */
+    async isOpenToCode(conversationId: string) {
+      return (
+        (await adapter.count(
+          'conversation',
+          and(eq('id', conversationId), openToCode)
+        )) > 0
+      );
+    },
+
     async isParticipant(conversationId: string, contactId: string) {
       return (
         (await adapter.count(
@@ -1378,7 +1544,9 @@ export function createStore(
     /** Conversations a customer may see: their own, ones they were added to, ones shared with their companies. */
     async listCustomerConversations(
       contactId: string | null,
-      companyIds: string[]
+      companyIds: string[],
+      /** The contact is known by a code sent to its address; see `openToCode`. */
+      { byCode = false } = {}
     ) {
       if (!contactId && companyIds.length === 0) return [];
       return withTags(
@@ -1387,11 +1555,14 @@ export function createStore(
           where: or(
             contactId && eq('contactId', contactId),
             contactId &&
-              inSelect(
-                'id',
-                'participant',
-                'conversationId',
-                eq('contactId', contactId)
+              and(
+                inSelect(
+                  'id',
+                  'participant',
+                  'conversationId',
+                  eq('contactId', contactId)
+                ),
+                byCode && openToCode
               ),
             companyIds.length > 0 &&
               and(eq('sharedWithCompany', true), oneOf('companyId', companyIds))
@@ -2434,13 +2605,19 @@ export function createStore(
       });
     },
 
+    /** Whether `name` was hit in this hour or the one before. */
+    async wasHit(name: string) {
+      return (
+        (await adapter.count(
+          'rate_limit',
+          and(eq('key', rateKey(name)), gte('windowStart', ago(2 * HOUR)))
+        )) > 0
+      );
+    },
+
     /** Counts one hit; returns the total in the current hour for `key`. */
     async hitRateLimit(name: string): Promise<number> {
-      // Keys built from an address can outgrow the column; their hash cannot.
-      const key =
-        name.length <= 200
-          ? name
-          : `sha256:${createHash('sha256').update(name).digest('hex')}`;
+      const key = rateKey(name);
       const windowStart = new Date(Math.floor(Date.now() / HOUR) * HOUR);
       const window = and(eq('key', key), eq('windowStart', windowStart));
       for (;;) {

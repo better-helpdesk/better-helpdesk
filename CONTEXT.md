@@ -32,6 +32,10 @@ or "a coding agent", never "an agent".
   `verified`. A contact can have several.
 - A **visitor** is an anonymous widget user, known only through a `visitor`
   identity. A **customer** is anyone on the widget side, signed in or not.
+- A visitor **confirms** their address by entering a **code** sent to it, on
+  an inbox with `verifyEmail`. The `visitor` identity is then `verified`:
+  this browser proved the contact's address. It signs nobody in and never
+  opens a conversation of a contact with a `host` identity.
 
 ## Contact, company, participant
 
@@ -133,9 +137,10 @@ is on the deal; they are different ladders.
 
 ## Email
 
-- **Outbound** goes through the host's `email.send` adapter as one of six
+- **Outbound** goes through the host's `email.send` adapter as one of seven
   `HelpdeskEmail` kinds: `customer-reply`, `customer-receipt` (the
-  acknowledgement a visitor gets when the inbox has `receipt`), `agent-new`,
+  acknowledgement a visitor gets when the inbox has `receipt`),
+  `customer-code` (the code that confirms a visitor's address), `agent-new`,
   `agent-reminder`, `agent-mention` (to a teammate picked with `@` in an
   internal note) and `agent-sla` (a warning or breach notice).
 - **Inbound** arrives when a **relay** (any forwarder; `relays/` has a
