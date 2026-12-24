@@ -3557,13 +3557,84 @@ describe('confirming an address', () => {
     );
   });
 
-  it('changes the address from the card', async () => {
+  it('keeps the code field and what is in it after a wrong code, also for a code sent from the card', async () => {
+    await openThread({
+      'widget/session': {
+        ...known,
+        verify: { confirmed: false, pending: false },
+      },
+      'widget/code/': {},
+      'widget/code/confirm': 400,
+    });
+    click('Send a code');
+    await screen.findByLabelText('Six-digit code');
+    fill('Six-digit code', '123456');
+    click('Confirm');
+    await screen.findByText('That code is not right. Check it and try again.');
+    expect(
+      (screen.getByLabelText('Six-digit code') as HTMLInputElement).value
+    ).toBe('123456');
+    expect(screen.getByRole('button', { name: 'Confirm' })).toBeTruthy();
+    expect(
+      screen.getByText(
+        `We sent a code to ${EMAIL}. Enter it to confirm your address.`
+      )
+    ).toBeTruthy();
+  });
+
+  it('takes one answer at a time: nothing can be pressed again while a code is checked', async () => {
     const calls = await openThread({ 'widget/session': known });
+    const answer = vi.mocked(fetch).getMockImplementation();
+    let finish = () => {};
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      if (String(input).includes('widget/code'))
+        await new Promise<void>(done => {
+          finish = done;
+        });
+      return answer?.(input, init) as Promise<Response>;
+    });
+    const disabled = (name: string) =>
+      (screen.getByRole('button', { name }) as HTMLButtonElement).disabled;
+    fill('Six-digit code', '123456');
+    click('Confirm');
+    expect(disabled('Confirm')).toBe(true);
+    expect(disabled('Send again')).toBe(true);
+    await act(async () => finish());
+    await waitFor(() => expect(disabled('Confirm')).toBe(false));
+    expect(sentTo(calls, 'widget/code/confirm/')).toHaveLength(1);
+  });
+
+  it('follows the changes of whoever it has become once the address is confirmed', async () => {
+    const live = { ...known, realtime: true };
+    const routes: Record<string, unknown> = { 'widget/session': live };
+    const calls = await openThread(routes);
+    const streams = () =>
+      calls.filter(c => c.url.includes('widget/events')).length;
+    await waitFor(() => expect(streams()).toBe(1));
+    fill('Six-digit code', '123456');
+    routes['widget/session'] = { ...confirmed, realtime: true };
+    click('Confirm');
+    await screen.findByText(`Verified: ${EMAIL}`);
+    await waitFor(() => expect(streams()).toBe(2));
+  });
+
+  it('changes the address from the card', async () => {
+    const routes: Record<string, unknown> = { 'widget/session': known };
+    const calls = await openThread(routes);
+    expect(document.activeElement).not.toBe(
+      screen.getByLabelText('Six-digit code')
+    );
     click('Change address');
     expect(screen.queryByLabelText('Name (optional)')).toBeNull();
     fill('Work email', 'Carol@New.test');
+    routes['widget/session'] = { ...known, email: 'carol@new.test' };
     click('Send a code');
-    await screen.findByLabelText('Six-digit code');
+    await screen.findByText(
+      'We sent a code to carol@new.test. Enter it to confirm your address.'
+    );
+    expect(document.activeElement).toBe(
+      screen.getByLabelText('Six-digit code')
+    );
     expect(sentTo(calls, 'widget/code/')[0]?.body).toEqual({
       inbox: 'support',
       email: 'carol@new.test',
@@ -3571,8 +3642,28 @@ describe('confirming an address', () => {
     expect(sentTo(calls, 'widget/contact/')).toEqual([]);
   });
 
+  it('shows a new name as soon as it is saved', async () => {
+    const routes: Record<string, unknown> = { 'widget/session': confirmed };
+    const calls = await openThread(routes);
+    const loads = () =>
+      calls.filter(c => c.url.includes('widget/session')).length;
+    click('Your details');
+    fill('Name (optional)', 'Carol Ng');
+    routes['widget/session'] = { ...confirmed, name: 'Carol Ng' };
+    await act(async () => {});
+    const before = loads();
+    click('Save');
+    await waitFor(() => expect(loads()).toBe(before + 1));
+    await act(async () => {});
+    click('Your details');
+    expect(
+      (screen.getByLabelText('Name (optional)') as HTMLInputElement).value
+    ).toBe('Carol Ng');
+  });
+
   it('edits the name at once and asks for a code before a new address counts', async () => {
-    const calls = await openThread({ 'widget/session': confirmed });
+    const routes: Record<string, unknown> = { 'widget/session': confirmed };
+    const calls = await openThread(routes);
     expect(screen.queryByLabelText('Six-digit code')).toBeNull();
     click('Your details');
     fill('Name (optional)', 'Carol Ng');
@@ -3585,11 +3676,14 @@ describe('confirming an address', () => {
     expect(sentTo(calls, 'widget/contact/')).toMatchObject([
       { method: 'PATCH', body: { inbox: 'support', name: 'Carol Ng' } },
     ]);
-    fill('Six-digit code', '654321');
-    click('Confirm');
-    await waitFor(() =>
-      expect(screen.queryByLabelText('Six-digit code')).toBeNull()
+    expect(document.activeElement).toBe(
+      screen.getByLabelText('Six-digit code')
     );
+    fill('Six-digit code', '654321');
+    routes['widget/session'] = { ...confirmed, email: 'carol@new.test' };
+    click('Confirm');
+    await screen.findByText('Verified: carol@new.test');
+    expect(screen.queryByLabelText('Six-digit code')).toBeNull();
     expect(sentTo(calls, 'widget/code/confirm/')[0]?.body).toEqual({
       inbox: 'support',
       code: '654321',
@@ -3602,4 +3696,166 @@ describe('confirming an address', () => {
     expect(screen.queryByLabelText('Six-digit code')).toBeNull();
     expect(screen.queryByText(/^Verified/)).toBeNull();
   });
+});
+
+describe('a reply in progress', () => {
+  /** Opens the conversation; POSTs of a message wait for `release`. */
+  async function open() {
+    const calls: Call[] = [];
+    let release = () => {};
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: string, init?: RequestInit) => {
+        const url = String(input);
+        calls.push({
+          url,
+          method: init?.method ?? 'GET',
+          body: init?.body ? JSON.parse(String(init.body)) : undefined,
+        });
+        if (url.endsWith('/messages/'))
+          await new Promise<void>(done => {
+            release = done;
+          });
+        return new Response(
+          JSON.stringify(
+            url.includes('widget/session')
+              ? { ...session, conversations: [ownThread] }
+              : url.includes('widget/conversations/c1/')
+                ? posted['widget/conversations/c1/']
+                : {}
+          )
+        );
+      })
+    );
+    render(
+      <Widget
+        api="/api/support"
+        inbox="support"
+        locale="en"
+        errors={() => []}
+      />
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Open support' }));
+    await toThread();
+    return { calls, release: () => act(async () => release()) };
+  }
+  const toThread = async () => {
+    fireEvent.click(
+      await screen.findByRole('button', { name: /Export broken/ })
+    );
+    await screen.findByText('Broken');
+  };
+  const box = () => screen.getByRole('textbox', { name: 'Write a reply…' });
+  const write = (text: string) => {
+    box().innerHTML = text;
+    fireEvent.input(box());
+  };
+  const send = () =>
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+
+  it('keeps what was typed while the message before it was sending', async () => {
+    const { release } = await open();
+    write('First');
+    send();
+    write('First, and a second thought');
+    await release();
+    await waitFor(() =>
+      expect(
+        (screen.getByRole('button', { name: 'Send' }) as HTMLButtonElement)
+          .disabled
+      ).toBe(false)
+    );
+    expect(box().textContent).toBe('First, and a second thought');
+  });
+
+  it('is still there after Escape closed the panel', async () => {
+    await open();
+    write('Half a sentence');
+    fireEvent.keyDown(box(), { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Open support' }));
+    await toThread();
+    expect(box().textContent).toBe('Half a sentence');
+  });
+
+  it('is gone once sent, also when the panel closed before the answer came', async () => {
+    const { release } = await open();
+    write('All of it');
+    send();
+    fireEvent.keyDown(box(), { key: 'Escape' });
+    await release();
+    fireEvent.click(screen.getByRole('button', { name: 'Open support' }));
+    await toThread();
+    expect(box().textContent).toBe('');
+  });
+
+  it('counts an answer as seen only once the tab is looked at', async () => {
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+    onTestFinished(() => hidden.mockRestore());
+    const { calls } = await open();
+    const seen = () => calls.filter(c => c.url.endsWith('/seen/')).length;
+    expect(seen()).toBe(0);
+    hidden.mockReturnValue(false);
+    fireEvent(document, new Event('visibilitychange'));
+    await waitFor(() => expect(seen()).toBe(1));
+    fireEvent(document, new Event('visibilitychange'));
+    expect(seen()).toBe(1);
+  });
+});
+
+it('writes in as the visitor another tab has become since this one opened', async () => {
+  const token = 'v'.repeat(43);
+  onTestFinished(() => localStorage.clear());
+  const visitors: (string | undefined)[] = [];
+  const visitor = { ...session, identified: false, orgs: [] };
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: string, init?: RequestInit) => {
+      const url = String(input);
+      if (init?.method === 'POST' && url.endsWith('widget/conversations/'))
+        visitors.push(
+          (init.headers as Record<string, string>)['x-helpdesk-visitor']
+        );
+      return new Response(
+        JSON.stringify(
+          url.includes('widget/session')
+            ? visitor
+            : url.includes('widget/form')
+              ? { token: 'form', minSeconds: 0 }
+              : url.endsWith('widget/conversations/')
+                ? {
+                    ...posted['widget/conversations/'],
+                    ...(visitors.at(-1) ? {} : { visitorToken: token }),
+                  }
+                : posted['widget/conversations/c1/']
+        )
+      );
+    })
+  );
+  const tabs = [0, 1].map(() =>
+    render(
+      <Widget
+        api="/api/support"
+        inbox="support"
+        locale="en"
+        types={['lead']}
+        errors={() => []}
+      />
+    )
+  );
+  for (const { container } of tabs) {
+    const tab = within(container);
+    fireEvent.click(tab.getByRole('button', { name: 'Open support' }));
+    fireEvent.change(await tab.findByLabelText('Work email'), {
+      target: { value: 'ada@example.test' },
+    });
+    const message = tab.getByRole('textbox', {
+      name: 'What can we help you with?',
+    });
+    message.innerHTML = 'Pricing?';
+    fireEvent.input(message);
+    fireEvent.click(tab.getByRole('button', { name: 'Send message' }));
+    await tab.findByText('Broken');
+  }
+  expect(visitors).toEqual([undefined, token]);
 });

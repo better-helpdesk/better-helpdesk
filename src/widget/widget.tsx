@@ -473,25 +473,25 @@ function openingPromise(
 export function Widget(props: WidgetProps) {
   const { locale, inbox, onEvent } = props;
   const t = useMemo(() => translator(locale), [locale]);
-  const token = useRef(
-    storage('local')?.getItem(visitorKey(props.api)) ??
-      storage('local')?.getItem(VISITOR_KEY) ??
-      null
-  );
+  const token = useRef<string | null>(null);
   const identityToken = useRef(props.identityToken);
   const subject = tokenSubject(props.identityToken);
   identityToken.current = props.identityToken;
   const api = useMemo(
     () =>
-      createApi(
-        props.api,
-        (): Record<string, string> => ({
-          ...(token.current ? { 'x-helpdesk-visitor': token.current } : {}),
+      createApi(props.api, (): Record<string, string> => {
+        // Read each time: another tab or widget may have written in since.
+        const visitor =
+          storage('local')?.getItem(visitorKey(props.api)) ??
+          storage('local')?.getItem(VISITOR_KEY) ??
+          token.current;
+        return {
+          ...(visitor ? { 'x-helpdesk-visitor': visitor } : {}),
           ...(identityToken.current
             ? { 'x-helpdesk-identity': identityToken.current }
             : {}),
-        })
-      ),
+        };
+      }),
     [props.api]
   );
   const inline = Boolean(props.inline);
@@ -559,12 +559,27 @@ export function Widget(props: WidgetProps) {
       v.name === 'thread' && v.id !== linked ? { name: 'list' } : v
     );
   }, [subject, linked]);
+  // What was written and not sent, by reader and conversation: closing the
+  // panel or going back to the list must not lose it.
+  const [drafts] = useState(() => new Map<string, string>());
   const launcher = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const data = session.data;
   const unread = data?.conversations.filter(c => c.unread).length ?? 0;
   const { refresh } = session;
   const refreshSession = useCallback(() => void refresh(), [refresh]);
+  const keepToken = (value: string) => {
+    token.current = value;
+    storage('local')?.setItem(visitorKey(props.api), value);
+  };
+  const onCreated: ComponentProps<typeof NewMessage>['onCreated'] = (
+    id,
+    detail
+  ) => {
+    onEvent?.({ name: 'helpdesk:message-sent', detail });
+    refreshSession();
+    setView({ name: 'thread', id });
+  };
 
   const offered = (props.types ?? data?.types ?? []).filter(type =>
     data ? data.types.includes(type) : true
@@ -958,15 +973,8 @@ export function Widget(props: WidgetProps) {
               api={api}
               t={t}
               session={data}
-              onToken={value => {
-                token.current = value;
-                storage('local')?.setItem(visitorKey(props.api), value);
-              }}
-              onCreated={(id, detail) => {
-                onEvent?.({ name: 'helpdesk:message-sent', detail });
-                refreshSession();
-                setView({ name: 'thread', id });
-              }}
+              onToken={keepToken}
+              onCreated={onCreated}
             />
           )}
           {data && formType && (
@@ -980,15 +988,8 @@ export function Widget(props: WidgetProps) {
               api={api}
               t={t}
               session={data}
-              onToken={value => {
-                token.current = value;
-                storage('local')?.setItem(visitorKey(props.api), value);
-              }}
-              onCreated={(id, detail) => {
-                onEvent?.({ name: 'helpdesk:message-sent', detail });
-                refreshSession();
-                setView({ name: 'thread', id });
-              }}
+              onToken={keepToken}
+              onCreated={onCreated}
             />
           )}
           {view.name === 'list' && data?.conversations.length === 0 && (
@@ -1077,6 +1078,8 @@ export function Widget(props: WidgetProps) {
               t={t}
               locale={locale}
               id={view.id}
+              drafts={drafts}
+              draftKey={`${subject}:${view.id}`}
               onLoaded={setLoaded}
               agentUrl={data?.agent?.url}
               query={view.query}
@@ -2498,6 +2501,8 @@ function Thread({
   t,
   locale,
   id,
+  drafts,
+  draftKey,
   onLoaded,
   agentUrl,
   query,
@@ -2520,6 +2525,8 @@ function Thread({
   t: Translate;
   locale: Locale;
   id: string;
+  drafts: Map<string, string>;
+  draftKey: string;
   onLoaded: (conversation: Summary | null) => void;
   /** The inbox's conversations, when an agent is looking. */
   agentUrl: string | undefined;
@@ -2573,7 +2580,8 @@ function Thread({
     const timer = setTimeout(() => void refresh(), 7000);
     return () => clearTimeout(timer);
   }, [loaded, refresh]);
-  const [reply, setReply] = useState('');
+  const [reply, setReply] = useState(() => drafts.get(draftKey) ?? '');
+  useEffect(() => void drafts.set(draftKey, reply), [drafts, draftKey, reply]);
   // Each keystroke would be a request; one every few seconds keeps the agents' line lit.
   const lastTyping = useRef(0);
   const write = (next: string) => {
@@ -2599,10 +2607,19 @@ function Thread({
   useEffect(() => {
     if (count === 0) return;
     end.current?.scrollIntoView({ block: 'end' });
-    void api(`widget/conversations/${id}/seen`, { body: {} }).then(
-      onSeen,
-      () => {}
-    );
+    // The stream delivers to a hidden tab too, and a reply marked seen there
+    // would never be emailed.
+    const seen = () => {
+      if (document.hidden) return;
+      document.removeEventListener('visibilitychange', seen);
+      void api(`widget/conversations/${id}/seen`, { body: {} }).then(
+        onSeen,
+        () => {}
+      );
+    };
+    document.addEventListener('visibilitychange', seen);
+    seen();
+    return () => document.removeEventListener('visibilitychange', seen);
   }, [count, id, api, onSeen]);
 
   const find = findPattern(query ?? '');
@@ -2644,7 +2661,10 @@ function Thread({
           }),
         },
       });
-      setReply('');
+      // Only what was sent: the customer may have gone on writing, or left,
+      // when a state update would be lost.
+      if (drafts.get(draftKey) === reply) drafts.delete(draftKey);
+      setReply(current => (current === reply ? '' : current));
       files.unstage(files.staged);
       await thread.refresh();
     } catch {
@@ -3243,10 +3263,12 @@ function CodeForm({
   onChange: () => void;
 }) {
   const [code, setCode] = useState('');
+  // A code went out from here; a wrong guess does not take it back.
+  const [out, setOut] = useState(false);
   const [sent, setSent] = useState(false);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState('');
-  const waiting = pending || sent;
+  const waiting = pending || out;
   const run = async (
     work: () => Promise<unknown>,
     done: () => void,
@@ -3267,7 +3289,10 @@ function CodeForm({
   const send = () =>
     run(
       () => api('widget/code', { body: { inbox, email } }),
-      () => setSent(true),
+      () => {
+        setOut(true);
+        setSent(true);
+      },
       sendError
     );
   const confirm = () =>
