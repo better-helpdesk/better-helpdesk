@@ -3700,7 +3700,7 @@ describe('confirming an address', () => {
 
 describe('a reply in progress', () => {
   /** Opens the conversation; POSTs of a message wait for `release`. */
-  async function open() {
+  async function open(person = { email: 'ada@example.test' }) {
     const calls: Call[] = [];
     let release = () => {};
     vi.stubGlobal(
@@ -3719,7 +3719,7 @@ describe('a reply in progress', () => {
         return new Response(
           JSON.stringify(
             url.includes('widget/session')
-              ? { ...session, conversations: [ownThread] }
+              ? { ...session, ...person, conversations: [ownThread] }
               : url.includes('widget/conversations/c1/')
                 ? posted['widget/conversations/c1/']
                 : {}
@@ -3787,6 +3787,29 @@ describe('a reply in progress', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Open support' }));
     await toThread();
     expect(box().textContent).toBe('');
+  });
+
+  it('is not offered again when the conversation is opened before the answer came', async () => {
+    const { release } = await open();
+    write('All of it');
+    send();
+    fireEvent.keyDown(box(), { key: 'Escape' });
+    fireEvent.click(screen.getByRole('button', { name: 'Open support' }));
+    await toThread();
+    expect(box().textContent).toBe('');
+    await release();
+    expect(box().textContent).toBe('');
+  });
+
+  it('is not shown to the next person who signs in on the same page', async () => {
+    const person = { email: 'ada@example.test' };
+    await open(person);
+    write('Between us');
+    fireEvent.keyDown(box(), { key: 'Escape' });
+    person.email = 'ben@example.test';
+    fireEvent.click(screen.getByRole('button', { name: 'Open support' }));
+    await toThread();
+    await waitFor(() => expect(box().textContent).toBe(''));
   });
 
   it('counts an answer as seen only once the tab is looked at', async () => {

@@ -746,7 +746,7 @@ function usePanesTop() {
 /** The most conversations the server changes in one bulk request. */
 const BULK_LIMIT = 100;
 
-/** Applies one change to every selected conversation, all or none. */
+/** Applies one change to every selected conversation, all or none; a text reaches those it can. */
 function BulkBar({
   rows,
   tags,
@@ -762,7 +762,9 @@ function BulkBar({
   const [error, setError] = useState<string | null>(null);
   const [tag, setTag] = useState('');
   const [writing, setWriting] = useState<'reply' | 'note' | null>(null);
-  const [text, setText] = useState('');
+  // Apart, so an unsent note never turns up in a reply to the customer.
+  const [drafts, setDrafts] = useState({ reply: '', note: '' });
+  const kind = writing ?? 'reply';
   const tagListId = useId();
   const toast = useToast();
   const tooMany = rows.length > BULK_LIMIT;
@@ -889,14 +891,12 @@ function BulkBar({
           <form
             onSubmit={async e => {
               e.preventDefault();
-              const body = text.trim();
+              const body = drafts[kind].trim();
               if (!body) return;
-              const kind = writing;
               setWriting(null);
-              if (
-                await apply(kind === 'note' ? { note: body } : { reply: body })
-              ) {
-                setText('');
+              setDrafts(d => ({ ...d, [kind]: '' }));
+              if (!(await apply({ [kind]: body }))) {
+                setDrafts(d => ({ ...d, [kind]: d[kind] || body }));
               }
             }}>
             <h2>
@@ -910,8 +910,8 @@ function BulkBar({
               <RichEditor
                 className="rt-dialog"
                 label={t(writing === 'note' ? 'admin.note' : 'admin.reply')}
-                value={text}
-                onChange={setText}
+                value={drafts[kind]}
+                onChange={text => setDrafts(d => ({ ...d, [kind]: text }))}
                 t={t}
               />
             </div>

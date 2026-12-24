@@ -565,6 +565,8 @@ export function Widget(props: WidgetProps) {
   const launcher = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const data = session.data;
+  // A host that signs in by cookie has no token to tell its users apart by.
+  const reader = `${subject}:${(data?.identified && data.email) || ''}`;
   const unread = data?.conversations.filter(c => c.unread).length ?? 0;
   const { refresh } = session;
   const refreshSession = useCallback(() => void refresh(), [refresh]);
@@ -1071,7 +1073,7 @@ export function Widget(props: WidgetProps) {
           )}
           {view.name === 'thread' && (
             <Thread
-              key={subject}
+              key={reader}
               api={api}
               apiBase={props.api.replace(/\/$/, '')}
               linkFiles={Boolean(data?.identified)}
@@ -1079,7 +1081,7 @@ export function Widget(props: WidgetProps) {
               locale={locale}
               id={view.id}
               drafts={drafts}
-              draftKey={`${subject}:${view.id}`}
+              draftKey={`${reader}:${view.id}`}
               onLoaded={setLoaded}
               agentUrl={data?.agent?.url}
               query={view.query}
@@ -2652,6 +2654,9 @@ function Thread({
     if (empty || sending || files.uploading) return;
     setSending(true);
     setFailed(false);
+    // Gone from here at once: a thread left and opened again while this sends
+    // must not offer the same text a second time.
+    drafts.delete(draftKey);
     try {
       await api(`widget/conversations/${id}/messages`, {
         body: {
@@ -2661,14 +2666,13 @@ function Thread({
           }),
         },
       });
-      // Only what was sent: the customer may have gone on writing, or left,
-      // when a state update would be lost.
-      if (drafts.get(draftKey) === reply) drafts.delete(draftKey);
+      // Only what was sent: the customer may have gone on writing.
       setReply(current => (current === reply ? '' : current));
       files.unstage(files.staged);
       await thread.refresh();
     } catch {
       // The draft stays in the box so a retry sends the same text.
+      if (!drafts.get(draftKey)) drafts.set(draftKey, reply);
       setFailed(true);
     } finally {
       setSending(false);

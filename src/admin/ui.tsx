@@ -389,18 +389,20 @@ export function useConfirm(t: Translate) {
   return { ask, node };
 }
 
-/** Wraps a form's submit; while one runs, another, as from a double click, does nothing. */
+/** Wraps a form's submit; while one runs, another of the same form, as from a double click, does nothing. */
 export function useOnce() {
-  const running = useRef(false);
+  const running = useRef(new WeakSet<HTMLFormElement>());
   return (work: (event: FormEvent<HTMLFormElement>) => Promise<unknown>) =>
     async (event: FormEvent<HTMLFormElement>) => {
       event.preventDefault();
-      if (running.current) return;
-      running.current = true;
+      // React clears `currentTarget` once the handler returns.
+      const form = event.currentTarget;
+      if (running.current.has(form)) return;
+      running.current.add(form);
       try {
         await work(event);
       } finally {
-        running.current = false;
+        running.current.delete(form);
       }
     };
 }

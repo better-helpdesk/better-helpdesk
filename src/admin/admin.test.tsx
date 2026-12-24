@@ -3350,6 +3350,29 @@ describe('bulk changes', () => {
     expect(status().textContent).toBe('2 selected');
   });
 
+  it('offers a failed text again, a note never as a reply', async () => {
+    stubDialogs();
+    fail = { status: 500, error: 'Down' };
+    render(<HelpdeskAdmin basePath="/support" locale="en" />);
+    fireEvent.click(
+      await screen.findByRole('checkbox', { name: 'Select DG-1000' })
+    );
+    const write = (name: string) => {
+      fireEvent.click(screen.getByRole('button', { name }));
+      return within(screen.getByRole('dialog')).getByRole('textbox');
+    };
+    const editor = write('Note on all');
+    editor.innerHTML = 'They owe us money';
+    fireEvent.input(editor);
+    fireEvent.submit(editor.closest('form') as HTMLFormElement);
+    await screen.findByRole('alert');
+
+    expect(write('Reply to all').textContent).toBe('');
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(write('Note on all').textContent).toBe('They owe us money');
+    expect(posts).toEqual([{ ids: ['c1'], note: 'They owe us money' }]);
+  });
+
   it('leaves only those selected that a text did not reach', async () => {
     unsent = ['c3'];
     render(<HelpdeskAdmin basePath="/support" locale="en" />);
@@ -4579,6 +4602,41 @@ describe('what an agent wrote or picked', () => {
     await slow.release();
     expect(screen.getByRole('button', { name: 'Grace' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Ada' })).toBeNull();
+  });
+
+  it('saves a second canned reply while the list still reloads after the first', async () => {
+    stubDialogs();
+    const { wait, release } = held();
+    let saved = 0;
+    const sent = intercept(async (url, init) => {
+      if (!url.includes('agent/canned')) return undefined;
+      if (init?.method === 'POST') {
+        saved++;
+        return new Response('{}');
+      }
+      if (saved > 0) await wait;
+      return undefined;
+    });
+    show('/support/canned/');
+    for (const title of ['One', 'Two']) {
+      const [add] = await screen.findAllByRole('button', {
+        name: /New canned reply/,
+      });
+      fireEvent.click(add as HTMLElement);
+      const dialog = within(screen.getByRole('dialog'));
+      const field = dialog.getByLabelText('Title') as HTMLInputElement;
+      fireEvent.change(field, { target: { value: title } });
+      const editor = dialog.getByRole('textbox', { name: 'Text' });
+      editor.innerHTML = 'Hello';
+      fireEvent.input(editor);
+      fireEvent.submit(field.closest('form') as HTMLFormElement);
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    }
+    await release();
+    expect(sent.map(s => (s.body as { title: string }).title)).toEqual([
+      'One',
+      'Two',
+    ]);
   });
 
   it('creates one deal on a double click, with a value in cents', async () => {
