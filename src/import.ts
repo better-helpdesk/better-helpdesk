@@ -130,10 +130,7 @@ export async function importContacts(
       report.notes.push(`${at}: ${note}`)
     );
 
-    const known =
-      (await store.findContactByIdentity('email', email, {
-        verifiedOnly: false,
-      })) ?? (await store.findContactByEmail(email));
+    const known = await store.findContactForAddress(email);
     if (!known) {
       await store.createContact(
         {

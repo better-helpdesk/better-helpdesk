@@ -172,11 +172,14 @@ export function slaPatch(
   if (wasRunning && !runs) {
     patch.slaPausedAt = now;
   } else if (!wasRunning && runs) {
-    if (before.slaPausedAt) {
-      pausedSeconds += Math.round(
-        hoursBetween(before.slaPausedAt, now, clock?.hours ?? null) * 3600
-      );
-    }
+    // One that never had a clock, such as an import, starts it now.
+    pausedSeconds += Math.round(
+      hoursBetween(
+        before.slaPausedAt ?? before.createdAt,
+        now,
+        clock?.hours ?? null
+      ) * 3600
+    );
     patch.slaPausedAt = null;
     patch.slaPausedSeconds = pausedSeconds;
   }

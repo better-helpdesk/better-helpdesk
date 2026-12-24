@@ -1,6 +1,6 @@
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 
-import { createHarness } from './harness';
+import { createHarness, DAY } from './harness';
 
 const h = createHarness();
 
@@ -276,5 +276,83 @@ describe('merging conversations', () => {
     expect((await merge(a.id, c.id)).status).toBe(409);
     expect((await merge(c.id, a.id)).status).toBe(409);
     expect(await h.count('message', { conversationId: c.id })).toBe(1);
+  });
+
+  it('opens a snoozed target when the source has someone waiting', async () => {
+    const source = await open('carol', 'Help, it is down');
+    const target = await open('dan', 'Later');
+    await h.call('PATCH', `agent/conversations/${target.id}`, {
+      user: 'agent',
+      body: { snoozedUntil: new Date(Date.now() + 14 * DAY).toISOString() },
+    });
+    await h.update('conversation', { id: target.id }, { waitingSince: null });
+    expect((await merge(source.id, target.id)).status).toBe(200);
+    const row = await h.findOne('conversation', { id: target.id });
+    expect(row).toMatchObject({
+      status: 'open',
+      snoozedUntil: null,
+      slaPausedAt: null,
+    });
+    expect(row?.waitingSince).toBeInstanceOf(Date);
+  });
+
+  it('leaves a snoozed target asleep when nobody waits in the source', async () => {
+    const source = await open('carol', 'Thanks');
+    const target = await open('dan', 'Later');
+    const until = new Date(Date.now() + 14 * DAY);
+    await h.call('PATCH', `agent/conversations/${target.id}`, {
+      user: 'agent',
+      body: { snoozedUntil: until.toISOString() },
+    });
+    await h.call('POST', `agent/conversations/${source.id}/messages`, {
+      user: 'agent',
+      body: { body: 'You are welcome' },
+    });
+    await merge(source.id, target.id);
+    expect(await h.findOne('conversation', { id: target.id })).toMatchObject({
+      status: 'pending',
+      snoozedUntil: until,
+    });
+  });
+
+  it('mails a reply sent before the merge to the customer it answered', async () => {
+    const source = await open('carol', 'Mine');
+    const target = await open('dan', 'His');
+    await h.call('POST', `agent/conversations/${source.id}/messages`, {
+      user: 'agent',
+      body: { body: 'Hi Carol' },
+    });
+    await merge(source.id, target.id);
+    await h.runDueJobs();
+    expect(
+      h.emails.filter(e => e.kind === 'customer-reply').map(e => e.to)
+    ).toEqual(['carol@example.test']);
+  });
+
+  it('takes no message and no change on the side that was merged away', async () => {
+    const source = await open('carol', 'Mine');
+    const target = await open('dan', 'His');
+    await merge(source.id, target.id);
+    const late = await h.call(
+      'POST',
+      `agent/conversations/${source.id}/messages`,
+      { user: 'agent', body: { body: 'late' } }
+    );
+    const reopened = await h.call('PATCH', `agent/conversations/${source.id}`, {
+      user: 'agent',
+      body: { status: 'open' },
+    });
+    const bulk = await h.call('POST', 'agent/conversations/bulk', {
+      user: 'agent',
+      body: { ids: [source.id], status: 'open' },
+    });
+    expect([late.status, reopened.status, bulk.status]).toEqual([
+      409, 409, 200,
+    ]);
+    expect(await h.count('message', { body: 'late' })).toBe(0);
+    expect(await h.findOne('conversation', { id: source.id })).toMatchObject({
+      status: 'resolved',
+      mergedIntoId: target.id,
+    });
   });
 });

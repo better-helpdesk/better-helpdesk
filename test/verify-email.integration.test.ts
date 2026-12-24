@@ -456,6 +456,20 @@ describe('sending codes', () => {
 });
 
 describe('changing the address', () => {
+  it('takes a code for the new one even when it is asked for while the old one is being confirmed', async () => {
+    const mine = await confirmed(EMAIL, 'Mine');
+    const [contact] = await h.find('contact', { email: EMAIL });
+    // What a request does that still saw this browser as unconfirmed.
+    await h.support.store.replaceTypedEmail(
+      String(contact?.id),
+      'dan@example.test'
+    );
+    expect(await h.find('contact')).toEqual([
+      expect.objectContaining({ email: EMAIL }),
+    ]);
+    expect(await listed(mine)).toEqual(['Mine']);
+  });
+
   it('corrects a typo at once while nothing is confirmed', async () => {
     const browser = await write('carol@exmaple.test');
     expect((await send(browser, 'Carol@Example.test')).status).toBe(200);

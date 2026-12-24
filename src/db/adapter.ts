@@ -72,7 +72,7 @@ export type Capabilities = {
     {
       id: string;
       number: number;
-      code: string | null;
+      code?: string | null;
       subject: string | null;
       title: string | null;
     }[]
@@ -101,7 +101,7 @@ export type Notification = {
     | 'sla-breach';
   conversation_id: string;
   number: number;
-  code: string | null;
+  code?: string | null;
   subject: string | null;
   /** Who acted; for an SLA notice, the target: `response`, `resolution` or `reply`. */
   who: string | null;

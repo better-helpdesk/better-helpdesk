@@ -1120,12 +1120,20 @@ export function createHandler(support: Helpdesk) {
   const readViews = async (key: string) =>
     (await store.getSetting<SavedView[]>(key)) ?? [];
   // ponytail: read-modify-write on one setting row; two agents saving shared views in the same instant can drop one.
-  async function findView(agentId: string, id: string) {
-    for (const key of [viewsKey(agentId), viewsKey(null)]) {
+  async function findView(agent: Agent, id: string) {
+    for (const key of [viewsKey(agent.id), viewsKey(null)]) {
       const views = await readViews(key);
-      if (views.some(v => v.id === id)) return { key, views };
+      if (!views.some(v => v.id === id)) continue;
+      requireOwnView(agent, key);
+      return { key, views };
     }
     throw new HelpdeskError(404, 'Not found');
+  }
+  /** A viewer keeps views of their own; the team's are for those who can write. */
+  function requireOwnView(agent: Agent, key: string) {
+    if (agent.role === 'viewer' && key === viewsKey(null)) {
+      throw new HelpdeskError(403, 'Read-only');
+    }
   }
 
   agentRoute('GET', 'notifications', async ({ agent }) => {
@@ -1218,6 +1226,7 @@ export function createHandler(support: Helpdesk) {
     // Refuses what the inbox could not filter by, such as an unknown assignee.
     inboxFilter(new URLSearchParams(query), agent.id);
     const key = viewsKey(data.shared ? null : agent.id);
+    requireOwnView(agent, key);
     const views = await readViews(key);
     if (views.length >= MAX_VIEWS) {
       throw new HelpdeskError(409, 'Too many views');
@@ -1231,7 +1240,7 @@ export function createHandler(support: Helpdesk) {
     const { name } = z
       .object({ name: z.string().trim().min(1).max(80) })
       .parse(await body());
-    const { key, views } = await findView(agent.id, params.id);
+    const { key, views } = await findView(agent, params.id);
     await store.setSetting(
       key,
       views.map(v => (v.id === params.id ? { ...v, name } : v))
@@ -1240,7 +1249,7 @@ export function createHandler(support: Helpdesk) {
   });
 
   agentRoute('DELETE', 'views/:id', async ({ agent, params }) => {
-    const { key, views } = await findView(agent.id, params.id);
+    const { key, views } = await findView(agent, params.id);
     await store.setSetting(
       key,
       views.filter(v => v.id !== params.id)
@@ -1325,7 +1334,8 @@ export function createHandler(support: Helpdesk) {
       },
       contact: contact && {
         ...contact,
-        verified: identities.some(i => i.verified),
+        // A host's user is known by their account; that alone proves no address.
+        verified: identities.some(i => i.verified && i.channel !== 'host'),
       },
       company,
       suggestedCompany,
@@ -1384,6 +1394,7 @@ export function createHandler(support: Helpdesk) {
     const { missing, changes } = await store.updateConversations(
       ids,
       conversation => {
+        if (conversation.mergedIntoId) return {};
         const tags =
           addTag && !conversation.tags.includes(addTag)
             ? [...conversation.tags, addTag]
@@ -1403,21 +1414,28 @@ export function createHandler(support: Helpdesk) {
       await emitUpdated(config, before, updated, patch, agent.id);
     }
     // After the change, so a reply that resolves lands on the resolved thread.
+    // One that fails is named, so a second try writes to nobody twice.
+    const failed: string[] = [];
     for (const { updated } of changes) {
       if (!updated || updated.mergedIntoId) continue;
-      if (note) await support.addAgentMessage(agent.id, updated, note, true);
-      if (reply) {
-        const current = note
-          ? await store.getConversation(updated.id)
-          : updated;
-        if (current) {
-          await support.addAgentMessage(agent.id, current, reply, false, [], {
-            claim: fields.assigneeId === undefined,
-          });
+      try {
+        if (note) await support.addAgentMessage(agent.id, updated, note, true);
+        if (reply) {
+          const current = note
+            ? await store.getConversation(updated.id)
+            : updated;
+          if (current) {
+            await support.addAgentMessage(agent.id, current, reply, false, [], {
+              claim: fields.assigneeId === undefined,
+            });
+          }
         }
+      } catch (error) {
+        console.error(`[helpdesk] writing to ${updated.id} failed`, error);
+        failed.push(updated.id);
       }
     }
-    return json({ ok: true });
+    return json(failed.length > 0 ? { ok: false, failed } : { ok: true });
   });
 
   agentRoute(
@@ -1568,9 +1586,15 @@ export function createHandler(support: Helpdesk) {
       if (data.action === 'dismiss') {
         await store.updateConversation(conversation.id, { aiSuggestion: null });
       } else {
-        const patch = {
-          type: suggestion.type ?? conversation.type,
-          priority: suggestion.priority ?? conversation.priority,
+        const patch: Partial<Conversation> = {
+          ...support.changePatch(
+            conversation,
+            {
+              type: suggestion.type ?? conversation.type,
+              priority: suggestion.priority ?? conversation.priority,
+            },
+            undefined
+          ).patch,
           // An agent's own title stands; the banner never offered to replace it.
           title: conversation.title ?? suggestion.title,
           aiSuggestion: { ...suggestion, acceptedAt: clock().toISOString() },

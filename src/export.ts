@@ -228,10 +228,7 @@ export async function importConversations(
   }) => {
     const email = p.email?.toLowerCase();
     if (email) {
-      const known =
-        (await store.findContactByIdentity('email', email, {
-          verifiedOnly: false,
-        })) ?? (await store.findContactByEmail(email));
+      const known = await store.findContactForAddress(email);
       if (known) return known;
       return store.createContact(
         { name: p.name ?? null, email },
@@ -271,6 +268,17 @@ export async function importConversations(
       report.skipped++;
       report.notes.push(
         `${at}: type "${c.type}" is not one of ${types.join(', ')}, skipped`
+      );
+      continue;
+    }
+    const emailIds = c.messages.flatMap(m => m.emailMessageId || []);
+    if (
+      new Set(emailIds).size < emailIds.length ||
+      (await store.findMessageByEmailId(emailIds))
+    ) {
+      report.skipped++;
+      report.notes.push(
+        `${at}: an email in it is already in the helpdesk, skipped`
       );
       continue;
     }
@@ -349,9 +357,13 @@ export async function importConversations(
             : createdAt
           : null,
       },
-      first.author === 'agent'
-        ? { body: first.body, agentId: firstAgentId ?? undefined }
-        : { body: first.body, contactId: contact.id, verified: false },
+      {
+        body: first.body,
+        emailMessageId: first.emailMessageId || undefined,
+        ...(first.author === 'agent'
+          ? { agentId: firstAgentId ?? undefined }
+          : { contactId: contact.id, verified: false }),
+      },
       { sla: false }
     );
     // An opening agent message nobody here wrote still needs its author kind.
@@ -387,7 +399,7 @@ export async function importConversations(
         body: m.body,
         internal: m.internal ?? false,
         verified: m.author === 'contact' ? false : null,
-        emailMessageId: m.emailMessageId ?? null,
+        emailMessageId: m.emailMessageId || null,
         createdAt: new Date(m.createdAt),
       });
     }

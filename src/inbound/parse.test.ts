@@ -14,6 +14,25 @@ describe('stripQuoted', () => {
     ).toBe('Danke!');
   });
 
+  it('knows the headers of French, Italian and Outlook replies', () => {
+    for (const quote of [
+      'Le lun. 1 sept. 2026 à 10:00, Support <s@x.test> a écrit :\n> Bonjour',
+      'Il giorno lun 1 set 2026 alle 10:00 Support <s@x.test> ha scritto:\n> Ciao',
+      'From: Support <s@x.test>\nSent: Monday, 1 September 2026 10:00\nTo: Carol\n\nTry again',
+      'Von: Support\nGesendet: Montag, 1. September 2026 10:00\nAn: Carol\n\nBitte',
+      'De : Support\nEnvoyé : lundi 1 septembre 2026 10:00\nÀ : Carol\n\nBonjour',
+      'Da: Support\nInviato: lunedì 1 settembre 2026 10:00\nA: Carol\n\nCiao',
+    ]) {
+      expect(stripQuoted(`Works now.\n\n${quote}`)).toBe('Works now.');
+    }
+  });
+
+  it('keeps a line that only looks like a header', () => {
+    const text =
+      'I cannot book this trip:\nFrom: Zurich\nTo: Basel\nIt shows error 500.';
+    expect(stripQuoted(text)).toBe(text);
+  });
+
   it('returns the whole text when nothing is quoted', () => {
     expect(stripQuoted('Hello\nsecond line')).toBe('Hello\nsecond line');
   });
@@ -87,6 +106,46 @@ describe('toInbound', () => {
     });
     expect(asked).toEqual(['Anna@Example.ch']);
     expect(message.verified).toBe(false);
+  });
+});
+
+describe('what a mail carries', () => {
+  const forwarded = [
+    'Please look at this.',
+    '',
+    '---------- Forwarded message ---------',
+    'From: Billing <billing@bank.test>',
+    'Date: Mon, 1 Sep 2026 at 10:00',
+    'Subject: Invoice 77',
+    '',
+    'Your card was declined.',
+  ];
+  const text = async (...headers: string[]) =>
+    (
+      await toInbound(
+        Buffer.from(
+          [
+            'From: Carol <carol@example.test>',
+            'To: support@devguard.test',
+            ...headers,
+            '',
+            ...forwarded,
+            '',
+          ].join('\r\n')
+        ),
+        trust(true)
+      )
+    ).text;
+
+  it('keeps what a new or forwarded mail quotes and drops it from a reply', async () => {
+    const thread = 'References: <orig@bank.test>';
+    expect(await text('Subject: Invoice')).toBe(forwarded.join('\n'));
+    expect(await text('Subject: Fwd: Invoice', thread)).toBe(
+      forwarded.join('\n')
+    );
+    expect(await text('Subject: Re: Invoice', thread)).not.toContain(
+      'declined'
+    );
   });
 });
 

@@ -100,6 +100,37 @@ describe('roles', () => {
     expect(await save('agent')).toEqual([403, 'By boss']);
     expect(await save('eve')).toEqual([403, 'By boss']);
   });
+
+  it('lets a viewer keep views of their own and leaves the team’s alone', async () => {
+    h.addUser('agent', { isAgent: true });
+    h.addUser('eve', { isAgent: true, role: 'viewer' });
+    const save = (user: string, shared: boolean) =>
+      h.call('POST', 'agent/views', {
+        user,
+        body: { name: 'Open', query: 'status=open', shared },
+      });
+    const { view: team } = (await save('agent', true)).data;
+    const { view: own } = (await save('eve', false)).data;
+    expect((await save('eve', true)).status).toBe(403);
+    for (const [id, status] of [
+      [team.id, 403],
+      [own.id, 200],
+    ]) {
+      const path = `agent/views/${id}`;
+      const renamed = await h.call('PATCH', path, {
+        user: 'eve',
+        body: { name: 'Mine' },
+      });
+      expect(renamed.status).toBe(status);
+      expect((await h.call('DELETE', path, { user: 'eve' })).status).toBe(
+        status
+      );
+    }
+    const left = await h.call('GET', 'agent/views', { user: 'agent' });
+    expect(left.data.views).toEqual([
+      expect.objectContaining({ id: team.id, name: 'Open' }),
+    ]);
+  });
 });
 
 describe('the audit log', () => {

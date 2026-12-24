@@ -143,4 +143,53 @@ describe('export and import', () => {
       waitingSince: new Date('2026-01-05T10:00:00Z'),
     });
   });
+
+  const ticket = (email: string, ...ids: (string | undefined)[]) =>
+    JSON.stringify({
+      inbox: 'support',
+      type: 'question',
+      createdAt: '2026-01-05T10:00:00Z',
+      contact: { email },
+      messages: ids.map((emailMessageId, i) => ({
+        author: 'contact',
+        body: `${i}`,
+        createdAt: `2026-01-05T1${i}:00:00Z`,
+        emailMessageId,
+      })),
+    });
+
+  it('keeps the id of the first email, so an answer to it finds its conversation', async () => {
+    await importConversations(h.support.store, [
+      ticket('ada@example.test', '<first@example.test>'),
+    ]);
+    await h.support.handleInbound({
+      messageId: '<second@example.test>',
+      from: { address: 'ada@example.test' },
+      to: ['support@devguard.test'],
+      subject: 'Re: Export',
+      text: 'One more thing',
+      references: ['<first@example.test>'],
+      verified: true,
+      automated: false,
+      attachments: [],
+    });
+    expect(await h.count('conversation')).toBe(1);
+    expect(await h.count('message')).toBe(2);
+  });
+
+  it('skips a conversation with an email that is already here, whole, and goes on', async () => {
+    const report = await importConversations(h.support.store, [
+      ticket('a@example.test', undefined, '<1@example.test>'),
+      ticket('b@example.test', undefined, '<1@example.test>'),
+      ticket('c@example.test', '<2@example.test>', '<2@example.test>'),
+      ticket('d@example.test', undefined, '<3@example.test>'),
+    ]);
+    expect(report).toMatchObject({ created: 2, skipped: 2 });
+    expect(report.notes).toHaveLength(2);
+    expect((await h.find('contact')).map(c => c.email).sort()).toEqual([
+      'a@example.test',
+      'd@example.test',
+    ]);
+    expect(await h.count('message')).toBe(4);
+  });
 });
