@@ -96,7 +96,8 @@ A row is written on an agent's first request, keyed by the host's user id. The p
 | Column | Type | Null | Default | Notes |
 | --- | --- | --- | --- | --- |
 | `id` | `uuid` | no | random | |
-| `number` | `integer` | no | | The number in the reference, from [`counter`](#counter). Unique. |
+| `number` | `integer` | no | | Counts up with every conversation, from [`counter`](#counter). The number in the reference, unless `code` is set. Unique. |
+| `code` | `text` | yes | | What follows the prefix in a reference drawn from [`referenceFormat`](/docs/reference/configuration#referenceformat), such as `321T-345S`. Unique. |
 | `inbox` | `text` | no | | A key of `inboxes`. |
 | `type` | `text` | no | | One of `types`. |
 | `kind` | `text` | no | `ticket` | `chat` for a message the customer wrote, `ticket` for a form with a subject or an email. |

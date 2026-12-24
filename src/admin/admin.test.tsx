@@ -280,6 +280,28 @@ describe('HelpdeskAdmin', () => {
     expect(window.location.search).toBe('?q=DG-1001&status=any');
   });
 
+  it('links a reference in the format the host set, and the numbered ones from before', async () => {
+    const base = original as { messages: { body: string }[] };
+    routes['agent/me/'] = { ...me, referenceFormat: '###X-###X' };
+    routes['agent/conversations/c1/'] = {
+      ...base,
+      messages: [
+        { ...base.messages[0], body: 'Same as DG-321T-345S and DG-1001' },
+      ],
+    };
+    onTestFinished(() => {
+      routes['agent/me/'] = me;
+      routes['agent/conversations/c1/'] = original;
+    });
+    window.history.replaceState(null, '', '/support/conversations/c1/');
+    render(<HelpdeskAdmin basePath="/support" locale="en" />);
+    const link = await screen.findByRole('link', { name: 'DG-321T-345S' });
+    expect(link.getAttribute('href')).toBe(
+      '/support/conversations/?q=DG-321T-345S&status=any'
+    );
+    expect(screen.getByRole('link', { name: 'DG-1001' })).toBeTruthy();
+  });
+
   it('lists a message’s files under it, and the widget’s uploads under the opening message', async () => {
     const base = original as {
       messages: { id: string; body: string; createdAt: string }[];

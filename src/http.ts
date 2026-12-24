@@ -931,12 +931,12 @@ export function createHandler(support: Helpdesk) {
         : undefined,
     });
     return json({
-      entries: entries.map(({ targetNumber, ...e }) => ({
+      entries: entries.map(e => ({
         ...e,
         targetReference:
-          targetNumber === null
+          e.targetReference === null
             ? null
-            : formatReference(config.referencePrefix, targetNumber),
+            : formatReference(config.referencePrefix, e.targetReference),
       })),
     });
   });
@@ -946,6 +946,7 @@ export function createHandler(support: Helpdesk) {
       agent,
       realtime: Boolean(config.realtime),
       referencePrefix: config.referencePrefix,
+      referenceFormat: config.referenceFormat ?? null,
       types: config.types,
       statuses: STATUSES,
       priorities: config.priorities,
@@ -1100,7 +1101,7 @@ export function createHandler(support: Helpdesk) {
       notifications: rows.map(r => ({
         kind: r.kind,
         conversationId: r.conversation_id,
-        reference: formatReference(config.referencePrefix, r.number),
+        reference: support.reference(r),
         subject: r.subject,
         who: r.who,
         at: r.at,

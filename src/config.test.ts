@@ -21,3 +21,30 @@ describe('identityTokenSecret', () => {
     expect(() => resolveConfig(config())).not.toThrow();
   });
 });
+
+describe('referenceFormat', () => {
+  const format = (referenceFormat: string) => () =>
+    resolveConfig({ ...config(), referenceFormat });
+
+  it.each(['###X-###X', 'X-#-#-X', '####', '2026-####', 'VIP##'])(
+    'accepts %s',
+    value => {
+      expect(format(value)).not.toThrow();
+    }
+  );
+
+  it.each([
+    '',
+    'ABC',
+    'random',
+    '###x',
+    '-###',
+    '###-',
+    '##--##',
+    '## ##',
+    '#+#',
+    '#'.repeat(33),
+  ])('refuses "%s"', value => {
+    expect(format(value)).toThrow(/Invalid referenceFormat/);
+  });
+});

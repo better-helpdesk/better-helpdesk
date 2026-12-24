@@ -1,5 +1,7 @@
 import { createElement, Fragment, type ReactNode } from 'react';
 
+import { referencePattern } from '../domain';
+
 /**
  * The message format: plain text with a small Markdown subset, so a body reads
  * fine wherever it lands unrendered (email, search, an AI prompt).
@@ -188,14 +190,15 @@ function hostOf(node: Extract<Inline, { type: 'link' }>) {
 type Options = {
   hosts: boolean;
   reference?: (reference: string) => ReactNode;
+  /** Global; what counts as a reference. */
+  references?: RegExp;
   /** Inside a link, where another link cannot go. */
   linked?: boolean;
   /** Global; what it matches is marked. */
   find?: RegExp;
 };
 
-// A conversation reference such as ACME-1042, wherever it is written.
-const REFERENCE = /\b[A-Z]{2,}-\d{4,}\b/g;
+const NUMBERED = referencePattern();
 
 /** What a search for `query` finds, taken literally and in either case; null for a blank one. */
 export function findPattern(query: string) {
@@ -236,7 +239,7 @@ function withReferences(value: string, o: Options): ReactNode {
   if (!o.reference || o.linked) return value;
   const parts: ReactNode[] = [];
   let last = 0;
-  for (const match of value.matchAll(REFERENCE)) {
+  for (const match of value.matchAll(o.references ?? NUMBERED)) {
     if (match.index > last) parts.push(value.slice(last, match.index));
     parts.push(o.reference(match[0]));
     last = match.index + match[0].length;
@@ -336,7 +339,8 @@ function block(b: Block, o: Options, code?: RenderCode) {
  * module also loads on the server, where hooks do not exist. It gets the code
  * and, to show, the same with what `find` matches marked.
  * `reference` renders each conversation reference (ACME-1042) outside links
- * and code, so the agent UI can link it to a search.
+ * and code, so the agent UI can link it to a search; `references` finds them,
+ * by default the numbered ones.
  */
 export function RichText({
   text,
@@ -344,6 +348,7 @@ export function RichText({
   hosts = false,
   code,
   reference,
+  references,
   find,
 }: {
   text: string;
@@ -351,9 +356,10 @@ export function RichText({
   hosts?: boolean;
   code?: RenderCode;
   reference?: (reference: string) => ReactNode;
+  references?: RegExp;
   find?: RegExp;
 }) {
-  const o = { hosts, reference, find };
+  const o = { hosts, reference, references, find };
   const blocks = parseRich(text);
   if (compact)
     return joined(

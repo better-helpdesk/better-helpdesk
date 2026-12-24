@@ -85,7 +85,7 @@ export async function* exportConversations(
         }
       }
       yield {
-        reference: formatReference(prefix, c.number),
+        reference: formatReference(prefix, c.code ?? c.number),
         inbox: c.inbox,
         type: c.type,
         kind: c.kind,

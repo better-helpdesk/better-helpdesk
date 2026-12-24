@@ -106,7 +106,7 @@ export const helpdesk = buildHelpdesk({
 
 The pool is kept on `globalThis` because `next dev` loads the module again after every edit, and each new pool would open connections of its own until the database refuses more. The `error` listeners matter in production: when the database ends a connection, during a restart or a failover, `pg` emits an error, and Node.js stops the process on an error nobody listens for. If your app already has a `pg.Pool`, pass that one instead.
 
-`referencePrefix` names your conversations: `ACME` gives `ACME-1000`, `ACME-1001` and so on. The inbox `support` is `public`, so visitors may write to it without signing in; leave `public` out to accept only signed-in customers. [Inboxes](/docs/inbox/inboxes) lists what else an inbox takes.
+`referencePrefix` names your conversations: `ACME` gives `ACME-1000`, `ACME-1001` and so on. To keep customers from counting your conversations, set a [`referenceFormat`](/docs/reference/configuration#referenceformat) for random ones such as `ACME-321T-345S`. The inbox `support` is `public`, so visitors may write to it without signing in; leave `public` out to accept only signed-in customers. [Inboxes](/docs/inbox/inboxes) lists what else an inbox takes.
 
 `adminUrl` is where your team opens the agent UI, and it must be exactly that URL. The handler accepts changes only from the origin of `adminUrl` (and, on widget routes, from an inbox's `allowedOrigins`). If your team opens the app on another port or host than the one `adminUrl` names, every reply and every message from the widget is refused with a 403.
 

@@ -309,6 +309,42 @@ const customerTyping: Record<Family, Migration> = {
   },
 };
 
+// Random references, kept as text; a conversation from before has none and
+// goes on showing its number.
+const REFERENCE_CODE = '0006_reference_code';
+
+const referenceCode: Record<Family, Migration> = {
+  postgres: {
+    up: db =>
+      run(db, [
+        'ALTER TABLE helpdesk.conversation ADD COLUMN code text',
+        'CREATE UNIQUE INDEX conversation_code_key ON helpdesk.conversation (code)',
+      ]),
+  },
+  mysql: {
+    up: db =>
+      run(db, [
+        'ALTER TABLE helpdesk_conversation ADD COLUMN code varchar(255) NULL',
+        'CREATE UNIQUE INDEX helpdesk_conversation_code_key ON helpdesk_conversation (code)',
+      ]),
+  },
+  sqlite: {
+    up: db =>
+      run(db, [
+        'ALTER TABLE helpdesk_conversation ADD COLUMN code text',
+        'CREATE UNIQUE INDEX helpdesk_conversation_code_key ON helpdesk_conversation (code)',
+      ]),
+  },
+  mssql: {
+    up: db =>
+      run(db, [
+        `ALTER TABLE helpdesk.conversation ADD code nvarchar(255) ${BIN} NULL`,
+        // SQL Server lets a unique index hold one NULL only.
+        'CREATE UNIQUE INDEX helpdesk_conversation_code_key ON helpdesk.conversation (code) WHERE code IS NOT NULL',
+      ]),
+  },
+};
+
 export const migrations: Record<Family, Record<string, Migration>> = {
   postgres: {
     ...postgres,
@@ -322,6 +358,7 @@ export const migrations: Record<Family, Record<string, Migration>> = {
     [ENTERPRISE]: enterprise.postgres,
     [REPLY_TARGET]: replyTarget.postgres,
     [CUSTOMER_TYPING]: customerTyping.postgres,
+    [REFERENCE_CODE]: referenceCode.postgres,
   },
   mysql: {
     '0000_baseline': { up: (db: Db) => createBaseline(db, 'mysql') },
@@ -335,6 +372,7 @@ export const migrations: Record<Family, Record<string, Migration>> = {
     [ENTERPRISE]: enterprise.mysql,
     [REPLY_TARGET]: replyTarget.mysql,
     [CUSTOMER_TYPING]: customerTyping.mysql,
+    [REFERENCE_CODE]: referenceCode.mysql,
   },
   sqlite: {
     '0000_baseline': { up: (db: Db) => createBaseline(db, 'sqlite') },
@@ -351,6 +389,7 @@ export const migrations: Record<Family, Record<string, Migration>> = {
     [ENTERPRISE]: enterprise.sqlite,
     [REPLY_TARGET]: replyTarget.sqlite,
     [CUSTOMER_TYPING]: customerTyping.sqlite,
+    [REFERENCE_CODE]: referenceCode.sqlite,
   },
   mssql: {
     '0000_baseline': { up: (db: Db) => createBaseline(db, 'mssql') },
@@ -365,6 +404,7 @@ export const migrations: Record<Family, Record<string, Migration>> = {
     [ENTERPRISE]: enterprise.mssql,
     [REPLY_TARGET]: replyTarget.mssql,
     [CUSTOMER_TYPING]: customerTyping.mssql,
+    [REFERENCE_CODE]: referenceCode.mssql,
   },
 };
 

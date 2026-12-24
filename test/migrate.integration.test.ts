@@ -59,6 +59,7 @@ describe.skipIf(testFamily !== 'postgres')(
         '0003_tiers_sla_roles_audit',
         '0004_reply_target',
         '0005_customer_typing',
+        '0006_reference_code',
       ]);
       const { rows } = await pool.query(
         'SELECT count(*)::int AS n FROM helpdesk.__migrations'
@@ -71,6 +72,10 @@ describe.skipIf(testFamily !== 'postgres')(
       );
       expect(old?.tags).toEqual(['urgent', 'billing']);
       expect(old?.number).toBe(1000);
+      expect(old?.code).toBeNull();
+      expect((await store.getConversationByReference('1000'))?.id).toBe(
+        old?.id
+      );
       expect(
         (await store.getContact('00000000-0000-4000-8000-000000000002'))?.tags
       ).toEqual(['vip']);

@@ -75,7 +75,7 @@ ORDER BY 1, 2;
 Every breach the jobs run recorded is a row in `conversation_event` with the kind `sla.breach` and `data->>'target'`, so a credit report can list them by conversation:
 
 ```sql
-SELECT c.number, co.name AS company, c.tier, c.priority,
+SELECT coalesce(c.code, c.number::text) AS reference, co.name AS company, c.tier, c.priority,
   e.data->>'target' AS target, e.data->>'due' AS due, e.created_at AS recorded_at
 FROM helpdesk.conversation_event e
 JOIN helpdesk.conversation c ON c.id = e.conversation_id

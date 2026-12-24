@@ -191,7 +191,10 @@ export const helpdeskModel = {
   conversation: table(
     {
       id: f.id(),
+      /** Counts up with every conversation; the reference shows it unless there is a `code`. */
       number: f.integer(),
+      /** What follows the prefix in the reference, when `referenceFormat` drew one. */
+      code: f.string().orNull(),
       inbox: f.string(),
       type: f.string(),
       /** How the customer started it: a `chat` is a message, a `ticket` a form with a subject; email arrives as a ticket. */
@@ -249,7 +252,7 @@ export const helpdeskModel = {
       replyNotice: f.string<SlaNotice>().orNull(),
       createdAt: f.createdAt(),
     },
-    { unique: [{ fields: ['number'] }] }
+    { unique: [{ fields: ['number'] }, { fields: ['code'] }] }
   ),
   conversation_tag: tag('conversationId', 'conversation'),
   contact_tag: tag('contactId', 'contact'),

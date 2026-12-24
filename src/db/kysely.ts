@@ -320,7 +320,7 @@ function build(
                 OR EXISTS (SELECT 1 FROM helpdesk.agent s
                   WHERE s.id = ${agentId}::uuid AND s.role = 'supervisor'))
           )
-          SELECT n.kind, n.conversation_id, c.number, coalesce(c.title, c.subject) AS subject,
+          SELECT n.kind, n.conversation_id, c.number, c.code, coalesce(c.title, c.subject) AS subject,
             n.who, to_char(n.at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS at
           FROM n JOIN helpdesk.conversation c ON c.id = n.conversation_id
           ORDER BY n.at DESC
@@ -337,10 +337,11 @@ function build(
         const result = await sql<{
           id: string;
           number: number;
+          code: string | null;
           subject: string | null;
           title: string | null;
         }>`
-          select c.id, c.number, c.subject, c.title, max(ts_rank(m.search, q)) as rank
+          select c.id, c.number, c.code, c.subject, c.title, max(ts_rank(m.search, q)) as rank
           from helpdesk.conversation c
           join helpdesk.message m on m.conversation_id = c.id and not m.internal,
             to_tsquery('simple', ${words.join(' | ')}) q
@@ -351,6 +352,7 @@ function build(
         return result.rows.map(r => ({
           id: r.id,
           number: Number(r.number),
+          code: r.code,
           subject: r.subject,
           title: r.title,
         }));
