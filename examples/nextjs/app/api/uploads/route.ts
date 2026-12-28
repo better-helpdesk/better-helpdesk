@@ -32,11 +32,13 @@ export async function GET(request: Request) {
   const body =
     fields?.key && (await readFile(fileFor(fields.key)).catch(() => null));
   if (!fields || !body) return new Response('Not found', { status: 404 });
-  // Always a download: a customer's file must never run as a page of this app.
+  // Only an image is signed with a type. Anything else is a download: a
+  // customer's file must never run as a page of this app.
   return new Response(new Uint8Array(body), {
     headers: {
-      'content-type': 'application/octet-stream',
-      'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(fields.filename ?? '')}`,
+      'content-type': fields.type ?? 'application/octet-stream',
+      'x-content-type-options': 'nosniff',
+      'content-disposition': `${fields.type ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(fields.filename ?? '')}`,
     },
   });
 }

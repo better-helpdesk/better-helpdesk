@@ -23,13 +23,13 @@ export const storage: StorageAdapter = {
       Conditions: [['content-length-range', 0, maxBytes]],
       Expires: 300,
     }),
-  presignDownload: (Key, filename) =>
+  presignDownload: (Key, filename, { inline }) =>
     getSignedUrl(
       s3,
       new GetObjectCommand({
         Bucket,
         Key,
-        ResponseContentDisposition: `attachment; filename*=UTF-8''${encodeURIComponent(filename)}`,
+        ResponseContentDisposition: `${inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(filename)}`,
       }),
       { expiresIn: 300 }
     ),

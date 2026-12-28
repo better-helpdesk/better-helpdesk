@@ -791,6 +791,46 @@ describe('attachments', () => {
     expect((await agent(conversation.id, 'ada')).status).toBe(403);
   });
 
+  it('opens an image in the browser and downloads any other file, for the customer and the agent', async () => {
+    h.addUser('ada');
+    h.addUser('agent', { isAgent: true });
+    const conversation = await openBug('ada');
+    const location = async (filename: string, contentType: string) => {
+      const path = `widget/conversations/${conversation.id}/attachments`;
+      const start = await h.call('POST', path, {
+        user: 'ada',
+        body: { filename, contentType, size: 1000 },
+      });
+      h.objects.set(start.data.upload.fields.key, new Uint8Array([1]));
+      const id = start.data.id as string;
+      await h.call('POST', `${path}/${id}/complete`, { user: 'ada', body: {} });
+      const opened = await Promise.all(
+        [
+          ['widget', 'ada'],
+          ['agent', 'agent'],
+        ].map(([side, user]) =>
+          h.support.handler(
+            new Request(
+              `https://app.test/api/helpdesk/${side}/conversations/${conversation.id}/attachments/${id}`,
+              { headers: { 'x-test-user': user as string } }
+            )
+          )
+        )
+      );
+      return opened.map(
+        response => new URL(response.headers.get('location') ?? '').search
+      );
+    };
+    expect(await location('shot.png', 'image/png')).toEqual([
+      '?signed&inline',
+      '?signed&inline',
+    ]);
+    expect(await location('report.pdf', 'application/pdf')).toEqual([
+      '?signed',
+      '?signed',
+    ]);
+  });
+
   it('takes a reply that is only files, and refuses one with neither', async () => {
     h.addUser('ada');
     const conversation = await openBug('ada');

@@ -33,13 +33,13 @@ export const storage: StorageAdapter = {
       Conditions: [['content-length-range', 0, maxBytes]],
       Expires: 300,
     }),
-  presignDownload: (Key, filename) =>
+  presignDownload: (Key, filename, { inline }) =>
     getSignedUrl(
       s3,
       new GetObjectCommand({
         Bucket,
         Key,
-        ResponseContentDisposition: `attachment; filename*=UTF-8''${encodeURIComponent(filename)}`,
+        ResponseContentDisposition: `${inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(filename)}`,
       }),
       { expiresIn: 300 }
     ),
@@ -100,6 +100,6 @@ The widget offers **Attach file** on every new message, and a screenshot as well
 
 An agent attaches files to a reply or an internal note with **Attach file** in the composer, by dropping them anywhere on the conversation, or by pasting a copied image. A file added to a reply or a note, by an agent or a customer, uploads as soon as it is added and goes out with the message; one removed before sending stays in your bucket until its conversation is deleted. A file on an internal note is for agents only: the widget neither lists nor serves it. The email a customer gets about a reply carries the text, not the files, which they open in the widget.
 
-Each file shows under the message it came with, in the widget and in the agent UI, and the agent UI's sidebar lists all of a conversation's files. A PNG, JPEG, GIF or WebP image shows as a picture, and an animated GIF or WebP plays; any other file shows as its name. Either one opens the file in a new tab. A visitor without a session sees the names only, since a download link needs a signed-in customer. Of a conversation's customers, only the person who opened it can attach files, so erasing a person erases their files.
+Each file shows under the message it came with, in the widget and in the agent UI, and the agent UI's sidebar lists all of a conversation's files. A PNG, JPEG, GIF or WebP image shows as a picture, and an animated GIF or WebP plays; any other file shows as its name. An image opens in a new tab, and any other file downloads. A visitor without a session sees the names only, since a download link needs a signed-in customer. Of a conversation's customers, only the person who opened it can attach files, so erasing a person erases their files.
 
 The widget and the agent UI accept PNG, JPEG, GIF, WebP, PDF and plain text, up to `maxAttachmentBytes` each. A customer may add 20 to a conversation, counting those they started and removed, and an agent 20 to a message. An email attachment of any other type is kept, but served as `application/octet-stream`, and a larger one is skipped. The package checks the type and size the browser declares; your `presignUpload` must bind them into the signed upload so the bucket enforces them. The limits are listed under [Storage](/docs/reference/adapters#storage).

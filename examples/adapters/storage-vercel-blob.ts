@@ -52,7 +52,7 @@ export const storage: StorageAdapter = {
       fields: { url: presignedUrl },
     };
   },
-  async presignDownload(pathname) {
+  async presignDownload(pathname, _filename, { inline }) {
     const validUntil = Date.now() + fiveMinutes;
     const token = await issueSignedToken({
       pathname,
@@ -65,7 +65,7 @@ export const storage: StorageAdapter = {
       access,
       validUntil,
     });
-    return getDownloadUrl(presignedUrl);
+    return inline ? presignedUrl : getDownloadUrl(presignedUrl);
   },
   async put(pathname, body, contentType) {
     await put(pathname, Buffer.from(body), {

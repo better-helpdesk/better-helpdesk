@@ -39,8 +39,8 @@ export function createHarness(overrides: Partial<HelpdeskConfig> = {}) {
     async presignUpload(key) {
       return { url: `https://s3.test/${key}`, fields: { key } };
     },
-    async presignDownload(key) {
-      return `https://s3.test/${key}?signed`;
+    async presignDownload(key, _filename, { inline }) {
+      return `https://s3.test/${key}?signed${inline ? '&inline' : ''}`;
     },
     async put(key, body) {
       objects.set(key, body);
