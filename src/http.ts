@@ -22,7 +22,7 @@ import {
   type Message,
   UNAUDITED,
 } from './db/store';
-import { formatReference } from './domain';
+import { formatReference, isInlineImage } from './domain';
 import { emitUpdated } from './events';
 import { toInbound } from './inbound/parse';
 import { fromDomainSigned } from './inbound/verify';
@@ -696,7 +696,11 @@ export function createHandler(support: Helpdesk) {
     }
     const location = await config.storage.presignDownload(
       attachment.key,
-      attachment.filename
+      attachment.filename,
+      {
+        contentType: attachment.contentType,
+        inline: isInlineImage(attachment),
+      }
     );
     return new Response(null, {
       status: 302,

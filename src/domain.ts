@@ -43,3 +43,7 @@ export function referencePattern(prefix = '', format?: string | null) {
   // The store lengthens a code by digits once its format runs out.
   return new RegExp(`\\b(?:${start}-${code}\\d*|${numbered})${end}`, 'g');
 }
+
+/** The image types a browser shows in an `<img>`; animated GIF and WebP play there on their own. */
+export const isInlineImage = (file: { contentType?: string }) =>
+  /^image\/(png|jpeg|gif|webp)$/.test(file.contentType ?? '');

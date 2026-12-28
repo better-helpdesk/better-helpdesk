@@ -21,7 +21,11 @@ type StorageAdapter = {
     key: string,
     opts: { contentType: string; maxBytes: number }
   ): Promise<{ url: string; fields: Record<string, string> }>;
-  presignDownload(key: string, filename: string): Promise<string>;
+  presignDownload(
+    key: string,
+    filename: string,
+    opts: { contentType: string; inline: boolean }
+  ): Promise<string>;
   put(key: string, body: Uint8Array, contentType: string): Promise<void>;
   exists(key: string): Promise<boolean>;
   delete(key: string): Promise<void>;
@@ -35,8 +39,8 @@ type StorageAdapter = {
       description: <>Called when a customer or an agent starts an upload. The browser sends a multipart <code>POST</code> to <code>url</code> with every entry of <code>fields</code>, then the file as <code>file</code>. <code>maxBytes</code> is <code>maxAttachmentBytes</code>. An S3 presigned POST has this shape. The package checks only the type and size the browser declares, so the signed upload must bind <code>contentType</code> and the length range up to <code>maxBytes</code>; a presigned POST does this with conditions.</>,
     },
     presignDownload: {
-      type: '(key, filename) => Promise<string>',
-      description: <>Called on a download. The route answers 302 to the returned URL. Sign it with <code>Content-Disposition: attachment</code>, so a file is downloaded rather than shown in the agent's browser.</>,
+      type: '(key, filename, opts) => Promise<string>',
+      description: <>Called when a file is opened. The route answers 302 to the returned URL. <code>inline</code> is <code>true</code> for a PNG, JPEG, GIF or WebP image: sign it with <code>Content-Disposition: inline</code>, so it opens in its tab. Sign every other file with <code>attachment</code>, so it is downloaded rather than shown in the agent's browser. An adapter that ignores <code>opts</code> keeps downloading images too.</>,
     },
     put: {
       type: '(key, body, contentType) => Promise<void>',

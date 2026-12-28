@@ -1,13 +1,12 @@
 import { useEffect, useId, useRef, useState } from 'react';
 
 import type { HostLink } from '../config';
-import { referencePattern } from '../domain';
+import { isInlineImage, referencePattern } from '../domain';
 import { useResource } from '../ui/api';
 import { CodeBlock } from '../ui/code-block';
 import {
   ATTACHABLE,
   filesByMessage,
-  isInlineImage,
   pastedFiles,
   useFileDrop,
   useStagedFiles,

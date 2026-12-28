@@ -12,6 +12,7 @@ import {
 } from 'react';
 
 import type { Locale, Translated } from '../config';
+import { isInlineImage } from '../domain';
 import {
   type Api,
   ApiError,
@@ -25,7 +26,6 @@ import {
   ATTACHABLE,
   filesByMessage,
   isAttachable,
-  isInlineImage,
   MAX_FILES,
   pastedFiles,
   useFileDrop,

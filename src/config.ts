@@ -312,7 +312,15 @@ export type StorageAdapter = {
     key: string,
     opts: { contentType: string; maxBytes: number }
   ): Promise<{ url: string; fields: Record<string, string> }>;
-  presignDownload(key: string, filename: string): Promise<string>;
+  /**
+   * `inline` is true for an image that opens in a browser tab: sign it with
+   * `Content-Disposition: inline`, and every other file with `attachment`.
+   */
+  presignDownload(
+    key: string,
+    filename: string,
+    opts: { contentType: string; inline: boolean }
+  ): Promise<string>;
   put(key: string, body: Uint8Array, contentType: string): Promise<void>;
   exists(key: string): Promise<boolean>;
   delete(key: string): Promise<void>;

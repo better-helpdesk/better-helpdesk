@@ -45,8 +45,8 @@ export const storage: StorageAdapter = {
     url: '/api/uploads/',
     fields: sign('POST', { key, type: contentType, max: String(maxBytes) }),
   }),
-  presignDownload: async (key, filename) =>
-    `/api/uploads/?${new URLSearchParams(sign('GET', { key, filename }))}`,
+  presignDownload: async (key, filename, { contentType, inline }) =>
+    `/api/uploads/?${new URLSearchParams(sign('GET', { key, filename, ...(inline && { type: contentType }) }))}`,
   async put(key, body) {
     await mkdir(dirname(fileFor(key)), { recursive: true });
     // Never over an existing file, so a signed upload cannot replace one already sent.
