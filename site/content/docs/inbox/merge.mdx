@@ -17,23 +17,25 @@ Before you merge, the agent UI names both customers with their addresses. Check 
 
 A closed conversation opens in one of two ways:
 
-- **They prove the address they had when you merged.** On an inbox with [`verifyEmail`](/docs/inbox/setup#let-visitors-confirm-their-address), the widget asks them to confirm the address and offers to send a code. An account gets in once your app sends `emailVerified` for the address. Proving another address does not open it. When you merge two conversations that were closed for different addresses, no code opens the result, and only you can let them in.
-- **You let them in.** Choose **Give access** under their name when you know from elsewhere that it is them. The next merge with somebody else's conversation closes it again.
+- **They prove the address they had when you merged.** On an inbox with [`verifyEmail`](/docs/inbox/setup#let-visitors-confirm-their-address), the widget asks them to confirm the address and offers to send a code. An account gets in once your app sends `emailVerified` for the address. Proving another address does not open it. When you merge two conversations that were closed to the same visitor for different addresses, no code opens the result for them, and only you can let them in. Two visitors each open it with their own.
+- **You let them in.** Choose **Give access** beside their name when you know from elsewhere that it is them. The next merge with somebody else's conversation closes it again.
 
-Until then your replies still go by email to the conversation's customer, at the address they typed, and stop once they type another one. Someone who wrote both conversations in the same browser notices nothing.
-
-The same holds when you add a visitor who only typed an address under **Participants**: they start with **No access yet**.
+Until then your replies still go by email to the conversation's customer, at the address they typed. Once they type another one, replies go to [the others](/docs/inbox/people#who-is-emailed-about-replies) who are known to read along instead. Someone who wrote both conversations in the same browser notices nothing.
 
 A signed-in customer's conversation, or one shared with a company, cannot be merged into a visitor's or an email sender's. A code opens those, and it must not open what somebody wrote behind your login. Merge the other way round.
+
+Two more things stop a merge: a [scheduled reply](/docs/inbox/sla#set-a-minimum-response-time) in either conversation, which has to be sent or deleted first, and someone who was [removed](/docs/inbox/people#remove-someone) from one and is listed under People on the other. Someone removed from one who reads the other only because it is shared with their company stops nothing: the merged conversation is closed to them.
 
 ## Conversations merged before the upgrade
 
 Versions up to 1.6.0 did not make this exception. The migration that comes with 1.6.1 closes conversations merged before it in the same way. It cannot tell whom an agent let in on purpose, so look for **No access yet** if a visitor says a conversation no longer opens.
 
-Do not merge anything between running the migration and the end of the deployment. What the old version merges in that time stays open to such a visitor.
+Do not merge anything between running the migration and the end of the deployment. The next version's migration closes what the old version merged in that time.
 
 The migration leaves these alone:
 
 - A signed-in customer's conversation that was merged into a visitor's. It opens to that visitor once they confirm their address.
 - A conversation merged for an account that claims an address your app does not vouch for.
 - A conversation of a visitor who confirmed another address between the merge and the upgrade.
+
+[**Remove**](/docs/inbox/people#remove-someone) closes such a conversation to them.

@@ -70,7 +70,7 @@ await helpdesk.addNote(conversationId, 'The fix is live.', {
 });
 ```
 
-Without `agentUserId` the note is from the system. Both raise `message.created` and show in open agent UIs at once. For a conversation your own system should move on, change it as an agent would:
+Without `agentUserId` the note is from the system. Both raise `message.created` and show in open agent UIs at once. A public one in an agent's name is a reply like any other: when the customer's tier has a [minimum response time](/docs/inbox/sla#set-a-minimum-response-time) left to wait, it is held, the message returned has its `deliverAt`, and the event comes when it arrives. One from the system is never held. For a conversation your own system should move on, change it as an agent would:
 
 ```ts
 await helpdesk.changeConversation(conversationId, { status: 'resolved', tags: ['incident'] });

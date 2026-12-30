@@ -1,7 +1,14 @@
 import { describe, expect, it } from 'vitest';
 
 import { type BusinessHours, resolveConfig } from './config';
-import { deadline, slaClockFor, slaPatch, slaStart, targetHours } from './sla';
+import {
+  deadline,
+  deliveryTime,
+  slaClockFor,
+  slaPatch,
+  slaStart,
+  targetHours,
+} from './sla';
 
 const office: BusinessHours = {
   timeZone: 'Europe/Zurich',
@@ -295,5 +302,39 @@ describe('a target in days', () => {
     expect(() => build('1d')).not.toThrow();
     expect(() => build('1.5d')).toThrow(/days such as "1d"/);
     expect(() => build('0d')).toThrow(/days such as "1d"/);
+  });
+});
+
+describe('deliveryTime', () => {
+  const now = at('2026-10-20T10:00:00Z');
+  const hour = 60 * 60_000;
+
+  it('counts the minimum from when the customer began to wait', () => {
+    expect(
+      deliveryTime({
+        waitingSince: at('2026-10-20T09:45:00Z'),
+        minimumMs: hour,
+        lastHeld: null,
+        now,
+      })
+    ).toEqual(at('2026-10-20T10:45:00Z'));
+  });
+
+  it('sends at once when nobody waits, there is no minimum, or it has passed', () => {
+    const since = at('2026-10-20T09:00:00Z');
+    for (const given of [
+      { waitingSince: null, minimumMs: hour },
+      { waitingSince: now, minimumMs: 0 },
+      { waitingSince: since, minimumMs: hour },
+    ]) {
+      expect(deliveryTime({ ...given, lastHeld: null, now })).toBeNull();
+    }
+  });
+
+  it('never lets a second reply overtake one that still waits', () => {
+    const lastHeld = at('2026-10-20T10:45:00Z');
+    expect(
+      deliveryTime({ waitingSince: null, minimumMs: 0, lastHeld, now })
+    ).toEqual(new Date(lastHeld.getTime() + 1));
   });
 });

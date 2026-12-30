@@ -279,6 +279,37 @@ describe('event streams', () => {
     ]);
   });
 
+  it('says nothing more to someone an agent removed, though the stream stays open', async () => {
+    h.addUser('ada');
+    h.addUser('sam', { isAgent: true });
+    const id = await open('ada', {});
+    const stream = await follow('widget/events', 'ada');
+    const reply = (body: string) =>
+      h.call('POST', `agent/conversations/${id}/messages`, {
+        user: 'sam',
+        body: { body },
+      });
+    await reply('Looking now');
+    const { contactId } = (await h.findOne('conversation', { id })) as {
+      contactId: string;
+    };
+    await h.call(
+      'DELETE',
+      `agent/conversations/${id}/participants/${contactId}`,
+      { user: 'sam' }
+    );
+    await reply('Between us');
+    await stream.settle();
+    await stream.stop();
+
+    expect(stream.changes).toEqual([
+      { conversationId: id, kind: 'message' },
+      { conversationId: id, kind: 'conversation' },
+      // Their own removal, on which the widget closes the thread.
+      { conversationId: id, kind: 'conversation' },
+    ]);
+  });
+
   it('keeps internal notes and other customers’ threads off a customer’s stream', async () => {
     h.addUser('ada');
     h.addUser('bob');

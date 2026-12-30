@@ -36,6 +36,19 @@ function render(m: HelpdeskEmail) {
           .join('\n\n'),
         ReplyTo: m.replyTo,
       };
+    case 'customer-added':
+      return {
+        Subject: `You were added to a conversation (${m.reference})`,
+        TextBody: [
+          `${m.teamName ?? 'Acme Support'} added you to a conversation. Read it and answer here:`,
+          m.url,
+          m.needsAccount && 'Sign in with this email address to open it.',
+          'If this means nothing to you, ignore this email.',
+        ]
+          .filter(Boolean)
+          .join('\n\n'),
+        ReplyTo: m.replyTo,
+      };
     case 'agent-new':
     case 'agent-reminder':
       return {

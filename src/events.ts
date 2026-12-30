@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from 'node:util';
 
 import type { HelpdeskConfig, ResolvedConfig } from './config';
-import type { Conversation, Message } from './db/store';
+import type { Agent, Conversation, Message } from './db/store';
 import { publishChange } from './realtime';
 
 export type HelpdeskEvent =
@@ -24,6 +24,14 @@ export type HelpdeskEvent =
       internal: boolean;
     }
   | {
+      /** An agent named teammates with `@`. */
+      kind: 'agent.mentioned';
+      conversation: Conversation;
+      message: Message;
+      author: Agent;
+      agents: Agent[];
+    }
+  | {
       kind: 'conversation.updated';
       conversation: Conversation;
       before: Partial<Conversation>;
@@ -36,13 +44,29 @@ export async function emit(config: HelpdeskConfig, event: HelpdeskEvent) {
   } catch (error) {
     console.error(`[helpdesk] onEvent ${event.kind} failed`, error);
   }
+  // The message they are named in was published as one.
+  if (event.kind === 'agent.mentioned') return;
   await publishChange(config.realtime, {
     conversationId: event.conversation.id,
     kind: event.kind === 'message.created' ? 'message' : 'conversation',
-    ...(event.kind === 'message.created' &&
-      event.internal && { internal: true }),
+    ...(isInternal(event) && { internal: true }),
   });
 }
+
+/** What the customer's stream must not carry: a note, or a sign that the team is at work on a held reply. */
+const isInternal = (event: HelpdeskEvent) =>
+  event.kind === 'message.created'
+    ? event.internal
+    : event.kind === 'conversation.updated' &&
+      event.agentId !== null &&
+      event.conversation.heldUntil !== null;
+
+/** What waits for a held reply is reported once it happens, not when an agent chose it. */
+const HELD: (keyof Conversation)[] = [
+  'heldUntil',
+  'heldStatus',
+  'heldStatusBy',
+];
 
 const TRACKED = [
   'status',
@@ -67,13 +91,24 @@ export async function emitUpdated(
   by?: 'customer'
 ) {
   if (!updated) return;
-  const keys = Object.keys(patch) as (keyof Conversation)[];
+  const keys = (Object.keys(patch) as (keyof Conversation)[]).filter(
+    key => !HELD.includes(key)
+  );
   const before = Object.fromEntries(
     keys
       .filter(key => !isDeepStrictEqual(old[key], updated[key]))
       .map(key => [key, old[key]])
   );
-  if (Object.keys(before).length === 0) return;
+  if (Object.keys(before).length === 0) {
+    if (HELD.some(key => !isDeepStrictEqual(old[key], updated[key]))) {
+      await publishChange(config.realtime, {
+        conversationId: updated.id,
+        kind: 'conversation',
+        internal: true,
+      });
+    }
+    return;
+  }
   await emit(config, {
     kind: 'conversation.updated',
     conversation: updated,

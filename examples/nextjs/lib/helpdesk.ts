@@ -182,6 +182,7 @@ export const helpdesk = buildHelpdesk({
       name: { en: 'Support' },
       public: true,
       title: { en: 'Harbor support' },
+      widgetUrl: `${process.env.DEMO_URL ?? 'http://localhost:3000'}/support/`,
       replyPromise: { en: 'We answer within a few hours on weekdays.' },
       receipt: true,
       privacyUrl: { en: '/privacy/' },

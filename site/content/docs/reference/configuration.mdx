@@ -110,7 +110,7 @@ export const helpdesk = buildHelpdesk({
     },
     onEvent: {
       type: '(event: HelpdeskEvent) => Promise<void>',
-      description: <>Told about new conversations, new messages and conversation changes once they are stored. Awaited inside the request; what it throws is logged and never returned. See <a href="/docs/app/events">Events</a>.</>,
+      description: <>Told about new conversations, new messages, mentions of teammates and conversation changes once they are stored. Awaited inside the request; what it throws is logged and never returned. See <a href="/docs/app/events">Events</a>.</>,
     },
     realtime: {
       type: 'RealtimeAdapter',
@@ -277,7 +277,8 @@ Fixed limits that are not configurable are listed under [HTTP routes](/docs/refe
 
 - `identityTokenSecret` is set and shorter than 32 bytes.
 - An inbox's `hours` fails validation; the message names the inbox. The rules are on [Inboxes](/docs/inbox/inboxes#businesshours).
-- `sla` fails validation: a target without `respond` or `resolve`, a target that is not a positive number of hours, `warnAt` outside 0 to 1, or hours that break the rules above.
+- An inbox's `widgetUrl` is not an absolute `http` or `https` URL.
+- `sla` fails validation: a target without `respond`, `resolve` or `reply`, a target that is not a positive number of hours, `warnAt` outside 0 to 1, hours that break the rules above, or a `minResponseMinutes` that is out of range or longer than a target of the same policy, where a target in days counts 24 hours a day.
 - `referenceFormat` is longer than 32 characters, has no `#` or `X`, or holds anything but `#`, capital letters, digits and single hyphens between them.
 - `priorities` is empty, repeats a word, or has one longer than 50 characters; or an inbox's `defaultPriority` or `priorities.options`, `priorityLabels` or an SLA target names a priority that is not in the list.
 
@@ -372,6 +373,7 @@ The value of `sla`. `SlaConfig`, `SlaPolicy`, `SlaTarget` and `Priority` are exp
 <TypeTable
   type={{
     targets: { type: 'Partial<Record<Priority, SlaTarget>>', required: true, description: 'A target per priority. A priority left out has no deadline under this policy.' },
+    minResponseMinutes: { type: 'number', default: 'none', description: <>The least a customer under this policy waits for a reply, in minutes from when they began to wait, around the clock whatever <code>hours</code> says. A reply written sooner is held until then. A whole number from 1 to 10,080, a week. See <a href="/docs/inbox/sla#set-a-minimum-response-time">Set a minimum response time</a>.</> },
     hours: { type: "BusinessHours | 'always'", description: <>The hours every target in this policy counts, unless a target names its own. <code>'always'</code> counts every hour. Unset, the inbox's <code>hours</code> apply, and every hour when the inbox has none.</> },
   }}
 />
@@ -414,7 +416,7 @@ What `resolveTier` receives. Exported as a type.
   type={{
     user: { type: 'HelpdeskUser | null', required: true, description: <>The signed-in customer, or <code>null</code> for a visitor, an email or a conversation an agent opened.</> },
     orgId: { type: 'string | null', required: true, description: 'The organization the conversation is filed under, as your app ids it.' },
-    email: { type: 'string | null', required: true, description: "The customer's address, lower-cased." },
+    email: { type: 'string | null', required: true, description: "The customer's address, lower-cased. For a visitor it is what they typed, and for an email what its From header says, proven or not." },
     inbox: { type: 'string', required: true },
     context: { type: 'ConversationContext', required: true, description: <>What the widget captured, with the host context under <code>host</code>; empty for email and agent-opened conversations.</> },
   }}

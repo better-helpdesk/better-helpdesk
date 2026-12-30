@@ -224,8 +224,15 @@ export const adminCss = `
 .sa-pill[data-tone="late"] { color: var(--a-danger); }
 .sa-pill[data-tone="soon"] { color: var(--a-warn); }
 .sa-who { display: flex; align-items: center; gap: 10px; min-width: 0; }
-.sa-who .sa-fine { display: block; }
+.sa-people { display: grid; gap: 12px; }
+.sa-people ul { display: grid; gap: 8px; padding: 0; list-style: none; }
+.sa-person { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; align-items: center; gap: 10px; min-height: 36px; }
+.sa-person > span:not(.sa-avatar) > span { display: block; overflow-wrap: anywhere; }
+.sa-locked > .sa-person-actions { grid-column: 2; display: flex; flex-wrap: wrap; gap: 0 16px; margin-top: -6px; }
+.sa .sa-person .sa-link { min-height: 28px; color: var(--a-muted); }
+.sa .sa-option { display: block; width: 100%; margin-top: 4px; text-align: start; }
 .sa-avatar { width: 28px; height: 28px; border-radius: 50%; flex: none; display: grid; place-items: center; font-size: 11px; font-weight: 700; background: var(--a-head); color: var(--a-fg); }
+.sa-avatar > svg { width: 14px; height: 14px; color: var(--a-muted); }
 .sa-avatar[data-agent="true"] { background: var(--a-accent); color: var(--a-accent-fg); }
 .sa-viewers { display: inline-flex; vertical-align: middle; margin-inline-start: 6px; }
 .sa-viewers .sa-avatar { width: 20px; height: 20px; font-size: 9px; box-shadow: 0 0 0 2px var(--a-bg); }
@@ -430,12 +437,28 @@ export const adminCss = `
 .sa-msg[data-author="agent"] > div { justify-items: end; }
 .sa-msg-body { max-width: min(100%, 65ch); }
 .sa-msg[data-internal="true"] .sa-msg-body { background: var(--a-note); border: 1px dashed var(--a-note-border); }
+/* After the team's own tint, which ties with it: not sent yet, so no fill, and a line that is not closed. */
+.sa-msg[data-held] .sa-msg-body { background: var(--a-bg); border: 1px dashed var(--a-muted); }
+.sa-msg[data-held] .rt-dialog { width: min(100%, 65ch); }
+.sa-msg:focus { outline: none; }
+.sa-msg:focus-visible { outline: 2px solid var(--a-focus); outline-offset: 6px; border-radius: var(--a-r-inner); }
+.sa-held .sa-row-actions { margin-top: 6px; flex-wrap: wrap; }
+.sa-held .rt-dialog + .sa-fine { margin-top: 6px; }
+.sa-scheduled { gap: 5px; }
+.sa-scheduled svg, .sa-hold svg { flex: none; width: 14px; height: 14px; }
+.sa-held > p { text-align: end; }
+.sa-crossed { margin-top: 6px; font-size: 13px; color: var(--a-warn); }
+.sa-crossed:empty { margin: 0; }
+.sa-hold { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--a-muted); }
+.sa-hold:empty { position: absolute; }
 .sa-msg header { font-size: 12px; color: var(--a-muted); margin-bottom: 6px; white-space: normal; }
 .sa-msg-files { display: grid; justify-items: inherit; gap: 2px; margin-top: 6px; font-size: 13px; min-width: 0; overflow-wrap: anywhere; }
 .sa-msg-files a { color: var(--a-accent); }
 /* On the link: a percentage on the image would size the box for its full width. */
 .sa-msg-files a:has(img) { max-width: min(100%, 360px); }
 .sa-msg-image { display: block; max-width: 100%; max-height: 280px; height: auto; border-radius: var(--a-r-inner); border: 1px solid var(--a-border); }
+.sa-msg header .sa-pill { vertical-align: middle; }
+.sa-nowrap { white-space: nowrap; }
 .sa-msg header strong { color: var(--a-fg); font-weight: 600; }
 
 .sa-suggest { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 14px; border-radius: var(--a-radius); background: var(--a-subtle); border: 1px solid var(--a-border); font-size: 13px; }
@@ -584,6 +607,11 @@ export const adminCss = `
 .sa-report :is(th, td) + :is(th, td) { padding-left: 0; text-align: right; font-variant-numeric: tabular-nums; }
 .sa-report.sa-missed :is(th, td):not(:last-child) { text-align: left; }
 .sa-toast { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); background: var(--a-accent); color: var(--a-accent-fg); padding: 8px 14px; border-radius: var(--a-r-control); font-size: 13px; z-index: 50; }
+/* Under the conversation's head: at the bottom it would lie on the reply box, or on "Send now". */
+@supports (top: anchor(bottom)) {
+  .sa-convo-head { anchor-name: --sa-convo-head; }
+  .sa:has(.sa-convo-head) .sa-toast { top: calc(anchor(--sa-convo-head bottom, 12px) + 12px); bottom: auto; left: anchor(--sa-convo-head center, 50%); }
+}
 .sa-toast:empty { padding: 0; }
 .sa-notice .sa-btn { color: var(--a-fg); }
 .sa-toast:not(:empty) { animation: sa-wait 150ms ease-out; }

@@ -16,7 +16,7 @@ Better Helpdesk keeps everything in the host's database: in one schema, `helpdes
 | [`identity`](#identity) | The ways a contact is known |
 | [`agent`](#agent) | Support team members |
 | [`conversation`](#conversation) | Conversations |
-| [`participant`](#participant) | Contacts added to a conversation besides its own |
+| [`participant`](#participant) | Contacts added to a conversation besides its own, and people removed from it |
 | [`message`](#message) | Messages and internal notes |
 | [`conversation_event`](#conversation_event) | A conversation's timeline |
 | [`attachment`](#attachment) | Files, by storage key |
@@ -101,7 +101,7 @@ A row is written on an agent's first request, keyed by the host's user id. The p
 | `inbox` | `text` | no | | A key of `inboxes`. |
 | `type` | `text` | no | | One of `types`. |
 | `kind` | `text` | no | `ticket` | `chat` for a message the customer wrote, `ticket` for a form with a subject or an email. |
-| `status` | `text` | no | `open` | `open`, `pending` or `resolved`. |
+| `status` | `text` | no | `open` | `open`, `pending` or `resolved`. While a reply is held it stays as the customer sees it; `held_status` is what agents go by. |
 | `priority` | `text` | no | `normal` | One of `priorities`: `low`, `normal`, `high` or `urgent` unless the host set its own. |
 | `tier` | `text` | yes | | One of `tiers`, from `resolveTier` or an agent; picks the SLA policy. |
 | `channel` | `text` | no | `widget` | Where it came in: `widget`, `email`, `agent` or `api`. |
@@ -116,18 +116,21 @@ A row is written on an agent's first request, keyed by the host's user id. The p
 | `waiting_since` | `timestamptz` | yes | | Set while the customer has the last word. |
 | `reminded_at` | `timestamptz` | yes | | When the last reminder was queued. |
 | `snoozed_until` | `timestamptz` | yes | | On a `pending` conversation, when `runJobs` reopens it. |
+| `held_until` | `timestamptz` | yes | | When the next reply held for a [minimum response time](/docs/inbox/sla#set-a-minimum-response-time) reaches the customer. `null` when none is held. Indexed. |
+| `held_status` | `text` | yes | | The `status` that comes with the last held reply: `pending`, or what an agent or the customer set meanwhile. `open` once the customer wrote again. |
+| `held_status_by` | `uuid` | yes | | The `agent.id` that chose `held_status`; `null` when no agent did. |
 | `customer_seen_at` | `timestamptz` | yes | | When the customer last read it in the widget. |
 | `agent_seen_at` | `timestamptz` | yes | | `last_message_at` as of the last time any agent opened it. |
 | `agent_typing_until` | `timestamptz` | yes | | Set while an agent writes a reply; the customer sees them typing until it passes. |
 | `customer_typing_until` | `timestamptz` | yes | | Set while the customer writes in the widget; the agents see them typing until it passes. |
-| `last_message_at` | `timestamptz` | no | `now()` | |
+| `last_message_at` | `timestamptz` | no | `now()` | Internal notes and held replies leave it alone. |
 | `resolved_at` | `timestamptz` | yes | | Retention counts from it. |
 | `merged_into_id` | `uuid` | yes | | The conversation this one was merged into; set to `null` when that one is deleted. |
 | `rating` | `text` | yes | | `good` or `bad`. |
 | `rating_score` | `integer` | yes | | 1 to 5 on the five-point scale; `rating` is derived from it. |
 | `rating_comment` | `text` | yes | | |
 | `rated_at` | `timestamptz` | yes | | |
-| `first_responded_at` | `timestamptz` | yes | | The first public agent reply. Backfilled from the messages when the column arrived. |
+| `first_responded_at` | `timestamptz` | yes | | The first public agent reply, a held one from when it arrived. Backfilled from the messages when the column arrived. |
 | `respond_by` | `timestamptz` | yes | | When the first reply is due, from the SLA policy; kept once answered, so a report can tell whether it was met. |
 | `resolve_by` | `timestamptz` | yes | | When the resolution is due. Moves forward by the time the clock was paused, so it is read as of the last resume. |
 | `sla_due_at` | `timestamptz` | yes | | The nearest deadline still to meet while the status is `open`; the inbox sorts by it. Indexed. |
@@ -147,10 +150,11 @@ A row is written on an agent's first request, keyed by the host's user id. The p
 | --- | --- | --- | --- |
 | `conversation_id` | `uuid` | no | Deleted with the conversation. |
 | `contact_id` | `uuid` | no | Deleted with the contact. |
-| `invited_at` | `timestamptz` | yes | When an agent added them or gave them access; `null` for someone who joined another way, such as by a merge, and in rows from before the column arrived. |
-| `email` | `text` | yes | The address the row was written for, lower-cased. Without `invited_at`, the conversation is [closed](/docs/inbox/merge#merge-conversations-of-two-people) to this contact until they prove it. `null` when it holds for no address. Indexed. |
+| `invited_at` | `timestamptz` | yes | When an agent added them; `null` for someone who joined another way, such as by a merge, and in rows from before the column arrived. |
+| `removed_at` | `timestamptz` | yes | When an agent removed them. The row then keeps them out, whatever else would let them in. |
+| `email` | `text` | yes | The address the row holds for, lower-cased: whoever proves it may read along when `invited_at` is set, and is kept out when `removed_at` is, as is whoever goes by the contact's own address. With neither, a merge [closed the conversation](/docs/inbox/merge#merge-conversations-of-two-people) to this contact until they prove it. `null` when the row holds for the contact alone. Indexed. |
 
-The primary key is the pair. The conversation's own contact needs no row; one with only an `email` closes it to them as well.
+The primary key is the pair. The conversation's own contact needs no row; one with `removed_at`, or with only an `email`, keeps them out as well. [Add and remove people](/docs/inbox/people) says what each means for the person.
 
 ## message
 
@@ -162,9 +166,10 @@ The primary key is the pair. The conversation's own contact needs no row; one wi
 | `contact_id` | `uuid` | yes | | The author, for a contact's message; set to `null` when the contact is deleted. |
 | `agent_id` | `uuid` | yes | | The author, for an agent's message; set to `null` when the agent row is deleted. |
 | `body` | `text` | no | | The text, with Markdown formatting. |
-| `internal` | `boolean` | no | `false` | A note only agents see. |
+| `internal` | `boolean` | no | `false` | A note only agents see, or a reply the customer does not have yet; see `deliver_at`. |
 | `verified` | `boolean` | yes | | A customer message whose author proved who they are: a host user with a verified email, or mail their domain signed. `null` on messages stored before the column existed. |
 | `email_message_id` | `text` | yes | | Message-ID of the email it came from. Unique. |
+| `deliver_at` | `timestamptz` | yes | | Set on a reply held for a [minimum response time](/docs/inbox/sla#set-a-minimum-response-time): when it reaches the customer. On delivery `internal` becomes `false`, `created_at` becomes the time it arrived, and this `null`. |
 | `created_at` | `timestamptz` | no | `now()` | |
 | `search` | `tsvector` | | generated | From `body`, with the `simple` configuration. |
 
@@ -186,7 +191,8 @@ The primary key is the pair. The conversation's own contact needs no row; one wi
 | `reopened` | none; a customer wrote on a resolved conversation |
 | `email.sent` | `{ kind, to }`: the email kind (`agent-sla` among them), or `agent-reopened`, and the list of addresses |
 | `mentioned` | `{ agentIds }` |
-| `participant.added` | `{ contactId }` |
+| `participant.added`, `participant.removed` | `{ contactId }` |
+| `reply.sent-now`, `reply.edited`, `reply.deleted` | none; an agent sent a held reply early, rewrote or deleted it |
 | `merged.into`, `merged.from` | `{ conversationId, reference }` |
 | `suggestion.accepted`, `suggestion.dismissed` | none |
 
@@ -246,6 +252,7 @@ One row per agent request that is not a `GET` and succeeded, except the typing i
 | `recipients` | The agent ids chosen to receive emails about new requests; empty means everyone seen in the last 30 days. |
 | `rating-link-secret` | The key that signs rating links, generated on first use. |
 | `email-code-secret` | The key behind the codes that confirm an address, generated on first use. |
+| `invitation-secret` | The key that signs the links in `customer-added` emails, generated on first use. |
 | `views:shared` | Saved views shared with the team. |
 | `views:agent:{agentId}` | An agent's own saved views. |
 | `notifications-seen:{agentId}` | When the agent last read their notifications. |
@@ -299,13 +306,15 @@ A job's row is deleted once it completes.
 
 | `kind` | Does |
 | --- | --- |
-| `notify-agents` | Sends `agent-new`. After a partial failure, `reached` in the payload lists the agents who have it; so do `notify-mentioned`, `agent-reminder` and `sla-notice`. |
+| `notify-agents` | Sends `agent-new`. After a partial failure, `reached` in the payload lists the agents who have it; so do `notify-mentioned`, `agent-reminder` and `sla-notice`, and `notify-customer` with contacts. |
 | `notify-mentioned` | Sends `agent-mention`. |
-| `notify-customer` | Sends `customer-reply`, two minutes after the reply, to the customer of the conversation it was written in, also when that one was merged since, and even if retention deleted it. |
+| `notify-customer` | Sends `customer-reply`, two minutes after the reply, to the customer of the conversation it was written in, also when that one was merged since, and even if retention deleted it. Once an agent removed that customer, to [everyone left](/docs/email/messages#who-gets-the-replies). |
+| `notify-added` | Sends `customer-added`. |
 | `send-receipt` | Sends `customer-receipt`. |
 | `send-code` | Sends `customer-code`. The payload holds the address, not the code. |
 | `agent-reminder` | Sends `agent-reminder`. |
 | `sla-notice` | Sends `agent-sla`. |
+| `delete-files` | Deletes the files of a held reply an agent deleted from your storage. |
 | `ai-triage` | Runs AI triage. |
 
 ## rate_limit

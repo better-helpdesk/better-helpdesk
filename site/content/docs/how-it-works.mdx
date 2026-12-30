@@ -46,7 +46,7 @@ A helpdesk needs to send mail, receive it, store files, and perhaps call a langu
 | Inbound email | `inboundWebhookSecret` | A relay that forwards each raw message to the inbound route |
 | AI | `ai` | A `generate()` function that returns an object matching a given schema |
 | Help search | `help` | A `search(query, locale)` function over your own documentation |
-| Events | `onEvent` | A function told about new conversations, new messages and changes to a conversation |
+| Events | `onEvent` | A function told about new conversations, new messages, mentions of teammates and changes to a conversation |
 
 When an adapter is missing, its feature is not there: without `storage` there are no attachments, without `email` nobody is mailed, without `ai` there are no suggestions or drafts. Nothing falls back to a service the package runs on its own, because there is none. [Adapters](/docs/reference/adapters) lists every interface and its methods.
 
@@ -58,7 +58,7 @@ A few hooks work the same way in the other direction, asking your app for what o
 
 **On your server.** The handler runs inside your app's request handling. It calls your `identify` to learn who is behind a widget or agent request, and it awaits your `onEvent` inside the request that caused the event, so a slow handler slows that request.
 
-**On your schedule.** Some work should not happen inside a request: a reminder when a customer has waited too long, the email that tells them about a reply, the deletion of conversations past `retentionDays`. The package puts that work in its `job` table, and your scheduler runs it by calling `helpdesk.runJobs()` or `POST {basePath}/jobs`. A run wakes snoozed conversations that are due, queues reminders, applies retention, and then works through queued jobs until its time budget is spent. A job that fails stays in the table and is tried again on a later run, each time after a longer wait, until it has failed five times. The email about an agent's reply waits two minutes before it goes out, and it is skipped if the customer has already read the reply in the widget.
+**On your schedule.** Some work should not happen inside a request: a reminder when a customer has waited too long, the email that tells them about a reply, the deletion of conversations past `retentionDays`. The package puts that work in its `job` table, and your scheduler runs it by calling `helpdesk.runJobs()` or `POST {basePath}/jobs`. A run delivers scheduled replies and wakes snoozed conversations that are due, queues reminders, works through queued jobs until its time budget is spent, and then applies retention. A job that fails stays in the table and is tried again on a later run, each time after a longer wait, until it has failed five times. The email about an agent's reply waits two minutes before it goes out, and it is skipped if the customer has already read the reply in the widget.
 
 **Outside your app.** A relay, such as an email worker or your mail provider's inbound webhook, turns incoming mail into a POST. Your mail provider sends what `email.send` hands it. Your storage holds the files. Each of these is something you already run or choose, and the helpdesk only ever reaches it through the adapter you wrote.
 

@@ -54,7 +54,8 @@ package.
   conversation.
 - Service levels: tiers, an SLA policy per tier and priority with response
   and resolution targets, a clock that pauses while the customer has the
-  ball, warnings and breaches, attainment on the Statistics page. Roles
+  ball, a minimum response time per policy, warnings and breaches,
+  attainment on the Statistics page. Roles
   (agent, supervisor, viewer) and an audit log. Conversations the team
   opens, host functions for notes and changes, export and import of history.
 - Adapters for storage, AI (schema-typed prompts), help search and scheduled

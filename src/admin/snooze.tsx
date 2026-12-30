@@ -38,6 +38,17 @@ export function formatSnooze(date: string | Date, locale: Locale) {
   }).format(new Date(date));
 }
 
+/** When a scheduled reply arrives: the time alone when that is today. */
+export function formatDelivery(date: string, locale: Locale) {
+  const at = new Date(date);
+  return at.toDateString() === new Date().toDateString()
+    ? new Intl.DateTimeFormat(dateLocale(locale), {
+        hour: '2-digit',
+        minute: '2-digit',
+      }).format(at)
+    : formatSnooze(at, locale);
+}
+
 export const localInput = (date: Date) =>
   new Date(date.getTime() - date.getTimezoneOffset() * 60_000)
     .toISOString()

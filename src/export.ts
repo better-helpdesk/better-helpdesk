@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { createStore, type HelpdeskStore } from './db/store';
+import { type Contact, createStore, type HelpdeskStore } from './db/store';
 import { formatReference } from './domain';
 import type { ImportReport } from './import';
 
@@ -29,11 +29,24 @@ export type ExportedConversation = {
   ratingComment: string | null;
   contact: { name: string | null; email: string | null };
   company: { name: string; domain: string | null } | null;
-  participants: { name: string | null; email: string | null }[];
+  participants: {
+    name: string | null;
+    email: string | null;
+    /** An agent added them, so whoever proves the address may read along. */
+    invited?: boolean;
+    /** An agent removed them; the conversation's own contact is listed only then. */
+    removed?: boolean;
+    /** The address the removal holds for; null when it holds for them alone. */
+    removedAddress?: string | null;
+    /** The conversation's own contact. */
+    opener?: boolean;
+  }[];
   messages: {
     author: 'contact' | 'agent' | 'system';
     name: string | null;
     email: string | null;
+    /** Which of `participants` wrote it, when one did; two can have the same address. */
+    participantIndex?: number;
     body: string;
     internal: boolean;
     createdAt: string;
@@ -84,6 +97,12 @@ export async function* exportConversations(
           contacts.set(m.message.contactId, author?.email ?? null);
         }
       }
+      // The conversation's own contact is among them only once removed from it.
+      const listed = people.filter(p => !p.main || p.removedAt);
+      const indexOf = (contactId: string | null) => {
+        const index = listed.findIndex(p => p.contact.id === contactId);
+        return index < 0 ? {} : { participantIndex: index };
+      };
       yield {
         reference: formatReference(prefix, c.code ?? c.number),
         inbox: c.inbox,
@@ -106,16 +125,23 @@ export async function* exportConversations(
         company: company
           ? { name: company.name, domain: company.domain }
           : null,
-        participants: people
-          .filter(p => !p.main)
-          .map(p => ({ name: p.contact.name, email: p.contact.email })),
+        participants: listed.map(p => ({
+          name: p.contact.name,
+          email: p.contact.email,
+          ...(p.invitedAt && { invited: true }),
+          ...(p.removedAt && { removed: true, removedAddress: p.email }),
+          ...(p.main && { opener: true }),
+        })),
         messages: messages.map(m => ({
           author: m.message.authorType,
           name: m.agentName ?? m.contactName,
           email:
             (m.message.agentId && agents.get(m.message.agentId)) ||
-            (m.message.contactId && contacts.get(m.message.contactId)) ||
+            (m.message.authorType === 'contact' &&
+              m.message.contactId &&
+              contacts.get(m.message.contactId)) ||
             null,
+          ...indexOf(m.message.contactId),
           body: m.message.body,
           internal: m.message.internal,
           createdAt: m.message.createdAt.toISOString(),
@@ -172,13 +198,24 @@ const line = z.object({
     })
     .nullable()
     .optional(),
-  participants: z.array(person).max(50).optional(),
+  participants: z
+    .array(
+      person.extend({
+        invited: z.boolean().optional(),
+        removed: z.boolean().optional(),
+        removedAddress: z.email().max(254).nullable().optional(),
+        opener: z.boolean().optional(),
+      })
+    )
+    .max(50)
+    .optional(),
   messages: z
     .array(
       z.object({
         author: z.enum(['contact', 'agent', 'system']),
         name: z.string().max(200).nullable().optional(),
         email: z.email().max(254).nullable().optional(),
+        participantIndex: z.number().int().min(0).optional(),
         body: z.string().min(1).max(20_000),
         internal: z.boolean().optional(),
         createdAt: dateString,
@@ -287,7 +324,38 @@ export async function importConversations(
     // here when the import is run again.
     await store.adapter.transaction(async tx => {
       const db = createStore(tx, store.options);
-      const contact = await contactFor(db, c.contact);
+      const participants = c.participants ?? [];
+      type Listed = (typeof participants)[number];
+      // Nobody confirmed the address of someone removed for themselves alone. It
+      // may be another's, so they become a contact that does not have it.
+      const apart = (p: Listed) => {
+        if (!p.removed || p.removedAddress !== null) return undefined;
+        const name =
+          p.name && p.email ? `${p.name} (${p.email})` : (p.name ?? p.email);
+        return db.createContact({ name: name?.slice(0, 200), email: null });
+      };
+      const addressOnly = (address: string) => {
+        const email = address.toLowerCase();
+        return db.createContact(
+          { name: null, email },
+          { channel: 'email', externalId: email, verified: false }
+        );
+      };
+      const opener = participants.find(p => p.opener);
+      const contact =
+        (opener && (await apart(opener))) ?? (await contactFor(db, c.contact));
+      const contacts: Contact[] = [];
+      for (const p of participants) {
+        const found = p.opener
+          ? contact
+          : ((await apart(p)) ?? (await contactFor(db, p)));
+        contacts.push(
+          // Here their address may be the customer's too, whom nobody removed.
+          p.removed && !p.opener && found.id === contact.id && p.email
+            ? await addressOnly(p.email)
+            : found
+        );
+      }
       let companyId = contact.companyId;
       if (c.company) {
         const company =
@@ -365,7 +433,11 @@ export async function importConversations(
           emailMessageId: first.emailMessageId || undefined,
           ...(first.author === 'agent'
             ? { agentId: firstAgentId ?? undefined }
-            : { contactId: contact.id, verified: false }),
+            : {
+                contactId: (contacts[first.participantIndex ?? -1] ?? contact)
+                  .id,
+                verified: false,
+              }),
         },
         { sla: false }
       );
@@ -386,9 +458,10 @@ export async function importConversations(
         const email = m.email?.toLowerCase();
         const author =
           m.author === 'contact'
-            ? email && email !== contact.email
-              ? await contactFor(db, m)
-              : contact
+            ? (contacts[m.participantIndex ?? -1] ??
+              (email && email !== contact.email
+                ? await contactFor(db, { name: m.name, email })
+                : contact))
             : null;
         if (author && author.id !== contact.id) {
           await db.addParticipant(conversation.id, author.id);
@@ -408,10 +481,26 @@ export async function importConversations(
           createdAt: new Date(m.createdAt),
         });
       }
-      for (const p of c.participants ?? []) {
-        const participant = await contactFor(db, p);
-        if (participant.id !== contact.id) {
+      // Removals last: they also hold for whoever wrote a message above.
+      const joined = participants.map((p, i) => ({
+        p,
+        participant: contacts[i] as Contact,
+      }));
+      for (const { p, participant } of [
+        ...joined.filter(({ p }) => !p.removed),
+        ...joined.filter(({ p }) => p.removed),
+      ]) {
+        if (p.invited) await db.invite(conversation.id, participant);
+        else if (participant.id !== contact.id) {
           await db.addParticipant(conversation.id, participant.id);
+        }
+        if (!p.removed) continue;
+        await db.removePerson(conversation.id, participant.id);
+        // They went by another address when they were removed.
+        const then = p.removedAddress?.toLowerCase();
+        if (then && then !== participant.email) {
+          const named = await addressOnly(then);
+          await db.removePerson(conversation.id, named.id);
         }
       }
     });

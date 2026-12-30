@@ -15,6 +15,8 @@ The message box has an emoji picker with about 150 common emoji, searched by nam
 
 A click on the reference at the top of a conversation, such as `ACME-1042`, copies a link to it: the address of the current page with `?helpdesk=` and the conversation's id. The page's own query string is left out, since it can carry a sign-in or reset token. Opening the link opens the widget on that conversation. The link grants nothing: the customer who wrote it can read it once signed in, and so can their colleagues when it is shared with their organization. An agent who follows it gets a button to the conversation in the inbox. If your sign-in sends people back to the page they came for, keep the query string.
 
+Someone an agent [adds to a conversation](/docs/inbox/people) gets a link of the same kind by email, to the page in the inbox's `widgetUrl`. For a reader who needs no account, it also carries `helpdesk-invite`: the widget then offers to send a code to the address the email went to, and opens the conversation once the code is entered. Nothing is sent before they ask for it.
+
 ## In a React app
 
 Render `HelpdeskWidget` once, in the layout that wraps the pages where customers need it:

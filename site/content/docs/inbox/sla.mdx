@@ -1,6 +1,6 @@
 ---
 title: Set service levels
-description: Give each tier of customer response and resolution targets, let the jobs run warn and record breaches, and read attainment on the Statistics page.
+description: Give each tier of customer response and resolution targets and a minimum response time, let the jobs run warn and record breaches, and read attainment on the Statistics page.
 ---
 
 A service level is a promise to answer and to resolve within a time, usually different for an enterprise customer than for everyone else. Better Helpdesk keeps the promise as code in your config: tiers, a target per tier and priority, and the hours each one counts. The package starts the clocks, pauses them while the customer has the ball, warns before a deadline and records a breach after it, and reports attainment. There is no rule builder; a change to a target is a pull request. Every option is described in the [configuration reference](/docs/reference/configuration#service-levels-and-tiers).
@@ -36,7 +36,7 @@ await helpdesk.refreshTiers({ orgId: subscription.orgId });
 
 - **The customer writes again.** Each customer message asks `resolveTier` once more.
 
-Either way, `resolveTier` is asked with the conversation's organization, the customer's address, its inbox and its context; `user` is `null`. A conversation whose answer differs moves to the new tier: its deadlines are set afresh from its start, the timeline records the change, and `conversation.updated` reports it. A tier an agent chose by hand stands, so neither changes it. Resolved and merged conversations are left as they are, and a `resolveTier` that throws changes nothing.
+Either way, `resolveTier` is asked with the conversation's organization, the customer's address, its inbox and its context; `user` is `null`, so a tier decided by `user` would change here. A conversation whose answer differs moves to the new tier: its deadlines are set afresh from its start, the timeline records the change, and `conversation.updated` reports it. A tier an agent chose by hand stands, so neither changes it. Resolved and merged conversations are left as they are, and a `resolveTier` that throws changes nothing.
 
 ## Write the policy
 
@@ -120,8 +120,67 @@ The widget asks `resolveTier` who the signed-in customer is before it shows the 
 - A conversation an agent opens starts pending and has no response target; its resolution clock starts when the customer answers.
 - A new tier or priority sets both deadlines afresh from the conversation's start. A deadline that moved into the future gets a new warning and breach.
 - A target that counts in business hours skips [closed days](/docs/inbox/setup#close-on-holidays), such as public holidays.
+- A reply held for a [minimum response time](#set-a-minimum-response-time) stops the clocks when it reaches the customer, not when it is written.
 
 The widget and the receipt tell the customer when a reply is due, the next reply included. The inbox shows the time left or overdue on each row and sorts by the nearest deadline with **Sort: Nearest deadline**; the conversation shows its deadlines under its properties. Statistics count attainment for the response and resolution targets.
+
+## Set a minimum response time
+
+A faster answer is only worth paying for when the slower one is slower, on a quiet day too. `minResponseMinutes` is the least a customer under a policy waits for a reply. One written sooner is held, and reaches them once the time is up:
+
+```ts title="lib/helpdesk.ts"
+sla: {
+  tiers: {
+    free: {
+      minResponseMinutes: 60,
+      targets: { normal: { respond: 24 } },
+    },
+    pro: { targets: { normal: { respond: 2 } } },
+  },
+},
+```
+
+The time counts from when the customer began to wait, around the clock and never from when the agent sent. With 60 minutes, a reply written 8 minutes after the question arrives 52 minutes later, and one written after two hours arrives at once. Internal notes are never held. Neither is a reply to someone who is not waiting, such as an afterthought to an answer they already have. Resolving a conversation nobody answered is no way around it: a reply after that is held as well, and the conversation stays resolved when it arrives.
+
+### What the customer sees
+
+Nothing, until the reply arrives. The widget shows no message, no preview, no unread mark, no file and no typing, the status stays as it was, and no email goes out. The reply then carries the time it arrived, and the usual email follows two minutes later unless they have read it by then.
+
+### What agents see
+
+The composer says before sending when a reply written now would arrive, and its button reads **Send later**. Once sent, the reply stands in the conversation, marked **Scheduled** with the time it arrives:
+
+- **Send now** delivers it at once. With others scheduled before it, the button says how many go out, and they arrive in their order.
+- **Edit** is there for its author alone. Save before the reply arrives; after that, the customer has the earlier text.
+- **Delete** is there for every agent. When no other reply is scheduled, the conversation is back with your team.
+
+Each of the three leaves a row on the timeline. A second reply written while one is scheduled arrives right after the first, never before it.
+
+A conversation with a scheduled reply counts as answered: it leaves the open conversations, gets no reminder, and no warning about a deadline the reply arrives in time to meet. **Scheduled** in the inbox lists such conversations, the next to arrive first. When the customer writes again before the reply arrives, the conversation is among the open ones as well, and the reply still arrives at its time. The thread then notes that the customer wrote again after the reply was written, in case it no longer fits. Once its author edits it, or another reply is scheduled, the customer counts as answered again. A status an agent sets meanwhile, as with **Send later and resolve**, takes effect with the last scheduled reply. A snooze set meanwhile takes the place of such a status, and a snooze that ends before the reply arrives waits for it.
+
+A reply keeps its time when the tier changes. After an upgrade, use **Send now**.
+
+### Decide the tier by the person
+
+The minimum holds only for the customers `resolveTier` puts under it. On a `public` inbox, a customer of the free plan can sign out and write as a visitor. Such a conversation has no organization, so a `resolveTier` that looks no further gives it no tier, and the faster answer. It is also told the address they gave and the inbox:
+
+```ts title="lib/helpdesk.ts"
+resolveTier: async ({ orgId, email, inbox }) => {
+  if (inbox === 'sales') return null; // nobody should wait to buy
+  if (orgId) return (await db.org(orgId))?.plan ?? null;
+  // An address alone may slow an answer down, never speed one up.
+  const plan = email ? (await db.orgByMemberEmail(email))?.plan : null;
+  return plan === 'free' ? 'free' : null;
+},
+```
+
+A visitor's address is only what they typed, and here that is enough. The slow tier opens nothing and tells nothing, so whoever types a stranger's address gets no more than a later answer. Do not hand out a faster tier for an address alone, since anyone can type one. An address you do not know falls under the `default` policy; give that policy the minimum too when a stranger should not be answered before a customer of the free plan.
+
+### What it asks of your jobs
+
+Nothing new. Whoever opens the conversation or a list with it in, the customer or an agent, gets a reply whose time has come, whether or not a run came first. The [jobs run](/docs/operations/jobs) delivers the replies nobody looked at, and sends the emails. A reply that a late run delivers still carries the time it was due.
+
+[`onEvent`](/docs/app/events#messagecreated) hears `message.created` when the reply arrives, not when it is written.
 
 ## Warnings and breaches
 

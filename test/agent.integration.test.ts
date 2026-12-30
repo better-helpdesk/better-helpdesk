@@ -799,6 +799,7 @@ describe('saved views', () => {
       unassigned: 1,
       high: 1,
       snoozed: 1,
+      scheduled: 0,
       inboxes: { support: 1, sales: 1 },
     });
     expect((await counts('lead')).mine).toBe(0);

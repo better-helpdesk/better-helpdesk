@@ -6,7 +6,12 @@ import type { AgentRole, ConversationContext } from './db/model';
 import { createStore, type HelpdeskStore } from './db/store';
 import type { HelpdeskEvent } from './events';
 import type { RealtimeAdapter } from './realtime';
-import { type SlaClockFor, slaClockFor } from './sla';
+import {
+  minimumWaitFor,
+  type SlaClockFor,
+  slaClockFor,
+  targetHours,
+} from './sla';
 
 export type Locale = 'en' | 'de' | 'fr' | 'it';
 
@@ -72,6 +77,11 @@ export type SlaTarget = {
 
 export type SlaPolicy = {
   hours?: BusinessHours | 'always';
+  /**
+   * The least a customer waits for an answer, in minutes round the clock from
+   * when they began to wait. A reply written sooner is held until then.
+   */
+  minResponseMinutes?: number;
   targets: Partial<Record<Priority, SlaTarget>>;
 };
 
@@ -211,6 +221,11 @@ export type InboxConfig = {
    * visitors should not fill the host's bucket.
    */
   uploads?: boolean;
+  /**
+   * A page of yours with the widget on it. Set, someone an agent adds to a
+   * conversation gets a `customer-added` email that links there.
+   */
+  widgetUrl?: string;
   /** Offered once someone has written, in the widget and the receipt; e.g. a meeting calendar. */
   bookingUrl?: string;
   /** The booking link in emails, e.g. through a redirect that counts clicks; `bookingUrl` when unset. */
@@ -271,6 +286,24 @@ export type HelpdeskEmail =
       replyTo?: string;
       /** When the team aims to answer by, from the SLA policy; ISO timestamp. */
       respondBy?: string;
+    }
+  | {
+      /**
+       * An agent added the reader to someone's conversation. It names neither
+       * the subject nor anyone's words: they may not know of the helpdesk yet.
+       * Sent for an inbox with `widgetUrl`.
+       */
+      kind: 'customer-added';
+      to: string;
+      locale: Locale;
+      reference: string;
+      /** The host's `teamName` in that language. */
+      teamName?: string;
+      /** `widgetUrl` with the conversation in it, where they read it. */
+      url: string;
+      /** Only an account in your app opens it, theirs or one they make with this address; else the link offers a code. */
+      needsAccount: boolean;
+      replyTo?: string;
     }
   | {
       kind: 'agent-new' | 'agent-reminder';
@@ -519,6 +552,8 @@ export type ResolvedConfig = HelpdeskConfig & {
   tiers: string[];
   ratingScale: 2 | 5;
   slaClock: SlaClockFor;
+  /** The least wait of a conversation's policy, in milliseconds; 0 for none. */
+  minimumWait(conversation: { tier: string | null }): number;
   leadStages: string[];
   dealStages: string[];
   features: Record<Feature, boolean>;
@@ -534,6 +569,9 @@ export type ResolvedConfig = HelpdeskConfig & {
   /** Whether people writing in on this inbox may attach files. */
   customerUploads(inbox: string): boolean;
 };
+
+const webUrl = (value: string) =>
+  URL.canParse(value) && /^https?:$/.test(new URL(value).protocol);
 
 const REFERENCE_FORMAT = /^(?=.{1,32}$)(?=.*[#X])[A-Z\d#]+(?:-[A-Z\d#]+)*$/;
 
@@ -552,6 +590,11 @@ export function resolveConfig(config: HelpdeskConfig): ResolvedConfig {
     if (inbox.verifyEmail && !(inbox.public && config.email)) {
       throw new Error(
         `Inbox ${key} has verifyEmail, which needs ${inbox.public ? 'the email adapter to send the code' : 'public: true, since only visitors confirm an address'}`
+      );
+    }
+    if (inbox.widgetUrl !== undefined && !webUrl(inbox.widgetUrl)) {
+      throw new Error(
+        `Inbox ${key} has a widgetUrl that is no absolute http(s) URL`
       );
     }
     if (!inbox.hours) continue;
@@ -615,6 +658,7 @@ export function resolveConfig(config: HelpdeskConfig): ResolvedConfig {
     tiers,
     ratingScale: config.ratingScale ?? 2,
     slaClock: () => null,
+    minimumWait: minimumWaitFor(config),
     leadStages: config.leadStages ?? DEFAULT_LEAD_STAGES,
     dealStages: config.dealStages ?? DEFAULT_DEAL_STAGES,
     features: Object.fromEntries(
@@ -644,6 +688,7 @@ export function resolveConfig(config: HelpdeskConfig): ResolvedConfig {
   resolved.slaClock = slaClockFor(resolved);
   resolved.store = createStore(config.db, {
     slaClock: resolved.slaClock,
+    minimumWait: resolved.minimumWait,
     priorities,
     defaultPriority: resolved.defaultPriority,
     referenceFormat: config.referenceFormat,
@@ -677,10 +722,23 @@ const slaTarget = z
       t.reply !== undefined,
     { message: 'A target needs respond, resolve or reply' }
   );
-const slaPolicy = z.object({
-  hours: hoursOrAlways,
-  targets: z.record(z.string(), slaTarget),
-});
+const slaPolicy = z
+  .object({
+    hours: hoursOrAlways,
+    minResponseMinutes: z.number().int().min(1).max(10_080).optional(),
+    targets: z.record(z.string(), slaTarget),
+  })
+  .refine(
+    ({ minResponseMinutes = 0, targets }) =>
+      Object.values(targets).every(t =>
+        [t.respond, t.resolve, t.reply].every(
+          target =>
+            target === undefined ||
+            minResponseMinutes / 60 <= targetHours(target, new Date(0), null)
+        )
+      ),
+    { message: 'minResponseMinutes is longer than a target of the same policy' }
+  );
 const slaConfig = z.object({
   tiers: z.record(z.string().min(1).max(100), slaPolicy).optional(),
   default: slaPolicy.optional(),

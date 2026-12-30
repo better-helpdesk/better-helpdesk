@@ -117,6 +117,15 @@ defineHelpdeskWidget();
 
 Only the element the script creates comes alive. A `<helpdesk-widget>` already in the page's markup stays inert. Loading the script again while its widget is still in the page adds no second one.
 
+## Link parameters
+
+The widget reads two parameters from the query string of the page it is on. The page needs nothing but to keep them, also through a sign-in.
+
+| Parameter | Value | What it does |
+| --- | --- | --- |
+| `helpdesk` | A conversation's id | Opens the widget on that conversation, for whoever may read it. |
+| `helpdesk-invite` | An expiry and a signature, from a [`customer-added`](/docs/email/messages#customer-added) email | Beside `helpdesk`, offers someone who is not signed in a code sent to the invited address, which opens the conversation. The widget takes it out of the address bar once the conversation is open or the link is refused, and leaves the rest of the query string alone. |
+
 ## Element methods
 
 | Method | What it does |

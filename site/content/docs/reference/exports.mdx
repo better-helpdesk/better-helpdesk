@@ -32,7 +32,7 @@ The package is ESM only and ships its type declarations. Its peer dependencies a
 | `createAdapter(input)` | function | Turns an `AdapterInput`, the contract a custom adapter implements, into a `DatabaseAdapter`: it sets ids and defaults and converts values to and from what the input supports. |
 | `memoryRealtime()` | function | A `RealtimeAdapter` for the [`realtime`](/docs/reference/configuration#conversations) option that reaches the event streams of one process. |
 | `postgresRealtime({ pool, retryMs? })` | function | A `RealtimeAdapter` over Postgres `LISTEN` and `NOTIFY` on the host's `pg.Pool`, so a stream on one process hears a change made on another. It holds one pooled connection while anyone is subscribed. |
-| `createStore(adapter, options?)` | function | The `HelpdeskStore` over an adapter, for code that runs without `buildHelpdesk`. Without `options.slaClock`, the targets `buildHelpdesk` derives from `sla`, the store starts no deadlines; without `options.referenceFormat`, new conversations are numbered. |
+| `createStore(adapter, options?)` | function | The `HelpdeskStore` over an adapter, for code that runs without `buildHelpdesk`. Without `options.slaClock`, the targets `buildHelpdesk` derives from `sla`, the store starts no deadlines; without `options.minimumWait`, it holds no reply; without `options.referenceFormat`, new conversations are numbered. |
 | `exportConversations(store, { prefix, since? })` | function | An async iterator over every conversation in the [export format](/docs/operations/cli#better-helpdesk-export), as `better-helpdesk-export` writes it. |
 | `importConversations(store, lines, options?)` | function | Reads lines of that format, as `better-helpdesk-import conversations` does; returns the same report as the other imports. |
 | `helpdeskModel` | object | Every table and field, with its kind, whether it may be null, its default and its references. |
@@ -41,7 +41,7 @@ The package is ESM only and ships its type declarations. Its peer dependencies a
 | `formatReference(prefix, reference)` | function | `formatReference('ACME', 1042)` is `ACME-1042`. Pass a conversation's `code`, or its `number` when `code` is null; `helpdesk.reference(conversation)` does that for you. |
 | `parseReference(prefix, value)` | function | The number in a numbered reference such as `ACME-1042`, matched case-insensitively, or `undefined`. `helpdesk.store.getConversationByReference('321T-345S')` finds a conversation by either kind, given what follows the prefix in capitals. |
 | `ipBucket(ip)` | function | The key the rate limits count a client address under: an IPv4 address as it is, an IPv6 address by its `/64`, since one host owns the whole block. For host code that limits or groups visitors the way the helpdesk does. |
-| `HelpdeskError` | class | An error with an HTTP `status` and, for a bulk change, the failed `ids`. The handler answers it with that status. |
+| `HelpdeskError` | class | An error with an HTTP `status` and, for a bulk change, the failed `ids`; for a refused merge, a `code`. The handler answers it with that status. |
 | `BuiltHelpdesk` | type | What `buildHelpdesk` returns. |
 | `Conversation`, `Message` | type | Rows of [`conversation`](/docs/database/tables#conversation) and [`message`](/docs/database/tables#message). |
 | `HelpdeskStore` | type | The query layer, `buildHelpdesk(...).store`. |
@@ -83,11 +83,11 @@ Every type in the configuration module is exported as well: `HelpdeskConfig`, `I
     },
     addNote: {
       type: '(conversationId: string, body: string, options?: { agentUserId?: string; internal?: boolean; notify?: string[] }) => Promise<Message>',
-      description: <>Writes an internal note, or a public message when <code>internal</code> is <code>false</code>, from the agent named or from the system. Raises <code>message.created</code> and reaches open agent UIs; a public message is emailed to the customer, and from an agent it assigns an unassigned conversation to them. For what your own systems learn, such as an incident acknowledged or an issue closed.</>,
+      description: <>Writes an internal note, or a public message when <code>internal</code> is <code>false</code>, from the agent named or from the system. Raises <code>message.created</code> and reaches open agent UIs; a public message is emailed to the customer, and from an agent it assigns an unassigned conversation to them, and is held when the customer has a <a href="/docs/inbox/sla#set-a-minimum-response-time">minimum response time</a> to wait. <code>notify</code> takes ids of agents a note mentions; with <code>agentUserId</code> it raises <code>agent.mentioned</code>. For what your own systems learn, such as an incident acknowledged or an issue closed.</>,
     },
     changeConversation: {
       type: '(conversationId: string, patch: unknown, options?: { agentUserId?: string }) => Promise<Conversation | null>',
-      description: <>Changes a conversation as <code>PATCH agent/conversations/{'{id}'}</code> does, with the same body and checks, in the name of the agent given or of nobody. Writes the timeline and raises <code>conversation.updated</code>.</>,
+      description: <>Changes a conversation as <code>PATCH agent/conversations/{'{id}'}</code> does, with the same body and checks, in the name of the agent given or of nobody. Writes the timeline and raises <code>conversation.updated</code>; while a reply is scheduled, a new status and its event wait for it.</>,
     },
     runJobs: {
       type: '(options?: { budgetMs?: number }) => Promise<JobsReport>',
@@ -116,7 +116,7 @@ Every type in the configuration module is exported as well: `HelpdeskConfig`, `I
   }}
 />
 
-`JobsReport` stands for `{ woken, reminders, retention, jobs, failed, errors }`, described under [Jobs](/docs/reference/routes#jobs); it is not an exported name. The object also carries the internal functions the handler is built from, which are not listed here.
+`JobsReport` stands for `{ delivered, woken, reminders, sla, retention, jobs, failed, errors }`, described under [Jobs](/docs/reference/routes#jobs); it is not an exported name. The object also carries the internal functions the handler is built from, which are not listed here.
 
 ### HelpdeskStore
 
@@ -150,7 +150,7 @@ Every type in the configuration module is exported as well: `HelpdeskConfig`, `I
     },
     listInbox: {
       type: '(filter: InboxFilter) => Promise<{ conversation: Conversation; contact: Contact }[]>',
-      description: <>The agent inbox, longest waiting first, at most <code>limit</code> (200 by default). The filter takes <code>inbox</code>, <code>status</code> (also <code>snoozed</code>, <code>rated-good</code> and <code>rated-bad</code>), <code>assigneeId</code> (<code>null</code> for unassigned), <code>contactId</code>, <code>companyId</code>, <code>tag</code>, <code>tier</code>, <code>channel</code>, <code>query</code>, <code>priority: 'high'</code>, <code>since</code> (a <code>Date</code>: resolved, rated, or for any other status opened, resolved or rated since then), <code>sort</code> (<code>waiting</code>, <code>priority</code> or <code>sla</code>) and <code>limit</code>. Blocked contacts' conversations are left out unless <code>contactId</code> is given.</>,
+      description: <>The agent inbox, longest waiting first, at most <code>limit</code> (200 by default). The filter takes <code>inbox</code>, <code>status</code> (also <code>snoozed</code>, <code>scheduled</code>, <code>rated-good</code> and <code>rated-bad</code>), <code>assigneeId</code> (<code>null</code> for unassigned), <code>contactId</code>, <code>companyId</code>, <code>tag</code>, <code>tier</code>, <code>channel</code>, <code>query</code>, <code>priority: 'high'</code>, <code>since</code> (a <code>Date</code>: resolved, rated, or for any other status opened, resolved or rated since then), <code>sort</code> (<code>waiting</code>, <code>priority</code> or <code>sla</code>) and <code>limit</code>. Blocked contacts' conversations are left out unless <code>contactId</code> is given.</>,
     },
     updateConversation: {
       type: '(id: string, patch: Partial<Conversation>) => Promise<Conversation | null>',

@@ -47,6 +47,12 @@ export type Me = {
   channels: string[];
   /** The config has SLA targets, so deadlines show. */
   sla: boolean;
+  /** Some tier has a least time before a reply arrives. */
+  minResponse?: boolean;
+  /** The host passed an `email` adapter. */
+  email?: boolean;
+  /** The inboxes where someone added to a conversation is told so by email. */
+  invitingInboxes?: string[];
   ratingScale: 2 | 5;
   inboxes: string[];
   inboxNames: Record<string, Partial<Record<Locale, string>>>;

@@ -83,6 +83,10 @@ inboxes: {
       default: 'true',
       description: <>Whether the people writing in here may attach files. <code>false</code> hides the widget's attach controls and ignores dropped and pasted files on this inbox, refuses an upload request for one of its conversations with 400, and drops the attachments of inbound email that lands here, as a host without <code>storage</code> does. Agents still attach files to their replies. For a <code>public</code> inbox whose visitors should not fill your bucket; see <a href="/docs/inbox/attachments">Attachments</a>.</>,
     },
+    widgetUrl: {
+      type: 'string',
+      description: <>A page of yours with the widget for this inbox on it, as an absolute <code>http</code> or <code>https</code> URL; <code>buildHelpdesk</code> throws on anything else. Someone an agent adds to a conversation gets a <a href="/docs/email/messages#customer-added"><code>customer-added</code></a> email that links there, with <code>helpdesk</code> added to its query string. Unset, nobody is told. See <a href="/docs/inbox/people#tell-them-by-email">Add and remove people</a>.</>,
+    },
     bookingUrl: {
       type: 'string',
       description: 'A link, such as a meeting calendar, offered in the widget once someone has written, and in the receipt.',

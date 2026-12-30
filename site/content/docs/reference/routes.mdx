@@ -29,7 +29,7 @@ export { handle as GET, handle as POST, handle as PATCH, handle as PUT, handle a
 
 A visitor token is issued by `POST widget/conversations` to an anonymous visitor, and stops working after 30 days unused. One whose browser confirmed its address with a code also opens the conversations of others who proved that address; see [Identity and trust](/docs/identity/trust#a-code-proves-an-address-not-a-person). An invalid identity token is refused with 401.
 
-A customer **can see** a conversation they opened, one they were added to as a participant, and one shared with a company the caller's identity lists in `orgs`. A conversation they cannot see answers 404, with the `code` `locked` when a [merge](/docs/inbox/merge#merge-conversations-of-two-people) closed it to them until they prove the address they typed. Routes marked **author** also require the caller to be the conversation's own contact, and answer 403 otherwise.
+A customer **can see** a conversation they opened, one they were added to as a participant or by an address they proved, and one shared with a company the caller's identity lists in `orgs`; never one an agent [removed](/docs/inbox/people#remove-someone) them from. A conversation they cannot see answers 404, with the `code` `locked` when a [merge](/docs/inbox/merge#merge-conversations-of-two-people) closed it to them until they prove the address they typed. Routes marked **author** also require the caller to be the conversation's own contact, and answer 403 otherwise.
 
 ## Widget
 
@@ -39,23 +39,24 @@ A customer **can see** a conversation they opened, one they were added to as a p
 | `GET` | `widget/form` | Anyone | A form token, `{ token, minSeconds }`, for a visitor's first message; see [Keep bots out of the widget](/docs/widget/bot-protection). |
 | `POST` | `widget/code` | Visitor | Sends a code to `email`, or to the address on file: `{ inbox, email? }`. Until an address is confirmed, a new `email` replaces it at once. |
 | `POST` | `widget/code/confirm` | Visitor | Confirms the address with the code: `{ inbox, code, email? }`, with the `email` the code was sent to when it is a new one. 400 `Wrong code`, 410 `Code expired`, 429 `Too many attempts`. |
+| `POST` | `widget/invitation` | Anyone not signed in | Sends a code to the address an invitation was mailed to: `{ conversation, invitation }`, the two [link parameters](/docs/widget/reference#link-parameters). Answers `{ inbox, visitorToken? }`: the inbox to confirm the code for, and a new token unless the caller already is a visitor with that address. 404 for every link it does not take, 429 over a limit. |
 | `PATCH` | `widget/contact` | Visitor | Changes the visitor's name: `{ inbox, name }`. |
 | `POST` | `widget/conversations` | Customer, or a visitor on a `public` inbox | Opens a conversation; see [the body](#opening-a-conversation). |
-| `GET` | `widget/conversations/{id}` | Can see | The conversation, its public messages and its attachments. |
+| `GET` | `widget/conversations/{id}` | Can see | The conversation, its public messages and its attachments. A [scheduled reply](/docs/inbox/sla#set-a-minimum-response-time) is not among them until it arrives, on this route or any other here. |
 | `POST` | `widget/conversations/{id}/messages` | Can see | Adds a message: `body`, `attachments` or both (400 for neither). From the author, `attachments` takes up to 20 ids of uploads started below; each file must be in storage (409 otherwise) and on no message yet (400 otherwise). |
 | `PATCH` | `widget/conversations/{id}` | Author | Shares it with the company, or marks it resolved. |
 | `POST` | `widget/conversations/{id}/rating` | Author | Rates it `good` or `bad`, with an optional comment. |
-| `POST` | `widget/conversations/{id}/seen` | Can see | Marks it read by its author. |
+| `POST` | `widget/conversations/{id}/seen` | Can see | Marks it read by its author: `{ until? }`, the `lastMessageAt` of the conversation as they were shown it, so that a reply that went out since still counts as unread. Without it, everything until now is read. |
 | `POST` | `widget/conversations/{id}/typing` | Can see | Shows the agents that the customer is writing, for a few seconds; the widget repeats it while the customer types a reply. |
 | `POST` | `widget/conversations/{id}/attachments` | Author | Starts an upload and answers a presigned form; 400 without `storage` or on an inbox with `uploads: false`. |
 | `POST` | `widget/conversations/{id}/attachments/{attachmentId}/complete` | Author | Marks the upload done, as a file of the opening message. A file for a later message is sent with it instead. |
 | `GET` | `widget/conversations/{id}/attachments/{attachmentId}` | Can see | Redirects to a presigned download URL. |
 | `GET` | `widget/help` | Anyone | Searches the host's documentation through `help`; `?q=` and `?locale=`. |
-| `GET` | `widget/events` | Customer | An event stream of changes to the conversations the caller can see, internal notes and the customer's own typing left out. 404 without [`realtime`](/docs/reference/configuration#conversations). |
+| `GET` | `widget/events` | Customer | An event stream of changes to the conversations the caller can see, internal notes, scheduled replies and the customer's own typing left out. 404 without [`realtime`](/docs/reference/configuration#conversations). |
 
 The three routes marked **Visitor** need the visitor token (401 without it) and an `inbox` with [`verifyEmail`](/docs/inbox/inboxes#inboxconfig) (404 otherwise). On such an inbox, `widget/session` carries `verify`, `{ confirmed, pending }`, for a caller who is not signed in: whether this browser confirmed its address, and whether a code went to it in the last hour or so. It is `null` everywhere else.
 
-A conversation in `widget/session` and `widget/conversations/{id}` carries its `kind`, `chat` or `ticket`, `typing`, true while an agent writes a reply, `respondBy`, the time the team aims to answer by while nobody has, and `ratingScore`. `widget/session` also lists a conversation of the caller's own that is closed to them since a merge, with `locked` and as it was when they opened it. It says with `realtime` whether `widget/events` is there, carries with `captcha` the adapter's `client` when this caller must solve it (`null` otherwise), lists under the inbox the `priorities` this caller may pick with their descriptions (`null` for a visitor or a tier the inbox does not offer them to), and carries `priorityLabels` and `ratingScale`. Its `notice` is the team's notice for that inbox, `{ lang, title, text }` with the text in the message format, and `null` when it is off, past its end, empty or meant for other inboxes. `lang` is the language asked for, or another one when that has no version.
+A conversation in `widget/session` and `widget/conversations/{id}` carries its `kind`, `chat` or `ticket`, `typing`, true while an agent writes a reply, `respondBy`, the time the team aims to answer by while nobody has, and `ratingScore`. Once merged into another that the caller can see, `widget/conversations/{id}` names it in `mergedInto`. `widget/session` also lists a conversation of the caller's own that is closed to them since a merge, with `locked` and as it was when they opened it. It says with `realtime` whether `widget/events` is there, carries with `captcha` the adapter's `client` when this caller must solve it (`null` otherwise), lists under the inbox the `priorities` this caller may pick with their descriptions (`null` for a visitor or a tier the inbox does not offer them to), and carries `priorityLabels` and `ratingScale`. Its `notice` is the team's notice for that inbox, `{ lang, title, text }` with the text in the message format, and `null` when it is off, past its end, empty or meant for other inboxes. `lang` is the language asked for, or another one when that has no version.
 
 `POST widget/conversations/{id}/rating` takes `{ rating: 'good' | 'bad', comment? }` on the default scale and `{ score: 1..5, comment? }` when `ratingScale` is 5; the other shape is refused with 400.
 
@@ -111,7 +112,7 @@ Every request that is not a `GET` and succeeded is written to [`audit_log`](/doc
 
 | Method | Path | What it does |
 | --- | --- | --- |
-| `GET` | `agent/me` | The agent, and the configuration the agent UI needs; `aiFeatures` says which [AI switches](/docs/ai/suggestions#choose-what-the-ai-does) are on, all `false` without `ai`, and `auditLog` whether this agent may read the audit log, and `uploads` whether there is a `storage` adapter to attach files with. |
+| `GET` | `agent/me` | The agent, and the configuration the agent UI needs; `aiFeatures` says which [AI switches](/docs/ai/suggestions#choose-what-the-ai-does) are on, all `false` without `ai`, and `auditLog` whether this agent may read the audit log, `uploads` whether there is a `storage` adapter to attach files with, `email` whether there is an email adapter, `minResponse` whether any policy has a `minResponseMinutes`, and `invitingInboxes` the inboxes where someone added to a conversation is emailed. |
 | `PATCH` | `agent/me` | Sets the agent's away time. |
 | `GET` | `agent/settings` | The settings agents change: `confirmation`, the widget's confirmation text per language; `notice`, what the widget says before anyone writes, or `null`; `ai`, the AI switches; `recipients`, the agent ids chosen to receive emails about new requests, empty for the default; and `closed`, the days closed, each `{ date, name? }`. |
 | `PUT` | `agent/settings` | Changes them. Any field may be left out; `notice` replaces the whole notice: `enabled`, `until`, an ISO time or `null`, `inboxes`, keys of `inboxes` in your config or none for all of them, and `title` and `text` per language, up to 120 and 1000 characters; `ai` takes any of `classify`, `title`, `summary`, `duplicates`, `draft` and `rewrite` as booleans and keeps the others, `recipients` replaces the list, up to 200 ids, and `closed` replaces the closed days, up to 366, each a `YYYY-MM-DD` date with an optional name. |
@@ -121,24 +122,28 @@ Every request that is not a `GET` and succeeded is written to [`audit_log`](/doc
 | `GET` | `agent/tags` | The most used conversation tags. |
 | `GET` | `agent/agents` | The team. |
 | `DELETE` | `agent/agents/{id}` | Removes an agent from the team. |
-| `GET` | `agent/conversations` | The inbox list, filtered by the query string, with the counts of all, the agent's own and unassigned conversations under the same filters. |
+| `GET` | `agent/conversations` | The inbox list, filtered by the query string, with the counts of all, the agent's own and unassigned conversations under the same filters. Each row carries `nextReplyAt`, when a reply written now would arrive, `null` for at once; `heldUntil`, when the next scheduled reply arrives; and `heldStatus`, the status that comes with the last one. |
 | `POST` | `agent/conversations` | Opens a conversation in the agent's name; see [the body](#opening-a-conversation-as-an-agent). |
-| `POST` | `agent/conversations/bulk` | Changes several conversations at once; with `reply` or `note`, writes that text to each as a reply or an internal note. A reply assigns each unassigned conversation to the agent, unless the same request set `assigneeId`. Answers `{ ok: false, failed }` when the change was made but the text could not be written to the conversations in `failed`; send it again for those only. One that was merged into another is always among them. |
-| `GET` | `agent/conversations/{id}` | One conversation with its messages, contact, participants, company and timeline. Its `customerTyping` is true while the customer writes in the widget. The contact and each participant carry `unconfirmed`, for a visitor who only typed the address or an account whose address your app does not vouch for, and `locked`, for someone a merge closed it to until they prove theirs. |
-| `PATCH` | `agent/conversations/{id}` | Changes its status, priority, tier, type, inbox, title, assignee, company, tags or snooze. 409 for one merged into another. |
-| `POST` | `agent/conversations/{id}/messages` | Adds a reply or an internal note. 409 in a conversation merged into another. A reply on an unassigned conversation assigns it to the agent who replied. `attachments` takes up to 20 ids from the route below; each file must be in storage (409 otherwise) and on no message yet (400 otherwise). |
+| `POST` | `agent/conversations/bulk` | Changes several conversations at once; with `reply` or `note`, writes that text to each as a reply or an internal note. A reply assigns each unassigned conversation to the agent, unless the same request set `assigneeId`. With `reply`, a `status` or a snooze in the same request is applied after the reply, and the answer lists in `held` the conversations where the reply is scheduled. Answers `{ ok: false, failed }` when the change was made but the text could not be written to the conversations in `failed`; send it again for those only. One that was merged into another is always among them. Answers `{ ok: false, unchanged }` when the reply went out everywhere but the change after it failed for the conversations in `unchanged`; set the status again there, without the reply. |
+| `GET` | `agent/conversations/{id}` | One conversation with its messages, contact, company, people and timeline. Its `customerTyping` is true while the customer writes in the widget. `people` has one entry per person, the conversation's own contact first: `{ id, name, email, main, unconfirmed, locked, removedAt, mailed, contactIds }`, with `main` for that contact, `locked` for someone a merge closed it to until they prove their address, `mailed` for someone a reply goes to by email, `unconfirmed` for a visitor who only typed the address or an account whose address your app does not vouch for, and `contactIds` for every contact that goes by it. A scheduled reply is among the `messages` with `internal` and its `deliverAt`, and `nextReplyAt` is as in the list. |
+| `PATCH` | `agent/conversations/{id}` | Changes its status, priority, tier, type, inbox, title, assignee, company, tags or snooze. While a reply is scheduled, a new status waits in `heldStatus` and takes effect with the last one. 409 for one merged into another. |
+| `POST` | `agent/conversations/{id}/messages` | Adds a reply or an internal note. 409 in a conversation merged into another. A reply on an unassigned conversation assigns it to the agent who replied. `attachments` takes up to 20 ids from the route below; each file must be in storage (409 otherwise) and on no message yet (400 otherwise). `notify` takes up to 20 ids of teammates a note names. Answers `{ id, deliverAt }`: when a [minimum response time](/docs/inbox/sla#set-a-minimum-response-time) holds the reply, `deliverAt` is when it arrives, else `null`. |
+| `POST` | `agent/conversations/{id}/messages/{messageId}/send` | Sends a scheduled reply now, with those scheduled before it. |
+| `PATCH` | `agent/conversations/{id}/messages/{messageId}` | Rewrites a scheduled reply: `{ body }`. 403 for anyone but its author. |
+| `DELETE` | `agent/conversations/{id}/messages/{messageId}` | Deletes a scheduled reply and its files. |
 | `POST` | `agent/conversations/{id}/attachments` | Starts an upload and answers a presigned form. The file shows once a message is sent with its id. |
-| `POST` | `agent/conversations/{id}/typing` | Shows the customer that the agent is writing a reply, for a few seconds; the agent UI repeats it while the agent types. |
+| `POST` | `agent/conversations/{id}/typing` | Shows the customer that the agent is writing a reply, for a few seconds; the agent UI repeats it while the agent types. Does nothing while a reply would be scheduled. |
 | `GET` | `agent/events` | An event stream of every change, internal notes and the customer typing included, agents typing left out. 404 without [`realtime`](/docs/reference/configuration#conversations). |
-| `POST` | `agent/conversations/{id}/participants` | Adds a contact to it, or gives access to one it is `locked` for: `{ contactId }`. A visitor who only typed their address is added `locked`. |
-| `POST` | `agent/conversations/{id}/merge` | Merges it into another, `targetId`, which opens when the customer of the merged one is waiting for an answer. Answers 409 with a `code`: `merged` when one of the two was merged before, `direction` when a signed-in customer's or a shared conversation would go into one that is neither. Pass `seen`, `{ source, target }` with the address of each conversation's customer as you showed it or `null`, and it answers `changed` when one of them goes by another address now. Without `seen` that is not checked. |
+| `POST` | `agent/conversations/{id}/participants` | Adds someone to it, back to it, or gives access to someone it is `locked` for: `{ contactId }`, or `{ email, name? }` for an address. 404 for a blocked one, 409 for a conversation merged into another, and 409 with the `code` `removed` for a contact that only claims an address whose holder was removed. |
+| `DELETE` | `agent/conversations/{id}/participants/{contactId}` | Removes a person from it, its own contact included, with every contact on it that goes by the same address. The contact need not be listed, so it works for a colleague who reads along because the conversation is shared with their company. 404 for a contact that does not exist, 409 for a conversation merged into another. |
+| `POST` | `agent/conversations/{id}/merge` | Merges it into another, which opens when the customer of the merged one is waiting for an answer. Answers 409 with a `code`: `merged` when one of the two was merged before, `held` when one has a scheduled reply, `removed` when someone removed from one is listed on the other and not removed there, `direction` when a signed-in customer's or a shared conversation would go into one that is neither. Pass `seen`, `{ source, target }` with the address of each conversation's customer as you showed it or `null`, and it answers `changed` when one of them goes by another address now. Without `seen` that is not checked. |
 | `POST` | `agent/conversations/{id}/draft` | An AI draft reply, or a rewrite of the agent's text. 403 while the team has turned that switch off. |
 | `POST` | `agent/conversations/{id}/triage` | Runs AI triage now. |
 | `POST` | `agent/conversations/{id}/suggestion` | Accepts or dismisses the AI suggestion. |
 | `GET` | `agent/conversations/{id}/attachments/{attachmentId}` | Redirects to a presigned download URL. |
 | `GET` | `agent/notifications` | The agent's notifications from the last 30 days: assignments, mentions, customer replies on their conversations, open chats nobody has taken (`chat`, with the customer in `who`), and service-level warnings and breaches (`sla-warning`, `sla-breach`, with the target in `who`). `unread` counts those since the agent last marked them read, and every open chat until someone takes it or it is resolved. |
 | `POST` | `agent/notifications/seen` | Marks them read. |
-| `GET` | `agent/views` | Saved views, each with its `count`, and `counts` for the inbox sidebar: the open conversations in `all`, `mine`, `unassigned`, `high` and each of `inboxes`, and those `snoozed`. |
+| `GET` | `agent/views` | Saved views, each with its `count`, and `counts` for the inbox sidebar: the open conversations in `all`, `mine`, `unassigned`, `high` and each of `inboxes`, those `snoozed`, and those with a reply `scheduled`. |
 | `POST` | `agent/views` | Saves a view. |
 | `PATCH` | `agent/views/{id}` | Renames a view. |
 | `DELETE` | `agent/views/{id}` | Deletes a view. |
@@ -146,7 +151,7 @@ Every request that is not a `GET` and succeeded is written to [`audit_log`](/doc
 | `POST` | `agent/canned` | Adds a canned reply. |
 | `PATCH` | `agent/canned/{id}` | Replaces a canned reply's title, body and language. |
 | `DELETE` | `agent/canned/{id}` | Deletes a canned reply. |
-| `GET` | `agent/contacts` | Contacts. |
+| `GET` | `agent/contacts` | Contacts. `unconfirmed` is true for one whose address nobody vouches for: a visitor typed it, or your app did not say `emailVerified` for the account. |
 | `POST` | `agent/contacts` | Adds a contact. |
 | `GET` | `agent/contacts/{id}` | One contact with its timeline. |
 | `PATCH` | `agent/contacts/{id}` | Changes a contact, or blocks it. |
@@ -162,7 +167,9 @@ Every request that is not a `GET` and succeeded is written to [`audit_log`](/doc
 | `DELETE` | `agent/deals/{id}` | Deletes a deal. |
 | `POST` | `agent/activities` | Logs a note, call or meeting. |
 
-The inbox list reads `inbox`, `status`, `assignee`, `q`, `tag`, `priority`, `days`, `tier`, `channel` and `sort` from the query string; `sort` is `waiting`, `priority` or `sla`, the nearest deadline first.
+The inbox list reads `inbox`, `status`, `assignee`, `q`, `tag`, `priority`, `days`, `tier`, `channel` and `sort` from the query string; `sort` is `waiting`, `priority` or `sla`, the nearest deadline first. `status` is a status, `any`, `snoozed`, `scheduled`, `rated-good` or `rated-bad`; `scheduled` lists the conversations with a scheduled reply, the next to arrive first.
+
+Sending, rewriting or deleting a message by these routes answers 409 once it reached the customer or its time has come, and for a message that was never scheduled, such as a note.
 
 ### Opening a conversation as an agent
 
@@ -194,7 +201,7 @@ A conversation opened this way has the channel `agent`, starts `pending` with th
 | `GET` | `rate` | Email link | An HTML page that asks the customer to confirm the rating in the link, with a button. |
 | `POST` | `rate` | Email link | Records the rating and answers an HTML page. A `bad` rating opens the conversation again. |
 
-The links come in a [`customer-reply`](/docs/email/messages#customer-reply). A forged or expired link answers 404. A conversation already rated answers 200 and records nothing; one that is no longer resolved, or was merged, answers 409. With `ratingScale: 5` the link names a score from 1 to 5, and a score of 1 or 2 opens the conversation again.
+The links come in a [`customer-reply`](/docs/email/messages#customer-reply). A forged or expired link answers 404, and so does one of a customer an agent removed from the conversation. A conversation already rated answers 200 and records nothing; one that is no longer resolved, or was merged, answers 409. With `ratingScale: 5` the link names a score from 1 to 5, and a score of 1 or 2 opens the conversation again.
 
 ## Health
 
@@ -206,7 +213,7 @@ The links come in a [`customer-reply`](/docs/email/messages#customer-reply). A f
 
 | Method | Path | Caller | What it does |
 | --- | --- | --- | --- |
-| `POST` | `inbound` | Mail relay | Takes one raw message (`message/rfc822`) as the body and checks DKIM. Signed mail from the conversation's contact or a participant is added to the conversation that its `In-Reply-To` or `References`, or a `+{reference}` recipient address, points to. Any other mail opens a conversation in `inboundInbox`. Answers 202 with `{ ok: true }`. |
+| `POST` | `inbound` | Mail relay | Takes one raw message (`message/rfc822`) as the body and checks DKIM. Signed mail from the conversation's contact or someone else on it, but not from someone an agent removed, is added to the conversation that its `In-Reply-To` or `References`, or a `+{reference}` recipient address, points to. Any other mail opens a conversation in `inboundInbox`. Answers 202 with `{ ok: true }`. |
 
 Without `inboundWebhookSecret`, or with another bearer token, it answers 401. The message is refused with 400 when empty, and with 413 over 25 MiB or when its headers exceed 64 KiB. Mail from a blocked address, and unsigned automated mail (an out-of-office or a bounce), is accepted with 202 and not stored; signed automated mail that answers a conversation is stored there as an internal system note. A message already stored, by Message-ID, is accepted and ignored. Signed mail from a sender over their hourly budget answers 429; unsigned mail over budget is dropped quietly.
 
@@ -218,17 +225,18 @@ Without `inboundWebhookSecret`, or with another bearer token, it answers 401. Th
 
 Without `jobsSecret`, or with another bearer token, it answers 401.
 
-`runJobs({ budgetMs }: { budgetMs?: number } = {})`, with `budgetMs` 20,000 by default, wakes due snoozes, queues due reminders, queues due SLA notices, works through due jobs until the budget is spent, then applies `retentionDays` in what is left of it, to one conversation at least. It returns:
+`runJobs({ budgetMs }: { budgetMs?: number } = {})`, with `budgetMs` 20,000 by default, delivers scheduled replies that are due, wakes due snoozes, queues due reminders, queues due SLA notices, works through due jobs until the budget is spent, then applies `retentionDays` in what is left of it, to one conversation at least. It returns:
 
 <TypeTable
   type={{
+    delivered: { type: 'number', required: true, description: 'Conversations whose scheduled replies were delivered.' },
     woken: { type: 'number', required: true, description: 'Snoozed conversations reopened.' },
     reminders: { type: 'number', required: true, description: 'Reminders queued.' },
     sla: { type: 'number', required: true, description: 'SLA warnings and breaches queued.' },
     retention: { type: 'number', required: true, description: 'Conversations deleted by retention.' },
     jobs: { type: 'number', required: true, description: 'Jobs completed.' },
     failed: { type: 'number', required: true, description: 'Jobs that threw.' },
-    errors: { type: 'string[]', required: true, description: <>The steps that failed: <code>wake</code>, <code>reminders</code>, <code>sla</code>, <code>retention</code>.</> },
+    errors: { type: 'string[]', required: true, description: <>The steps that failed: <code>deliver</code>, <code>wake</code>, <code>reminders</code>, <code>sla</code>, <code>retention</code>.</> },
   }}
 />
 
@@ -249,13 +257,13 @@ A failed job runs again after 2, 4, 8 and 16 minutes, and is kept with its last 
 | 404 | `{ error: 'Not found' }` for an unknown route or a record the caller may not see. |
 | 413 | `{ error: 'Too large' }` for a JSON body over 256 KiB or an inbound message over 25 MiB; `{ error: 'File too large' }` for an upload over `maxAttachmentBytes`; `{ error: 'Headers too large' }` for inbound headers over 64 KiB. |
 | 500 | `{ error: 'Internal error' }`; the error is logged. |
-| Other | `{ error, ids? }`, where `ids` lists the conversations a bulk change failed on. |
+| Other | `{ error, ids?, code? }`, where `ids` lists the conversations a bulk change failed on, and `code` tells apart the reasons a merge is refused. |
 
 ## Limits
 
 | Limit | Value |
 | --- | --- |
-| Anonymous conversations, messages and uploads, per IP address (IPv6 per /64) | `anonymousRateLimit` an hour, 20 by default |
+| Anonymous conversations, messages, uploads, requests for a code and invitations followed, per IP address (IPv6 per /64) | `anonymousRateLimit` an hour, 20 by default |
 | Signed-in customer's conversations, messages and uploads | `customerRateLimit` an hour, 60 by default |
 | Codes sent | 5 an hour per visitor and per address, 200 in all |
 | Guesses at a code | 5 an hour per visitor, 20 per address |

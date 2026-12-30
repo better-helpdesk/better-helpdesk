@@ -22,13 +22,14 @@ const sameFilters = (query: string, current: Record<string, string>) => {
   return [...keys].every(k => saved[k] === now[k]);
 };
 
-/** How many open conversations each entry of the sidebar holds, and how many are snoozed. */
+/** How many open conversations each entry of the sidebar holds, and how many are snoozed or have a scheduled reply. */
 export type InboxCounts = {
   all: number;
   mine: number;
   unassigned: number;
   high: number;
   snoozed: number;
+  scheduled?: number;
   inboxes: Record<string, number>;
 };
 

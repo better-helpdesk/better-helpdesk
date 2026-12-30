@@ -2,6 +2,7 @@ import {
   type FormEvent,
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
+  type Ref,
   type RefObject,
   type ToggleEvent,
   useEffect,
@@ -40,6 +41,7 @@ export const paths = {
   moon: 'M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z',
   inbox:
     'M22 12h-6l-2 3h-4l-2-3H2M5.5 5.1 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.5-6.9A2 2 0 0 0 16.7 4H7.3a2 2 0 0 0-1.8 1.1z',
+  clock: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3 2',
   view: 'M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z',
   external:
     'M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5',
@@ -348,6 +350,7 @@ export function useConfirm(t: Translate) {
   const [request, setRequest] = useState<{
     message: string;
     action: string;
+    tone: 'sa-destructive' | 'sa-primary';
     resolve: (ok: boolean) => void;
   } | null>(null);
   const finish = (ok: boolean) => {
@@ -357,9 +360,12 @@ export function useConfirm(t: Translate) {
   /** Without an `action`, the question is a permanent delete. */
   const ask = (
     message = t('admin.confirmDelete'),
-    action = t('admin.delete')
+    action = t('admin.delete'),
+    tone: 'sa-destructive' | 'sa-primary' = 'sa-destructive'
   ) =>
-    new Promise<boolean>(resolve => setRequest({ message, action, resolve }));
+    new Promise<boolean>(resolve =>
+      setRequest({ message, action, tone, resolve })
+    );
   const node = (
     <Dialog
       open={request !== null}
@@ -379,7 +385,7 @@ export function useConfirm(t: Translate) {
           </button>
           <button
             type="button"
-            className="sa-btn sa-destructive"
+            className={`sa-btn ${request?.tone}`}
             onClick={() => finish(true)}>
             {request?.action}
           </button>
@@ -478,20 +484,26 @@ const sections = {
   participants: storedSwitch('helpdesk.section.participants', true),
 };
 
+export const openSection = (name: keyof typeof sections) =>
+  sections[name].set(true);
+
 /** A group in a conversation's details. One an agent closes stays closed in the next conversation. */
 export function Section({
   name,
   title,
   children,
+  ref,
 }: {
   name: keyof typeof sections;
   title: string;
   children: ReactNode;
+  ref?: Ref<HTMLDetailsElement>;
 }) {
   const stored = sections[name];
   const open = useStoredSwitch(stored);
   return (
     <details
+      ref={ref}
       className="sa-section"
       open={open}
       onToggle={e => {
@@ -556,22 +568,25 @@ export function useShortcuts(
 }
 
 export function useToast() {
-  const [text, setText] = useState<string | null>(null);
+  const [toast, setToast] = useState<{ text: string; ms: number } | null>(null);
   useEffect(() => {
-    if (!text) return;
-    const timer = setTimeout(() => setText(null), 2000);
+    if (!toast) return;
+    const timer = setTimeout(() => setToast(null), toast.ms);
     return () => clearTimeout(timer);
-  }, [text]);
+  }, [toast]);
   return {
-    show: setText,
+    show: (text: string, ms = 2000) => setToast({ text, ms }),
     // Mounted while empty: a live region that appears already filled may go unannounced.
     node: (
       <div className="sa-toast" role="status">
-        {text}
+        {toast?.text}
       </div>
     ),
   };
 }
+
+/** Long enough to read a toast that says when something will happen. */
+export const TOAST_LONG = 5000;
 
 /** "Chrome 153 · macOS" from a user agent string. */
 export function browserLabel(userAgent: string) {

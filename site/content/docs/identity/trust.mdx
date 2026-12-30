@@ -95,11 +95,25 @@ Every signed-in user holds a token signed with the same secret, so a weak secret
 
 Each organization in `orgs` corresponds to a **company** in the helpdesk, matched by your organization id. A customer who writes in on behalf of one of their organizations attaches the conversation to that company, and the helpdesk refuses an organization the identity does not list.
 
-The author of a conversation may share it with their company. A shared conversation is visible to every customer whose identity lists that organization, and they can read it and reply. Agents can also add another contact to a conversation as a participant, who can then see it too.
-
-A [merge](/docs/inbox/merge#merge-conversations-of-two-people) brings the people of two conversations together. A visitor who only typed an address does not get to read what the other side wrote, not even in the conversation they opened, until they prove that address or an agent gives them access. What was written behind your login also stays there: such a conversation takes others in, but is not merged into one that a code opens.
+The author of a conversation may share it with their company. A shared conversation is visible to every customer whose identity lists that organization, and they can read it and reply. Agents can also let other people in, one at a time, and take people out, as the next section describes.
 
 This is why `orgs` must list only the organizations a user is an active member of. Membership is not stored as a permission in the helpdesk; it is read from your identity on each request. If `orgs` lists an organization someone has left, they still see what its members share.
+
+## People an agent adds or removes
+
+An agent can add someone to a conversation by picking a contact or by typing an address. That is a decision about who may read along, not proof of who they are, so the place is kept for whoever proves the address:
+
+- An account in your app gets in when your identity says `emailVerified` for that address. An account the agent picked gets in as itself.
+- A code lets them in only on an inbox with `verifyEmail`, and only when the conversation belongs to a visitor or an email sender. A signed-in customer's conversation, and one shared with a company, still opens for an account alone, also for someone an agent added. The code proves a mailbox, and that customer wrote behind your login.
+- A browser in which someone only typed the address never gets in, or anyone could claim a stranger's place by typing their address.
+
+A merge follows the same rule. It brings the people of both conversations together, but one who only typed an address does not get to read what the other side wrote, not even in the conversation they opened, until they prove that address or an agent [gives them access](/docs/inbox/merge#merge-conversations-of-two-people). What was written behind your login also stays there: such a conversation takes others in, but is not merged into one that a code opens.
+
+The link in the [`customer-added`](/docs/email/messages#customer-added) email opens nothing by itself. For someone a code may let in, it is signed, and the signature allows one thing: to have a code sent to the address the email went to. Passed on, it sends that code to the same mailbox, and never says which address that is. The signature is good for 30 days, and stops working when the person is removed.
+
+A removal comes before every way in. Someone an agent removed cannot read or write the conversation, whether they are its own contact, were added, share its company or proved the address again. It holds for the address as well as for the contact, so a second contact with the same address stays out too, and it is carried along when contacts or conversations are merged. A visitor who only typed an address, or an account whose address your app does not vouch for, is removed alone: that says nothing about the address's holder, who keeps their place. Once they prove an address, the removal holds for that one too. An email from a removed person opens a conversation of its own, as a stranger's does. Only an agent lifts a removal, by adding the person back.
+
+[Add and remove people](/docs/inbox/people) shows both from the agent's side.
 
 ## What stays with your app
 
