@@ -85,11 +85,15 @@ let server: {
   others: Record<string, unknown>[];
   /** Why a merge is refused. */
   refusal: string;
+  /** Whose removal fails. */
+  refuses: string | null;
 };
 
 let written = 0;
 /** Holds back the answer to every change, which the server has made by then. */
 let gate: Promise<void> | undefined;
+/** The conversation cannot be loaded again; changes to it still work. */
+let down = false;
 
 const release = (through = '9') => {
   for (const m of server.messages) {
@@ -146,6 +150,7 @@ function answer(method: string, path: string, body: Record<string, unknown>) {
   if (path.startsWith('conversations/c1/participants')) {
     const contactId = /participants\/(\w+)/.exec(path)?.[1] ?? body.contactId;
     if (contactId === 'refused') return 'removed';
+    if (contactId === server.refuses) return 500;
     const known = server.people.find(p => p.id === contactId);
     if (method === 'DELETE' && known) known.removedAt = at(0);
     else if (known) Object.assign(known, { removedAt: null, locked: false });
@@ -235,6 +240,7 @@ beforeEach(() => {
   };
   written = 0;
   gate = undefined;
+  down = false;
   server = {
     me: {
       agent: { id: 'a1', name: 'Grace', role: 'agent' },
@@ -287,12 +293,16 @@ beforeEach(() => {
     contacts: [],
     others: [],
     refusal: 'held',
+    refuses: null,
   };
   sessionStorage.clear();
   window.history.replaceState(null, '', '/support/conversations/c1/');
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: string, init: RequestInit = {}) => {
+      if (down && (init.method ?? 'GET') === 'GET') {
+        return Response.json({ error: 'Down' }, { status: 500 });
+      }
       const result = answer(
         init.method ?? 'GET',
         String(input).replace(/^.*agent\//, ''),
@@ -812,6 +822,33 @@ describe('the people on a conversation', () => {
     await act(async () => answer());
     await said('Dan can no longer read this conversation');
     expect(server.people.map(p => p.removedAt !== null)).toEqual([true, true]);
+  });
+
+  it('warns before the last one too while the list still shows someone removed', async () => {
+    server.people.push(person('p2', 'Dan'));
+    await show();
+    down = true;
+    click('Remove Ada from this conversation');
+    await said('Ada can no longer read this conversation');
+    expect(button('Remove Ada from this conversation')).toBeTruthy();
+    click('Remove Dan from this conversation');
+    expect(await confirm('Remove')).toContain(
+      'Dan is the last person who can read this conversation.'
+    );
+  });
+
+  it('does not count someone as gone whose removal failed', async () => {
+    server.people.push(person('p2', 'Dan'), person('p3', 'Eve'));
+    await show();
+    server.refuses = 'p1';
+    click('Remove Ada from this conversation');
+    await screen.findByRole('alert');
+    server.refuses = null;
+    click('Remove Dan from this conversation');
+    await said('Dan can no longer read this conversation');
+    // Ada still reads along, so Eve is not the last.
+    click('Remove Eve from this conversation');
+    await said('Eve can no longer read this conversation');
   });
 
   it('does not call them the last while a company reads along', async () => {
