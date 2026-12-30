@@ -2991,7 +2991,12 @@ describe('home, messages and help', () => {
     };
 
     /** It opens once the address is confirmed: under its own id, or in the conversation it went into. */
-    function server({ verify = true, into = null as string | null } = {}) {
+    function server({
+      verify = true,
+      into = null as string | null,
+      /** The list shows the one it goes into as well. */
+      both = false,
+    } = {}) {
       const calls: Call[] = [];
       const state = { confirmed: false, open: false, down: false, into };
       vi.stubGlobal(
@@ -3012,7 +3017,12 @@ describe('home, messages and help', () => {
               verify: verify
                 ? { confirmed: state.confirmed, pending: false }
                 : null,
-              conversations: [{ ...ownThread, id, locked: !reads }],
+              conversations: [
+                { ...ownThread, id, locked: !reads },
+                ...(both
+                  ? [{ ...ownThread, id: target, subject: 'Other' }]
+                  : []),
+              ],
             });
           }
           if (path === 'code/confirm/') {
@@ -3174,6 +3184,36 @@ describe('home, messages and help', () => {
       expect(
         screen.queryByRole('button', { name: 'Mark as resolved' })
       ).toBeNull();
+    });
+
+    it('keeps what was half-written in either of the two', async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      onTestFinished(() => void vi.useRealTimers());
+      const { state } = server({ both: true });
+      state.open = true;
+      const write = async (text: string) => {
+        const editor = await screen.findByRole('textbox', {
+          name: 'Write a reply…',
+        });
+        editor.innerHTML = text;
+        fireEvent.input(editor);
+      };
+      fireEvent.click(await screen.findByRole('button', { name: 'Messages' }));
+      fireEvent.click(await screen.findByRole('button', { name: /Other/ }));
+      await screen.findByText('Both questions');
+      await write('In the other');
+      fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+      fireEvent.click(
+        await screen.findByRole('button', { name: /Export broken/ })
+      );
+      await write('In this one');
+      state.into = target;
+      await act(() => vi.advanceTimersByTimeAsync(5000));
+      const editor = await screen.findByRole('textbox', {
+        name: 'Write a reply…',
+      });
+      expect(editor.textContent).toContain('In the other');
+      expect(editor.textContent).toContain('In this one');
     });
 
     it('offers to write where no code can be sent', async () => {

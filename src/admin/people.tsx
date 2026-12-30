@@ -61,10 +61,28 @@ export function People({
   const removed = people.filter(p => p.removedAt);
   const mailed = active.filter(p => p.mailed);
   const reached = active.filter(p => isReached(p, me.email));
+  const removing = useRef(new Set<string>());
   // Removed, or about to be, while the list may still show them as before.
-  const leaving = useRef(new Set<string>());
+  const gone = useRef(new Set<string>());
   useEffect(() => {
-    for (const p of people) if (p.removedAt) leaving.current.delete(p.id);
+    for (const p of people) if (p.removedAt) gone.current.delete(p.id);
+  }, [people]);
+  // As they were before the change; focus goes to their row once it has moved.
+  const moving = useRef<Person | null>(null);
+  useEffect(() => {
+    const was = moving.current;
+    const now = people.find(p => p.id === was?.id);
+    if (
+      !was ||
+      !now ||
+      (was.removedAt === now.removedAt && was.locked === now.locked)
+    )
+      return;
+    moving.current = null;
+    if (document.activeElement !== document.body) return;
+    root.current
+      ?.querySelector<HTMLElement>(`[data-person="${was.id}"] button`)
+      ?.focus();
   }, [people]);
 
   const names = new Intl.ListFormat(dateLocale(locale)).format(
@@ -91,20 +109,16 @@ export function People({
       );
       return false;
     }
+    moving.current = person ?? null;
     await refresh();
     announce(done);
-    if (person)
-      requestAnimationFrame(() =>
-        root.current
-          ?.querySelector<HTMLElement>(`[data-person="${person.id}"] button`)
-          ?.focus()
-      );
     return true;
   };
   const path = `agent/conversations/${conversationId}/participants`;
   const remove = async (person: Person) => {
+    if (removing.current.has(person.id)) return;
     const name = called(person);
-    const left = reached.filter(p => !leaving.current.has(p.id));
+    const left = reached.filter(p => !gone.current.has(p.id));
     if (
       left.length === 1 &&
       left[0] === person &&
@@ -115,13 +129,16 @@ export function People({
       ))
     )
       return;
-    leaving.current.add(person.id);
-    const gone = await change(
+    const before = gone.current.has(person.id);
+    removing.current.add(person.id);
+    gone.current.add(person.id);
+    const done = await change(
       () => api(`${path}/${person.id}`, { method: 'DELETE' }),
       t('admin.personRemoved', { name }),
       person
     );
-    if (!gone) leaving.current.delete(person.id);
+    removing.current.delete(person.id);
+    if (!done && !before) gone.current.delete(person.id);
   };
   /** Of someone who only claims their address, it asks first, under the name of `action`. */
   const letIn = async (person: Person, action: string) => {

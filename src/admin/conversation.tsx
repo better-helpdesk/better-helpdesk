@@ -772,7 +772,7 @@ export function ConversationView({
   const attached = filesByMessage(data.messages, data.attachments);
   /** A deadline: counting down, or its date while the clock rests or a scheduled reply meets it. */
   const due = (dueAt: string, paused = false) =>
-    paused || (status !== 'resolved' && meets(c, dueAt)) ? (
+    paused || meets(c, dueAt) ? (
       <span className="sa-pill" data-tone="muted">
         {formatSnooze(dueAt, locale)}
       </span>

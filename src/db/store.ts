@@ -813,6 +813,21 @@ export function createStore(
     });
   }
 
+  /**
+   * The time for what is written beside a held reply. Whether the one answers
+   * the other goes by their times, and the servers' clocks can differ.
+   */
+  async function afterAll(conversationId: string, tx: DatabaseAdapter) {
+    const newest = await tx.findOne<Message>('message', {
+      where: eq('conversationId', conversationId),
+      orderBy: [{ field: 'createdAt', direction: 'desc' }],
+    });
+    const now = clock();
+    return newest && newest.createdAt >= now
+      ? new Date(newest.createdAt.getTime() + 1)
+      : now;
+  }
+
   /** When the newest text among held replies was written, which need not be the last to go out. */
   const writtenAt = (held: Message[]) =>
     new Date(Math.max(...held.map(m => m.createdAt.getTime())));
@@ -1217,6 +1232,16 @@ export function createStore(
             if (event.data.contactId !== sourceId) continue;
             await tx.updateMany('conversation_event', eq('id', event.id), {
               data: { ...event.data, contactId: targetId },
+            });
+          }
+        }
+        if (sourceIn.length > 0) {
+          for (const job of await tx.findMany<Job>('job', {
+            where: eq('kind', 'notify-added'),
+          })) {
+            if (job.payload.contactId !== sourceId) continue;
+            await tx.updateMany('job', eq('id', job.id), {
+              payload: { ...job.payload, contactId: targetId },
             });
           }
         }
@@ -2249,6 +2274,8 @@ export function createStore(
         if (same.every(p => p.removedAt)) return false;
         const now = clock();
         for (const person of same) {
+          // Out already, by the address that removal holds for.
+          if (person.removedAt) continue;
           const { id, email } = person.contact;
           // An address someone only typed keeps nobody else out.
           const values = {
@@ -3129,6 +3156,9 @@ export function createStore(
         const message = await tx.create<Message>('message', {
           ...values,
           ...(deliverAt && { internal: true, deliverAt }),
+          ...((deliverAt || conversation?.heldUntil) && {
+            createdAt: await afterAll(values.conversationId, tx),
+          }),
         });
         if (fileIds.length > 0) {
           await tx.updateMany('attachment', staged, {
@@ -3276,13 +3306,7 @@ export function createStore(
             ),
             orderBy: [{ field: 'createdAt' }],
           });
-          waitingSince =
-            since?.createdAt ??
-            // Another server's clock can stamp their answer before the reply;
-            // the status still says they wrote after it.
-            (row.heldStatus === 'open' && !row.heldStatusBy
-              ? row.waitingSince
-              : null);
+          waitingSince = since?.createdAt ?? null;
         }
         const usual =
           row.status === 'resolved'
@@ -3359,7 +3383,7 @@ export function createStore(
         // Rewritten now, it answers what the customer wrote before now.
         await tx.updateMany('message', eq('id', messageId), {
           body,
-          createdAt: clock(),
+          createdAt: await afterAll(conversationId, tx),
         });
         if (found.row.heldStatus === 'open' && !found.row.heldStatusBy) {
           await tx.updateMany('conversation', eq('id', conversationId), {
@@ -3859,8 +3883,9 @@ export function createStore(
       return keys;
     },
 
+    /** But for those with a reply that is still to be delivered or mailed. */
     async resolvedConversationIdsBefore(cutoff: Date) {
-      return idsOf(
+      const ids = await idsOf(
         'conversation',
         and(
           eq('status', 'resolved'),
@@ -3868,6 +3893,20 @@ export function createStore(
           lt('resolvedAt', cutoff)
         )
       );
+      if (ids.length === 0) return ids;
+      const mails = await adapter.findMany<Job>('job', {
+        where: and(eq('kind', 'notify-customer'), lt('runAt', NEVER)),
+      });
+      const kept = new Set<string>();
+      // By the message, as a merge takes it to another conversation.
+      for (const part of chunks(mails.map(j => String(j.payload.messageId)))) {
+        for (const m of await adapter.findMany<Message>('message', {
+          where: oneOf('id', part),
+        })) {
+          kept.add(m.conversationId);
+        }
+      }
+      return ids.filter(id => !kept.has(id));
     },
 
     async contactConversationIds(contactId: string) {
