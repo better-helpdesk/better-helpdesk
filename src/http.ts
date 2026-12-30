@@ -517,6 +517,8 @@ export function createHandler(support: Helpdesk) {
     'POST',
     'widget/conversations/:id/messages',
     async ({ request, params, body }) => {
+      // First: a merge while it arrives may take the conversation away.
+      const input = await body();
       let customer = await support.resolveCustomer(request, {
         create: false,
       });
@@ -536,7 +538,7 @@ export function createHandler(support: Helpdesk) {
           message: 'A reply needs text or a file',
           path: ['body'],
         })
-        .parse(await body());
+        .parse(input);
       if (
         data.attachments.length > 0 &&
         conversation.contactId !== customer.contact?.id
@@ -573,6 +575,7 @@ export function createHandler(support: Helpdesk) {
     'PATCH',
     'widget/conversations/:id',
     async ({ request, params, body }) => {
+      const input = await body();
       const customer = await support.resolveCustomer(request, {
         create: false,
       });
@@ -588,7 +591,7 @@ export function createHandler(support: Helpdesk) {
         .refine(d => d.sharedWithCompany !== undefined || d.status, {
           message: 'Nothing to change',
         })
-        .parse(await body());
+        .parse(input);
       if (data.sharedWithCompany !== undefined) {
         if (data.sharedWithCompany && !conversation.companyId) {
           throw new HelpdeskError(400, 'Conversation has no organization');
@@ -643,6 +646,7 @@ export function createHandler(support: Helpdesk) {
     'POST',
     'widget/conversations/:id/rating',
     async ({ request, params, body }) => {
+      const input = await body();
       const customer = await support.resolveCustomer(request, {
         create: false,
       });
@@ -659,7 +663,7 @@ export function createHandler(support: Helpdesk) {
         .refine(d =>
           config.ratingScale === 5 ? d.score !== undefined : d.rating
         )
-        .parse(await body());
+        .parse(input);
       const updated = await support.rateAsCustomer(
         conversation,
         data.score ? (String(data.score) as '1') : (data.rating as 'good'),
@@ -806,6 +810,7 @@ export function createHandler(support: Helpdesk) {
     'POST',
     'widget/conversations/:id/attachments',
     async ({ request, params, body }) => {
+      const input = await body();
       const customer = await support.resolveCustomer(request, {
         create: false,
       });
@@ -815,7 +820,7 @@ export function createHandler(support: Helpdesk) {
         throw new HelpdeskError(403, 'Only the author can attach files');
       }
       await support.limitCustomer(request, customer);
-      return json(await startUpload(conversation, await body()), 201);
+      return json(await startUpload(conversation, input), 201);
     }
   );
 

@@ -15,7 +15,7 @@ import {
 } from '../src';
 import type { KyselyAdapter } from '../src/db/kysely';
 import { migrations } from '../src/db/migrate';
-import { createHarness } from './harness';
+import { ADMIN_ORIGIN, createHarness } from './harness';
 
 const changes: RealtimeChange[] = [];
 const realtime = memoryRealtime();
@@ -340,6 +340,57 @@ describe('merging in a visitor who only typed an address', () => {
     expect(await reads(as(eve.token), later.id)).toBe(200);
   });
 
+  it.each([
+    ['POST', 'messages', { body: 'One more thing' }],
+    [
+      'POST',
+      'attachments',
+      { filename: 'a.png', contentType: 'image/png', size: 1 },
+    ],
+    ['POST', 'rating', { rating: 'bad' }],
+    ['PATCH', '', { status: 'resolved' }],
+  ])(
+    'takes no %s %s whose body arrives after the merge',
+    async (method, path, body) => {
+      const eve = await typed();
+      const other = await mailed();
+      const before = await h.findOne('conversation', { id: eve.id });
+      let send = () => {};
+      const slow = new ReadableStream({
+        start(controller) {
+          send = () => {
+            controller.enqueue(new TextEncoder().encode(JSON.stringify(body)));
+            controller.close();
+          };
+        },
+      });
+      const response = h.support.handler(
+        new Request(
+          `${ADMIN_ORIGIN}/api/helpdesk/widget/conversations/${eve.id}/${path}`,
+          {
+            method,
+            headers: {
+              'content-type': 'application/json',
+              ...as(eve.token).headers,
+            },
+            body: slow,
+            duplex: 'half',
+          } as RequestInit
+        )
+      );
+      // Long enough for everything the route does before it needs the body.
+      await new Promise(resolve => setTimeout(resolve, 100));
+      await merge(other, eve.id);
+      send();
+      expect((await response).status).toBe(404);
+      expect(await h.count('message', { conversationId: eve.id })).toBe(2);
+      expect(await h.findOne('conversation', { id: eve.id })).toMatchObject({
+        status: before?.status,
+        rating: null,
+      });
+    }
+  );
+
   describe('when the visitor types another address', () => {
     const MALLORY = 'mallory@evil.test';
     const swap = async (token: string) => {
@@ -467,6 +518,42 @@ describe('merging in a visitor who only typed an address', () => {
       await merge(first, next);
       expect(await reads(as(eve.token), next)).toBe(404);
     });
+
+    it.each(['first', 'second'] as const)(
+      'opens to no code once two were joined that each has its own address, the %s going away',
+      async away => {
+        const eve = await typed();
+        await merge(await mailed(), eve.id);
+        await swap(eve.token);
+        const later = await open(as(eve.token), {
+          inbox: 'sales',
+          email: MALLORY,
+        });
+        expect(await contactOf(later.id)).toBe(await contactOf(eve.id));
+        await merge(
+          await mailed('dan@example.test', 'The other matter'),
+          later.id
+        );
+        const [source, target] =
+          away === 'first' ? [eve.id, later.id] : [later.id, eve.id];
+        await merge(source, target);
+        const shut = async () => {
+          for (const id of [eve.id, later.id]) {
+            expect(await reads(as(eve.token), id)).toBe(404);
+          }
+        };
+        await confirm(eve.token, MALLORY);
+        await shut();
+        // Nor does a merge that follows go by the address they have now.
+        const last = await mailed('kim@example.test', 'A third matter');
+        await merge(target, last);
+        expect(await reads(as(eve.token), last)).toBe(404);
+        await shut();
+
+        await add(last, { contactId: await contactOf(eve.id) });
+        expect(await reads(as(eve.token), last)).toBe(200);
+      }
+    );
 
     it('refuses the merge an agent decided on by the one they saw', async () => {
       const eve = await typed();

@@ -2747,12 +2747,24 @@ function Thread({
     polling ? (realtime ? 30_000 : 5000) : undefined
   );
   const { refresh } = thread;
-  // An agent can remove someone while they have it open.
-  const gone = statusOf(thread.error) === 404;
+  // An agent can remove someone while they have it open, and a merge can close
+  // it. A failed look after that says nothing new; only one that works does.
+  const [refused, setRefused] = useState<'locked' | 'gone' | null>(null);
+  const notFound = statusOf(thread.error) === 404;
+  const said = notFound
+    ? (thread.error as ApiError).code === 'locked'
+      ? 'locked'
+      : 'gone'
+    : thread.error && (refused === 'locked' || thread.data)
+      ? refused
+      : null;
+  if (said !== refused) setRefused(said);
+  const locked = said === 'locked';
+  const gone = said !== null;
   useEffect(() => {
-    setPolling(!gone);
-    if (gone) onSeen();
-  }, [gone, onSeen]);
+    setPolling(!notFound);
+    if (notFound) onSeen();
+  }, [notFound, onSeen]);
   // Added back, or here with an address confirmed since.
   useEffect(() => {
     if (gone && listed) void refresh();
@@ -2905,8 +2917,17 @@ function Thread({
     }
   };
 
+  // The card held focus; without this it drops out of the phone sheet's trap.
+  const reopens = useRef(false);
+  useEffect(() => {
+    if (!locked && reopens.current && focusIsFree(end.current)) {
+      editor.current?.focus();
+    }
+    reopens.current = locked;
+  }, [locked]);
+
   const data = thread.data;
-  if (thread.error instanceof ApiError && thread.error.code === 'locked') {
+  if (locked) {
     return (
       <LockedCard
         api={api}
@@ -3386,13 +3407,15 @@ function LoadFailed({ t, onRetry }: { t: Translate; onRetry: () => void }) {
   );
 }
 
-/** Leaves focus alone while something else on the page holds it. */
+/** Whether nothing else on the page than what surrounds the element holds focus. */
+function focusIsFree(element: HTMLElement | null) {
+  const root = element?.getRootNode() as Document | ShadowRoot | undefined;
+  const held = root?.activeElement ?? document.activeElement;
+  return !held || held === document.body || held.contains(element);
+}
+
 function takeFocus(element: HTMLElement | null) {
-  if (!element) return;
-  const root = element.getRootNode() as Document | ShadowRoot;
-  const held = root.activeElement ?? document.activeElement;
-  if (!held || held === document.body || held.contains(element))
-    element.focus();
+  if (focusIsFree(element)) element?.focus();
 }
 
 function Unavailable({
