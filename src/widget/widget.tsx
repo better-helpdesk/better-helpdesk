@@ -2581,8 +2581,12 @@ function Thread({
     return () => changes.removeEventListener('change', onChange);
   }, [changes, id, refresh]);
   const loaded = thread.data;
-  const locked =
+  const refused =
     thread.error instanceof ApiError && thread.error.code === 'locked';
+  // A failed poll after that says nothing new; only a load that works does.
+  const [closed, setClosed] = useState(false);
+  const locked = refused || (closed && thread.error !== null);
+  if (locked !== closed) setClosed(locked);
   const conversation = locked ? null : (loaded?.conversation ?? null);
   useEffect(() => onLoaded(conversation), [conversation, onLoaded]);
   const typing = Boolean(loaded?.conversation.typing);
@@ -2708,6 +2712,15 @@ function Thread({
       setResolving(false);
     }
   };
+
+  // The card held focus; without this it drops out of the phone sheet's trap.
+  const reopens = useRef(false);
+  useEffect(() => {
+    if (!locked && reopens.current && focusIsFree(end.current)) {
+      editor.current?.focus();
+    }
+    reopens.current = locked;
+  }, [locked]);
 
   const data = thread.data;
   if (locked) {
@@ -3158,13 +3171,15 @@ function LoadFailed({ t, onRetry }: { t: Translate; onRetry: () => void }) {
   );
 }
 
-/** Leaves focus alone while something else on the page holds it. */
+/** Whether nothing else on the page than what surrounds the element holds focus. */
+function focusIsFree(element: HTMLElement | null) {
+  const root = element?.getRootNode() as Document | ShadowRoot | undefined;
+  const held = root?.activeElement ?? document.activeElement;
+  return !held || held === document.body || held.contains(element);
+}
+
 function takeFocus(element: HTMLElement | null) {
-  if (!element) return;
-  const root = element.getRootNode() as Document | ShadowRoot;
-  const held = root.activeElement ?? document.activeElement;
-  if (!held || held === document.body || held.contains(element))
-    element.focus();
+  if (focusIsFree(element)) element?.focus();
 }
 
 /**

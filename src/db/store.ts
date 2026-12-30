@@ -1677,6 +1677,7 @@ export function createStore(
             ((!a || !b) &&
               (swapped || (person.alone && (!person.account || claimed))));
           if (b && !lock) continue;
+          const locks = [a, b].flatMap(p => (p?.locked ? [p.email ?? ''] : []));
           await tx.deleteMany(
             'participant',
             and(eq('conversationId', targetId), eq('contactId', id))
@@ -1687,12 +1688,14 @@ export function createStore(
             ...(lock
               ? {
                   invitedAt: null,
-                  // What they went by when an agent last looked at them.
+                  // What they went by when an agent last looked at them. No
+                  // one address proves two, so then only an agent opens it.
                   email:
-                    (b?.locked && b.email) ||
-                    (a?.locked && a.email) ||
-                    person.email ||
-                    (address ?? ''),
+                    locks.length > 0
+                      ? locks.every(email => email === locks[0])
+                        ? locks[0]
+                        : ''
+                      : person.email || (address ?? ''),
                 }
               : {
                   invitedAt: person.invitedAt,

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import type { ApiError } from '../ui/api';
 import { useAdmin } from './context';
@@ -81,8 +81,13 @@ export function MergeDialog({
     const name = c?.name ?? c?.email ?? '?';
     return known.length > 0 ? `${name} (${known.join(' · ')})` : name;
   };
+  // A pick is over once the dialog closed or another one followed.
+  const picked = useRef(0);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: opening and closing both end it.
+  useEffect(() => void picked.current++, [open, conversationId]);
   const pick = async (target: ConversationOption) => {
     if (target.id === conversationId) return;
+    const attempt = ++picked.current;
     const { reference } = target;
     setFailed(null);
     try {
@@ -90,6 +95,7 @@ export function MergeDialog({
       const other = await api<{ contact: Customer | null }>(
         `agent/conversations/${target.id}`
       );
+      if (attempt !== picked.current) return;
       const message =
         contact?.id === other.contact?.id
           ? t('admin.confirmMergeConversation', { reference })
@@ -110,6 +116,7 @@ export function MergeDialog({
         },
       });
     } catch (e) {
+      if (attempt !== picked.current) return;
       const { code } = e as ApiError;
       setFailed(REFUSED[String(code)] ?? 'admin.mergeFailed');
       // The next attempt then names the address they go by now.
