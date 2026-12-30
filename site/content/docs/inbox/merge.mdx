@@ -17,7 +17,7 @@ Before you merge, the agent UI names both customers with their addresses. Check 
 
 A closed conversation opens in one of two ways:
 
-- **They prove the address they had when you merged.** On an inbox with [`verifyEmail`](/docs/inbox/setup#let-visitors-confirm-their-address), the widget asks them to confirm the address and offers to send a code. An account gets in once your app sends `emailVerified` for the address. Proving another address does not open it. When you merge two conversations that were closed for different addresses, no code opens the result, and only you can let them in.
+- **They prove the address they had when you merged.** On an inbox with [`verifyEmail`](/docs/inbox/setup#let-visitors-confirm-their-address), the widget asks them to confirm the address and offers to send a code. An account gets in once your app sends `emailVerified` for the address. Proving another address does not open it. When you merge two conversations that were closed to the same visitor for different addresses, no code opens the result for them, and only you can let them in. Two visitors each open it with their own.
 - **You let them in.** Choose **Give access** beside their name when you know from elsewhere that it is them. The next merge with somebody else's conversation closes it again.
 
 Until then your replies still go by email to the conversation's customer, at the address they typed. Once they type another one, replies go to [the others](/docs/inbox/people#who-is-emailed-about-replies) who are known to read along instead. Someone who wrote both conversations in the same browser notices nothing.

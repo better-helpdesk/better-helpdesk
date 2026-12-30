@@ -32,9 +32,11 @@ import {
   type Conversation,
   type IdentityInput,
   isLocked,
+  keepsOut,
   type Message,
   NOTIFY_DELAY,
   type Person,
+  removedAddresses,
   samePerson,
 } from './db/store';
 import { formatReference, referenceCode } from './domain';
@@ -396,12 +398,8 @@ export function createHelpdesk(input: HelpdeskConfig) {
     const rows = await store.participantRows(conversation.id);
     // First, since it outlasts every way in.
     if (
-      rows.some(
-        r =>
-          r.removedAt &&
-          (contacts.includes(r.contactId) ||
-            (r.email && addresses.includes(r.email)))
-      )
+      rows.some(r => r.removedAt) &&
+      (await store.isKeptOut(conversation.id, contacts, addresses))
     ) {
       return null;
     }
@@ -495,6 +493,10 @@ export function createHelpdesk(input: HelpdeskConfig) {
     return groups;
   }
 
+  /** The removal that keeps out the person behind a group of contacts, if one does. */
+  const removalOf = (people: Person[], group: Person[]) =>
+    people.find(out => group.some(p => keepsOut(out, p)));
+
   /**
    * A merge locked it for the address they went by then, and they go by
    * another now: a visitor can change what they typed, so the new one says
@@ -531,7 +533,7 @@ export function createHelpdesk(input: HelpdeskConfig) {
           !p.locked &&
           (p.invitedAt || (p.proven && (byCode || p.account || !p.reachable)))
       );
-      return reader && !group.some(p => p.removedAt) ? [reader.contact] : [];
+      return reader && !removalOf(people, group) ? [reader.contact] : [];
     });
   }
 
@@ -544,7 +546,7 @@ export function createHelpdesk(input: HelpdeskConfig) {
       : [];
     return groupPeople(people).map(group => {
       const [first] = group as [Person];
-      const removed = group.find(p => p.removedAt);
+      const removed = removalOf(people, group);
       return {
         id: first.contact.id,
         name: group.find(p => p.contact.name)?.contact.name ?? null,
@@ -570,7 +572,7 @@ export function createHelpdesk(input: HelpdeskConfig) {
     groupPeople(people).some(
       group =>
         group.some(p => p.contact.id === contactId) &&
-        group.some(p => p.removedAt)
+        removalOf(people, group) !== undefined
     );
 
   const isRemoved = async (conversation: Conversation, contactId: string) =>
@@ -742,8 +744,9 @@ export function createHelpdesk(input: HelpdeskConfig) {
       throw new HelpdeskError(404, 'Not found');
     }
     const secret = await ownSecret('invitation-secret');
-    const email = groupPeople(await store.listPeople(conversation))
-      .filter(g => g.some(p => p.invitedAt) && !g.some(p => p.removedAt))
+    const people = await store.listPeople(conversation);
+    const email = groupPeople(people)
+      .filter(g => g.some(p => p.invitedAt) && !removalOf(people, g))
       .flatMap(g => (g[0]?.contact.email ? [g[0].contact.email] : []))
       .map(normalizeEmail)
       .find(address =>
@@ -774,7 +777,7 @@ export function createHelpdesk(input: HelpdeskConfig) {
   async function deliver(conversationId: string, through?: string) {
     const done = await store.deliverHeld(conversationId, through);
     if (!done) return null;
-    const { before, updated, delivered, statusBy } = done;
+    const { before, updated, delivered, chosen, statusBy } = done;
     for (const message of delivered) {
       await emit(config, {
         kind: 'message.created',
@@ -783,12 +786,8 @@ export function createHelpdesk(input: HelpdeskConfig) {
         internal: false,
       });
     }
-    // A status chosen meanwhile is a change of its own; the reply's is not. No
-    // reply resolves by itself, so without an agent's name host code chose that.
-    if (
-      statusBy ||
-      (updated.status === 'resolved' && before.status !== 'resolved')
-    ) {
+    // A status chosen meanwhile is a change of its own; the reply's is not.
+    if (chosen) {
       await emitUpdated(
         config,
         before,
@@ -1786,7 +1785,7 @@ export function createHelpdesk(input: HelpdeskConfig) {
   /**
    * One mail to each, on their own: an address that is refused costs the
    * others neither their mail nor a second copy, since the retry leaves out
-   * those who have it.
+   * those who have it. By address too, as contacts can be merged in between.
    */
   async function mailEach<T extends { id: string; email: string | null }>(
     payload: Record<string, unknown>,
@@ -1799,10 +1798,12 @@ export function createHelpdesk(input: HelpdeskConfig) {
     const sent: string[] = [];
     const errors: unknown[] = [];
     for (const recipient of recipients) {
-      if (!recipient.email || reached.includes(recipient.id)) continue;
+      if (!recipient.email) continue;
+      const keys = [recipient.id, normalizeEmail(recipient.email)];
+      if (keys.some(key => reached.includes(key))) continue;
       try {
         await sendEmail(await write(recipient.email, recipient));
-        reached.push(recipient.id);
+        reached.push(...keys);
         sent.push(recipient.email);
       } catch (error) {
         errors.push(error);
@@ -2359,7 +2360,7 @@ export function createHelpdesk(input: HelpdeskConfig) {
     const people = conversation ? await store.listPeople(conversation) : [];
     // Someone an agent removed is a stranger to the conversation, whichever
     // contact their address leads to.
-    const removed = people.some(p => p.removedAt && p.email === from);
+    const removed = people.flatMap(removedAddresses).includes(from);
     const author = removed
       ? undefined
       : people.find(

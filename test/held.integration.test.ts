@@ -348,6 +348,28 @@ describe('delivering a held reply', () => {
     expect(h.emails.filter(e => e.kind === 'customer-reply')).toEqual([]);
   });
 
+  it('mails one that arrived after the customer loaded the thread they read', async () => {
+    const id = await open();
+    await reply(id, 'Under Settings.');
+    const { conversation } = await thread(id);
+    go(60);
+    const seen = (until?: string) =>
+      h.call('POST', `widget/conversations/${id}/seen`, {
+        user: 'ada',
+        body: { until },
+      });
+    expect((await seen(conversation.lastMessageAt)).status).toBe(200);
+    expect(await session()).toMatchObject([{ unread: true }]);
+    go(70);
+    await h.support.runJobs();
+    expect(h.emails.filter(e => e.kind === 'customer-reply')).toHaveLength(1);
+    // Another tab with the older thread does not make it unread again.
+    await seen((await thread(id)).conversation.lastMessageAt);
+    await seen(conversation.lastMessageAt);
+    expect(await session()).toMatchObject([{ unread: false }]);
+    expect((await seen('yesterday')).status).toBe(400);
+  });
+
   it('sends a held reply now with those before it, in their order', async () => {
     const id = await open();
     go(8);
@@ -590,6 +612,23 @@ describe('the conversation while a reply is held', () => {
     expect(events.map(e => e.kind)).toEqual([
       'message.created',
       'conversation.updated',
+    ]);
+    expect(await kinds(id)).toContain('status');
+  });
+
+  it('reports that the host set it to waiting for the customer after they wrote again', async () => {
+    const id = await open();
+    await reply(id, 'Under Settings.');
+    go(10);
+    await writes(id, 'And as PDF?');
+    await h.support.changeConversation(id, { status: 'pending' });
+    go(60);
+    events.length = 0;
+    await h.support.runJobs();
+    expect((await row(id)).status).toBe('pending');
+    expect(events).toMatchObject([
+      { kind: 'message.created' },
+      { kind: 'conversation.updated', before: { status: 'open' } },
     ]);
     expect(await kinds(id)).toContain('status');
   });

@@ -84,6 +84,7 @@ const posted = {
       subject: null,
       type: 'bug',
       status: 'open',
+      lastMessageAt: '2026-01-01T00:00:00.000Z',
     },
     messages: [
       {
@@ -2705,6 +2706,7 @@ describe('home, messages and help', () => {
       readers = [] as string[],
       invitation = 'signed',
       refusal = 404,
+      locked = 'nobody',
     } = {}) {
       const calls: (Call & { token: string | null })[] = [];
       const allowed = new Set(readers);
@@ -2722,7 +2724,11 @@ describe('home, messages and help', () => {
           if (path.startsWith('session')) {
             return answer(200, {
               ...base,
-              conversations: reads ? [thread.conversation] : [],
+              conversations: reads
+                ? [thread.conversation]
+                : token === locked
+                  ? [{ ...thread.conversation, locked: true }]
+                  : [],
             });
           }
           if (path === 'invitation/') {
@@ -2737,7 +2743,9 @@ describe('home, messages and help', () => {
             return answer(200, { ok: true });
           }
           if (path.startsWith(`conversations/${id}/`)) {
-            return reads ? answer(200, thread) : answer(404);
+            return reads
+              ? answer(200, thread)
+              : answer(404, token === locked ? { code: 'locked' } : {});
           }
           return answer(200, {});
         })
@@ -2834,6 +2842,32 @@ describe('home, messages and help', () => {
       fireEvent.click(send);
       await screen.findByLabelText('Six-digit code');
       expect(localStorage.getItem(TOKEN)).toBe('invited');
+    });
+
+    it('takes someone up on it whose own address the conversation is closed to', async () => {
+      server({ locked: 'known' });
+      localStorage.setItem(TOKEN, 'known');
+      visit(LINK);
+      show();
+      fireEvent.click(
+        await screen.findByRole('button', { name: 'Send a code' })
+      );
+      await enter(CODE);
+      expect(await screen.findByText('The contract question')).toBeTruthy();
+    });
+
+    it('goes back to why it is closed to them once the link turns out not to work', async () => {
+      server({ locked: 'known', invitation: 'another' });
+      localStorage.setItem(TOKEN, 'known');
+      visit(LINK);
+      show();
+      expect(
+        await screen.findByText('Our team added you to a conversation')
+      ).toBeTruthy();
+      fireEvent.click(screen.getByRole('button', { name: 'Send a code' }));
+      expect(
+        await screen.findByText('This conversation no longer opens here.')
+      ).toBeTruthy();
     });
 
     it('says a link no longer works, and offers to write instead', async () => {
@@ -3094,6 +3128,17 @@ describe('home, messages and help', () => {
       expect(screen.queryByText('Both questions')).toBeNull();
       state.down = false;
       await act(async () => vi.advanceTimersByTime(5000));
+      expect(await screen.findByText('Both questions')).toBeTruthy();
+    });
+
+    it('opens by itself once an agent gave them access', async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      onTestFinished(() => void vi.useRealTimers());
+      const { state } = server();
+      await openIt();
+      await screen.findByText('Confirm your address to read on');
+      state.open = true;
+      await act(() => vi.advanceTimersByTimeAsync(60_000));
       expect(await screen.findByText('Both questions')).toBeTruthy();
     });
 
@@ -4290,6 +4335,10 @@ describe('a reply in progress', () => {
     await waitFor(() => expect(seen()).toBe(1));
     fireEvent(document, new Event('visibilitychange'));
     expect(seen()).toBe(1);
+    // Up to what they were shown, not to what arrived since.
+    expect(calls.find(c => c.url.endsWith('/seen/'))?.body).toEqual({
+      until: '2026-01-01T00:00:00.000Z',
+    });
   });
 });
 

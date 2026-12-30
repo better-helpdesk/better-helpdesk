@@ -683,6 +683,7 @@ export function Inbox() {
                   tags={topTags.data?.tags ?? []}
                   agents={agents.data?.agents ?? []}
                   onSelect={setSelected}
+                  announce={toast.show}
                 />
               )}
             </section>
@@ -783,11 +784,14 @@ function BulkBar({
   tags,
   agents,
   onSelect,
+  announce,
 }: {
   rows: ConversationRow[];
   tags: string[];
   agents: { id: string; name: string | null; email: string | null }[];
   onSelect: (ids: string[]) => void;
+  /** Outlives the bar, which goes with the last selected row that leaves the list. */
+  announce: (text: string, ms?: number) => void;
 }) {
   const { api, t, me, priorityName } = useAdmin();
   const [error, setError] = useState<string | null>(null);
@@ -797,7 +801,6 @@ function BulkBar({
   const [drafts, setDrafts] = useState({ reply: '', note: '' });
   const kind = writing ?? 'reply';
   const tagListId = useId();
-  const toast = useToast();
   const tooMany = rows.length > BULK_LIMIT;
   const waiting = kind === 'reply' ? rows.filter(r => r.nextReplyAt).length : 0;
   const named = (ids: string[] = []) =>
@@ -817,9 +820,8 @@ function BulkBar({
     if (tooMany) return false;
     setError(null);
     try {
-      const { failed, unchanged, held } = await api<{
+      const { failed, held } = await api<{
         failed?: string[];
-        unchanged?: string[];
         held?: string[];
       }>('agent/conversations/bulk', {
         body: { ids: rows.map(r => r.id), ...change },
@@ -829,21 +831,15 @@ function BulkBar({
         onSelect(failed);
         return false;
       }
-      // Their text is out, so the form closes: a second try would send it twice.
-      if (unchanged)
-        toast.show(
-          t('admin.bulkUnchanged', { references: named(unchanged) }),
-          TOAST_LONG
-        );
-      else if (held)
-        toast.show(
+      if (held)
+        announce(
           t('admin.bulkSent', {
             sent: String(rows.length - held.length),
             held: String(held.length),
           }),
           TOAST_LONG
         );
-      else toast.show(t('admin.bulkDone'));
+      else announce(t('admin.bulkDone'));
       return true;
     } catch (e) {
       const failure = e as ApiError;
@@ -871,7 +867,6 @@ function BulkBar({
           {t('admin.bulkTooMany', { count: String(BULK_LIMIT) })}
         </p>
       )}
-      {toast.node}
       <div
         className="sa-toolbar sa-bulk"
         role="toolbar"

@@ -46,7 +46,7 @@ A customer **can see** a conversation they opened, one they were added to as a p
 | `POST` | `widget/conversations/{id}/messages` | Can see | Adds a message: `body`, `attachments` or both (400 for neither). From the author, `attachments` takes up to 20 ids of uploads started below; each file must be in storage (409 otherwise) and on no message yet (400 otherwise). |
 | `PATCH` | `widget/conversations/{id}` | Author | Shares it with the company, or marks it resolved. |
 | `POST` | `widget/conversations/{id}/rating` | Author | Rates it `good` or `bad`, with an optional comment. |
-| `POST` | `widget/conversations/{id}/seen` | Can see | Marks it read by its author. |
+| `POST` | `widget/conversations/{id}/seen` | Can see | Marks it read by its author: `{ until? }`, the `lastMessageAt` of the conversation as they were shown it, so that a reply that went out since still counts as unread. Without it, everything until now is read. |
 | `POST` | `widget/conversations/{id}/typing` | Can see | Shows the agents that the customer is writing, for a few seconds; the widget repeats it while the customer types a reply. |
 | `POST` | `widget/conversations/{id}/attachments` | Author | Starts an upload and answers a presigned form; 400 without `storage` or on an inbox with `uploads: false`. |
 | `POST` | `widget/conversations/{id}/attachments/{attachmentId}/complete` | Author | Marks the upload done, as a file of the opening message. A file for a later message is sent with it instead. |

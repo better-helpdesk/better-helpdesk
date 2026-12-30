@@ -403,7 +403,11 @@ export function ConversationView({
       method: 'PATCH',
       body: { body: editing.text },
     });
-    if (saved) setEditing(null);
+    // What was typed while it was on its way is yet to be saved.
+    if (saved)
+      setEditing(now =>
+        now?.id === editing.id && now.text === editing.text ? null : now
+      );
     await detail.refresh();
   };
   const deleteHeld = async (messageId: string) => {

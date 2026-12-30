@@ -1,4 +1,12 @@
-import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import {
+  afterAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from 'vitest';
 
 import {
   exportConversations,
@@ -8,7 +16,7 @@ import {
   memoryRealtime,
   type RealtimeChange,
 } from '../src';
-import { createHarness, WWW_ORIGIN } from './harness';
+import { createHarness, DAY, WWW_ORIGIN } from './harness';
 
 const changes: RealtimeChange[] = [];
 const realtime = memoryRealtime();
@@ -139,6 +147,42 @@ async function confirmed(email: string) {
     body: { inbox: 'sales', code },
   });
   return conversation;
+}
+
+/** A company that they and Cleo belong to. */
+async function companyOf(...who: { user: string }[]) {
+  for (const { user } of [...who, { user: 'cleo' }]) {
+    h.addUser(user, { orgs: [orgA] });
+  }
+  const { id } = await open({ user: 'cleo' }, { orgId: orgA.id });
+  return (await h.findOne('conversation', { id }))?.companyId;
+}
+/** The same browser proves another address, and goes by that from then on. */
+async function moves(token: string, email: string) {
+  const ask = { ...as(token), body: { inbox: 'sales', email } };
+  expect((await h.call('POST', 'widget/code', ask)).status).toBe(200);
+  await h.runDueJobs();
+  const code = sent('customer-code')
+    .filter(m => m.to === email)
+    .at(-1)?.code;
+  const confirm = { ...ask, body: { ...ask.body, code } };
+  expect((await h.call('POST', 'widget/code/confirm', confirm)).status).toBe(
+    200
+  );
+}
+/** What an export of everything holds, read back in its place. */
+async function moveInstall() {
+  const lines: string[] = [];
+  for await (const c of exportConversations(h.support.store, {
+    prefix: 'DG',
+  })) {
+    lines.push(JSON.stringify(c));
+  }
+  await h.support.store.deleteConversations(
+    (await h.find('conversation')).map(c => c.id)
+  );
+  await importConversations(h.support.store, lines);
+  return (await h.find('conversation'))[0]?.id ?? '';
 }
 
 describe('removing someone', () => {
@@ -379,6 +423,79 @@ describe('removing someone', () => {
     expect(await reads(bob, id)).toBe(200);
   });
 
+  it('holds for the address they went by then, until an agent adds that address', async () => {
+    h.addUser('ada', { orgs: [orgA] });
+    h.addUser('bob', { orgs: [orgA] });
+    const { id } = await open(ada, { orgId: orgA.id, sharedWithCompany: true });
+    const visitor = await confirmed('bob@example.test');
+    const contactId = await contactOf(visitor.id);
+    await add(id, { contactId });
+    await remove(id, contactId);
+    await moves(visitor.token, 'robert@example.test');
+    expect(await reads(bob, id)).toBe(404);
+
+    await add(id, { email: 'bob@example.test' });
+    expect(await reads(bob, id)).toBe(200);
+    expect(await reads(as(visitor.token), id)).toBe(404);
+    expect(
+      (await people(id)).map(p => [p.email, p.removedAt !== null])
+    ).toEqual(
+      expect.arrayContaining([
+        ['ada@example.test', false],
+        ['robert@example.test', true],
+        ['bob@example.test', false],
+      ])
+    );
+
+    await h.support.store.deleteConversations([visitor.id]);
+    const copy = await moveInstall();
+    await h.update(
+      'conversation',
+      { id: copy },
+      {
+        companyId: await companyOf(bob, { user: 'robert' }),
+        sharedWithCompany: true,
+      }
+    );
+    expect(await reads(bob, copy)).toBe(200);
+    expect(await reads({ user: 'robert' }, copy)).toBe(404);
+  });
+
+  it('holds for the address they prove later, as the agents see it', async () => {
+    h.addUser('ada', { orgs: [orgA] });
+    const robert = { user: 'robert' };
+    h.addUser('robert', { orgs: [orgA] });
+    for (const alone of [false, true]) {
+      const { id, reference } = await open(ada, {
+        orgId: orgA.id,
+        sharedWithCompany: true,
+      });
+      await add(id, { contactId: await contactOf((await open(robert)).id) });
+      const visitor = alone
+        ? await open({}, { inbox: 'sales', email: 'bobby@example.test' })
+        : await confirmed('bob@example.test');
+      const contactId = await contactOf(visitor.id);
+      await add(id, { contactId });
+      await remove(id, contactId);
+      expect(await reads(robert, id)).toBe(200);
+
+      await moves(visitor.token, 'robert@example.test');
+      expect(
+        (await people(id)).find(p => p.email === 'robert@example.test')
+      ).toMatchObject({ removedAt: expect.any(String), mailed: false });
+      expect(await attempts(robert, id)).toEqual(NOWHERE);
+      expect(await lists(robert)).not.toContain(id);
+      await h.support.handleInbound(
+        mail({
+          from: { address: 'robert@example.test' },
+          ...byReference(reference),
+        })
+      );
+      expect(await h.count('message', { conversationId: id })).toBe(1);
+      expect(await reads(ada, id)).toBe(200);
+    }
+  });
+
   it('refuses it on a conversation that was merged away, or for a contact that does not exist', async () => {
     const [source, target] = [await open(), await open()];
     expect((await remove(target.id, target.id)).status).toBe(404);
@@ -466,6 +583,144 @@ describe('removal and merges', () => {
     expect(await h.count('conversation', { mergedIntoId: null })).toBe(2);
   });
 
+  it('refuses one that would let in who holds the address someone was removed by', async () => {
+    const visitor = await confirmed('bob@example.test');
+    const [first, second] = [await open(), await open()];
+    const contactId = await contactOf(visitor.id);
+    await add(first.id, { contactId });
+    await remove(first.id, contactId);
+    await moves(visitor.token, 'robert@example.test');
+    await add(second.id, { email: 'bob@example.test' });
+    for (const [from, to] of [
+      [first.id, second.id],
+      [second.id, first.id],
+    ]) {
+      expect(
+        await agent('POST', `conversations/${from}/merge`, { targetId: to })
+      ).toMatchObject({ status: 409, data: { code: 'removed' } });
+    }
+    expect(await reads(bob, second.id)).toBe(200);
+  });
+
+  it('keeps out both addresses of someone removed from each side by another', async () => {
+    for (const forward of [true, false]) {
+      await h.reset();
+      h.addUser('agent', { isAgent: true });
+      for (const user of ['ada', 'bob', 'robert', 'cleo']) {
+        h.addUser(user, { orgs: [orgA] });
+      }
+      const shared = { orgId: orgA.id, sharedWithCompany: true };
+      const [first, second] = [
+        await open(ada, shared),
+        await open(ada, shared),
+      ];
+      const visitor = await confirmed('bob@example.test');
+      const contactId = await contactOf(visitor.id);
+      await add(first.id, { contactId });
+      await add(second.id, { contactId });
+      await remove(first.id, contactId);
+      await moves(visitor.token, 'robert@example.test');
+      await remove(second.id, contactId);
+
+      const [from, to] = forward
+        ? [first.id, second.id]
+        : [second.id, first.id];
+      expect(
+        (await agent('POST', `conversations/${from}/merge`, { targetId: to }))
+          .status
+      ).toBe(200);
+      expect(await reads(bob, to)).toBe(404);
+      expect(await reads({ user: 'robert' }, to)).toBe(404);
+      expect(await reads(as(visitor.token), to)).toBe(404);
+      expect(await reads({ user: 'cleo' }, to)).toBe(200);
+    }
+  });
+
+  it('never takes the customer for whoever had an address of theirs before', async () => {
+    const [first, second] = [await open(), await open()];
+    const visitor = await confirmed('bob@example.test');
+    const contactId = await contactOf(visitor.id);
+    for (const { id } of [first, second]) await add(id, { contactId });
+    await remove(first.id, contactId);
+    await moves(visitor.token, 'robert@example.test');
+    await remove(second.id, contactId);
+    // An agent joins the mailbox to Ada, who goes by her own address.
+    const mailbox = await h.support.store.createContact(
+      { name: null, email: 'bob@example.test' },
+      { channel: 'email', externalId: 'bob@example.test', verified: true }
+    );
+    await h.support.store.mergeContacts(await contactOf(first.id), mailbox.id);
+    await agent('POST', `conversations/${first.id}/merge`, {
+      targetId: second.id,
+    });
+    expect(await reads(ada, second.id)).toBe(200);
+    expect(await reads(as(visitor.token), second.id)).toBe(404);
+
+    await h.support.store.deleteConversations([visitor.id, first.id]);
+    expect(await reads(ada, await moveInstall())).toBe(200);
+  });
+
+  it('does not hold for an address that someone removed only ever typed', async () => {
+    const typed = { inbox: 'sales', email: 'bob@example.test' };
+    const [one, two] = [await open({}, typed), await open({}, typed)];
+    const { id } = one;
+    await h.update(
+      'conversation',
+      { id },
+      { companyId: await companyOf(bob), sharedWithCompany: true }
+    );
+    // An agent lets the first browser back in, and keeps the second one out.
+    await remove(id, await contactOf(id));
+    await add(id, { contactId: await contactOf(id) });
+    await remove(id, await contactOf(two.id));
+    expect(await reads(as(one.token), id)).toBe(200);
+    for (const { token } of [one, two]) {
+      await moves(token, 'mallory@example.test');
+    }
+    expect(await reads(as(one.token), id)).toBe(404);
+    expect(await reads(as(two.token), id)).toBe(404);
+    expect(await reads(bob, id)).toBe(200);
+  });
+
+  it('does not take the customer for whoever had the address before on import either', async () => {
+    const { id } = await open();
+    const visitor = await confirmed('bob@example.test');
+    const contactId = await contactOf(visitor.id);
+    await add(id, { contactId });
+    await remove(id, contactId);
+    await moves(visitor.token, 'robert@example.test');
+    const mailbox = await h.support.store.createContact(
+      { name: null, email: 'bob@example.test' },
+      { channel: 'email', externalId: 'bob@example.test', verified: true }
+    );
+    await h.support.store.mergeContacts(await contactOf(id), mailbox.id);
+    await h.support.store.deleteConversations([visitor.id]);
+    const copy = await moveInstall();
+    expect(await reads(ada, copy)).toBe(200);
+    expect(
+      (await h.find('participant', { conversationId: copy }))
+        .map(r => r.removedAt && r.email)
+        .sort()
+    ).toEqual(['bob@example.test', 'robert@example.test']);
+  });
+
+  it('keeps out both addresses when two removed contacts turn out to be one person', async () => {
+    for (const user of ['ada', 'bob', 'robert', 'cleo']) {
+      h.addUser(user, { orgs: [orgA] });
+    }
+    const { id } = await open(ada, { orgId: orgA.id, sharedWithCompany: true });
+    const ids: string[] = [];
+    for (const email of ['bob@example.test', 'robert@example.test']) {
+      await add(id, { email });
+      ids.push(await personId(id, email));
+      await remove(id, ids.at(-1) ?? '');
+    }
+    await h.support.store.mergeContacts(ids[0] ?? '', ids[1] ?? '');
+    expect(await reads(bob, id)).toBe(404);
+    expect(await reads({ user: 'robert' }, id)).toBe(404);
+    expect(await reads({ user: 'cleo' }, id)).toBe(200);
+  });
+
   it('keeps someone removed from the source out of the target their company shares', async () => {
     h.addUser('cleo', { orgs: [orgA] });
     h.addUser('ada', { orgs: [orgA] });
@@ -494,19 +749,60 @@ describe('removal and merges', () => {
     });
     await remove(id, await personId(id, 'bob@example.test'));
     await remove(id, await contactOf(id));
-    const lines: string[] = [];
-    for await (const c of exportConversations(h.support.store, {
-      prefix: 'DG',
-    })) {
-      lines.push(JSON.stringify(c));
-    }
-    await h.support.store.deleteConversations([id]);
-    await importConversations(h.support.store, lines);
-    const [copy] = await h.find('conversation');
-    expect(await reads(ada, copy?.id ?? '')).toBe(404);
-    expect(await reads(bob, copy?.id ?? '')).toBe(404);
+    const copy = await moveInstall();
+    expect(await reads(ada, copy)).toBe(404);
+    expect(await reads(bob, copy)).toBe(404);
     h.addUser('dan');
-    expect(await reads({ user: 'dan' }, copy?.id ?? '')).toBe(200);
+    expect(await reads({ user: 'dan' }, copy)).toBe(200);
+  });
+
+  it('keeps whoever only typed an address apart from its holder in an export and import', async () => {
+    const typed = { inbox: 'sales', email: 'bob@example.test' };
+    const { id } = await open({}, typed);
+    await add(id, { email: 'bob@example.test' });
+    await remove(id, await contactOf(id));
+    const copy = await moveInstall();
+    expect(await people(copy)).toMatchObject([
+      { main: true, email: null, removedAt: expect.any(String) },
+      { main: false, email: 'bob@example.test', removedAt: null },
+    ]);
+    expect(await h.findOne('message', { conversationId: copy })).toMatchObject({
+      contactId: await contactOf(copy),
+    });
+    expect(await reads(bob, copy)).toBe(200);
+  });
+
+  it('removes one contact on import where the customer gave no address', async () => {
+    const { id } = await open();
+    // An account whose host names no address.
+    await h.update('contact', { id: await contactOf(id) }, { email: null });
+    await remove(id, await contactOf(id));
+    const copy = await moveInstall();
+    expect(await people(copy)).toMatchObject([
+      { main: true, email: null, removedAt: expect.any(String) },
+    ]);
+  });
+
+  it('carries the address someone was removed by through an export and import', async () => {
+    const visitor = await confirmed('bob@example.test');
+    const { id } = await open();
+    const contactId = await contactOf(visitor.id);
+    await add(id, { contactId });
+    await remove(id, contactId);
+    await moves(visitor.token, 'robert@example.test');
+    await h.support.store.deleteConversations([visitor.id]);
+    const copy = await moveInstall();
+    await h.update(
+      'conversation',
+      { id: copy },
+      {
+        companyId: await companyOf(bob, { user: 'robert' }),
+        sharedWithCompany: true,
+      }
+    );
+    expect(await reads(bob, copy)).toBe(404);
+    expect(await reads({ user: 'robert' }, copy)).toBe(404);
+    expect(await reads({ user: 'cleo' }, copy)).toBe(200);
   });
 });
 
@@ -677,7 +973,24 @@ describe('an invitation for someone without an account', () => {
     expect(await h.count('contact', { email: 'eve@example.test' })).toBe(1);
   });
 
-  it('answers alike, and sends nothing, for a link that is forged, expired, of another conversation or of someone removed', async () => {
+  it('takes the link for 30 days', async () => {
+    const { id } = await open(
+      {},
+      { inbox: 'sales', email: 'carol@example.test' }
+    );
+    const invitation = (await invite(id)).invitation ?? '';
+    vi.useFakeTimers({ toFake: ['Date'] });
+    onTestFinished(() => void vi.useRealTimers());
+    vi.setSystemTime(Date.now() + 29 * DAY);
+    expect((await accept(id, invitation)).status).toBe(200);
+    vi.setSystemTime(Date.now() + 2 * DAY);
+    h.emails.length = 0;
+    expect((await accept(id, invitation)).status).toBe(404);
+    await h.runDueJobs();
+    expect(sent('customer-code')).toEqual([]);
+  });
+
+  it('answers alike, and sends nothing, for a link that is forged, of another conversation or of someone removed', async () => {
     const { id } = await open(
       {},
       { inbox: 'sales', email: 'carol@example.test' }

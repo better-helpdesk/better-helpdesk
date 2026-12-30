@@ -37,19 +37,25 @@ When an agent names a colleague with `@` in an internal note, the colleague gets
 ```ts title="lib/helpdesk.ts"
 const adminUrl = 'https://app.example.com/helpdesk';
 
+// Slack reads these three as markup, so a name with <!channel> would notify everyone.
+const plain = (text: string) =>
+  text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
 export const helpdesk = buildHelpdesk({
   // ...
   adminUrl,
   onEvent: async event => {
     if (event.kind !== 'agent.mentioned') return;
     const { conversation, author, agents } = event;
-    const named = agents.map(agent => agent.name ?? 'a colleague').join(', ');
+    const named = agents
+      .map(agent => plain(agent.name ?? 'a colleague'))
+      .join(', ');
     const link = `<${adminUrl}/conversations/${conversation.id}/|${helpdesk.reference(conversation)}>`;
     await fetch(process.env.SLACK_WEBHOOK_URL!, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
-        text: `${author.name ?? 'A colleague'} mentioned ${named} in ${link}`,
+        text: `${plain(author.name ?? 'A colleague')} mentioned ${named} in ${link}`,
       }),
     });
   },
