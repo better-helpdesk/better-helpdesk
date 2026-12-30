@@ -2777,13 +2777,13 @@ describe('home, messages and help', () => {
       const heading = await screen.findByText(
         'Our team added you to a conversation'
       );
-      expect(document.activeElement).toBe(heading);
+      await waitFor(() => expect(document.activeElement).toBe(heading));
       expect(calls.filter(c => c.method !== 'GET')).toEqual([]);
       expect(localStorage.getItem(TOKEN)).toBeNull();
 
       fireEvent.click(screen.getByRole('button', { name: 'Send a code' }));
       const field = await screen.findByLabelText('Six-digit code');
-      expect(document.activeElement).toBe(field);
+      await waitFor(() => expect(document.activeElement).toBe(field));
       expect(
         screen.queryByRole('button', { name: 'Change address' })
       ).toBeNull();
@@ -2801,8 +2801,10 @@ describe('home, messages and help', () => {
 
       await enter(CODE);
       expect(await screen.findByText('The contract question')).toBeTruthy();
-      expect(document.activeElement).toBe(
-        screen.getByRole('textbox', { name: 'Write a reply…' })
+      await waitFor(() =>
+        expect(document.activeElement).toBe(
+          screen.getByRole('textbox', { name: 'Write a reply…' })
+        )
       );
       // They did not ask this, so nobody thanks them for it.
       expect(screen.queryByText(/^Thank you for/)).toBeNull();
@@ -2817,7 +2819,7 @@ describe('home, messages and help', () => {
       visit(LINK);
       show();
       expect(await screen.findByText('The contract question')).toBeTruthy();
-      expect(here()).not.toContain('helpdesk-invite');
+      await waitFor(() => expect(here()).not.toContain('helpdesk-invite'));
       expect(localStorage.getItem(TOKEN)).toBe('known');
       expect(to('invitation/')).toEqual([]);
     });
@@ -2842,7 +2844,9 @@ describe('home, messages and help', () => {
         await screen.findByRole('button', { name: 'Send a code' })
       );
       const notice = await screen.findByText('This link no longer works.');
-      expect(document.activeElement?.contains(notice)).toBe(true);
+      await waitFor(() =>
+        expect(document.activeElement?.contains(notice)).toBe(true)
+      );
       expect(here()).toBe(`/help?a=b%20c&helpdesk=${id}#top`);
       expect(localStorage.getItem(TOKEN)).toBeNull();
       fireEvent.click(
@@ -3052,7 +3056,9 @@ describe('home, messages and help', () => {
       await enter();
       expect(await screen.findByText('Both questions')).toBeTruthy();
       // The card that held it is gone.
-      expect(document.activeElement).toBe(screen.getByRole('textbox'));
+      await waitFor(() =>
+        expect(document.activeElement).toBe(screen.getByRole('textbox'))
+      );
       expect(calls.find(c => c.url === 'code/')?.body).toEqual({
         inbox: 'support',
         email: EMAIL,
