@@ -1,4 +1,4 @@
-import { type Ref, useRef, useState } from 'react';
+import { type Ref, useEffect, useRef, useState } from 'react';
 
 import { ApiError } from '../ui/api';
 import { dateLocale } from '../ui/i18n';
@@ -61,13 +61,17 @@ export function People({
   const removed = people.filter(p => p.removedAt);
   const mailed = active.filter(p => p.mailed);
   const reached = active.filter(p => isReached(p, me.email));
-  // On their way out, while the list still shows them.
+  // Removed, or about to be, while the list may still show them as before.
   const leaving = useRef(new Set<string>());
+  useEffect(() => {
+    for (const p of people) if (p.removedAt) leaving.current.delete(p.id);
+  }, [people]);
 
   const names = new Intl.ListFormat(dateLocale(locale)).format(
     mailed.map(called)
   );
 
+  /** Whether the server made it; the list may not show it yet. */
   const change = async (
     work: () => Promise<unknown>,
     done: string,
@@ -85,7 +89,7 @@ export function People({
             : 'admin.error'
         )
       );
-      return;
+      return false;
     }
     await refresh();
     announce(done);
@@ -95,6 +99,7 @@ export function People({
           ?.querySelector<HTMLElement>(`[data-person="${person.id}"] button`)
           ?.focus()
       );
+    return true;
   };
   const path = `agent/conversations/${conversationId}/participants`;
   const remove = async (person: Person) => {
@@ -111,12 +116,12 @@ export function People({
     )
       return;
     leaving.current.add(person.id);
-    await change(
+    const gone = await change(
       () => api(`${path}/${person.id}`, { method: 'DELETE' }),
       t('admin.personRemoved', { name }),
       person
     );
-    leaving.current.delete(person.id);
+    if (!gone) leaving.current.delete(person.id);
   };
   /** Of someone who only claims their address, it asks first, under the name of `action`. */
   const letIn = async (person: Person, action: string) => {
