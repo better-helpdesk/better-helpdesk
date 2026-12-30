@@ -322,6 +322,9 @@ export function createHandler(support: Helpdesk) {
             bookingUrl: inbox.bookingUrl ?? null,
           }
         : null,
+      prompts: inbox
+        ? await support.promptsFor(customer, key, locale, tier)
+        : [],
       priorityLabels: config.priorityLabels ?? {},
       ratingScale: config.ratingScale,
       team,
@@ -493,7 +496,10 @@ export function createHandler(support: Helpdesk) {
           m.message.authorType === 'agent'
             ? (m.agentName ?? null)
             : (m.contactName ?? null),
-        own: m.message.contactId === customer.contact?.id,
+        own:
+          m.message.authorType === 'contact' &&
+          m.message.contactId === customer.contact?.id,
+        automated: m.message.automation !== null,
         body: m.message.body,
         createdAt: m.message.createdAt,
       })),
@@ -1445,7 +1451,9 @@ export function createHandler(support: Helpdesk) {
         ...agentView(conversation),
         nextReplyAt: support.nextReplyAt(
           conversation,
-          messages.filter(m => !m.message.internal).at(-1)?.message,
+          messages
+            .filter(m => !m.message.internal && !m.message.automation)
+            .at(-1)?.message,
           messages.filter(m => m.message.deliverAt).at(-1)?.message.deliverAt
         ),
         aiSuggestion: await support.allowedSuggestion(

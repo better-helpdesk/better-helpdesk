@@ -522,7 +522,12 @@ export function createStore(
           or(
             contains('title', word),
             contains('subject', word),
-            inSelect('id', 'message', 'conversationId', contains('body', word))
+            inSelect(
+              'id',
+              'message',
+              'conversationId',
+              and(contains('body', word), eq('automation', null))
+            )
           )
         )
     );
@@ -699,10 +704,14 @@ export function createStore(
     });
   }
 
-  /** The newest public message in it. */
+  /** The last public word of a person in it, which is no automated message. */
   async function lastWord(conversationId: string, db = adapter) {
     return db.findOne<Message>('message', {
-      where: and(eq('conversationId', conversationId), eq('internal', false)),
+      where: and(
+        eq('conversationId', conversationId),
+        eq('internal', false),
+        eq('automation', null)
+      ),
       orderBy: [{ field: 'createdAt', direction: 'desc' }],
     });
   }
@@ -1625,9 +1634,12 @@ export function createStore(
       },
       {
         sla = true,
+        prompt,
         event,
       }: {
         sla?: boolean;
+        /** The automated message the first one answers. */
+        prompt?: { id: string; text: string };
         /** Written with the conversation, for its timeline. */
         event?: Omit<Insert<'conversation_event'>, 'conversationId'>;
       } = {}
@@ -1664,6 +1676,16 @@ export function createStore(
         if (tags.length > 0) {
           await setTags('conversation', conversation.id, tags, tx);
         }
+        if (prompt) {
+          await tx.create('message', {
+            conversationId: conversation.id,
+            authorType: 'system',
+            contactId: firstMessage.contactId ?? null,
+            automation: prompt.id,
+            body: prompt.text,
+            createdAt: new Date(now.getTime() - 1),
+          });
+        }
         const message = await tx.create<Message>('message', {
           conversationId: conversation.id,
           authorType: byAgent ? 'agent' : 'contact',
@@ -1685,6 +1707,83 @@ export function createStore(
           conversation: { ...conversation, tags: [...new Set(tags)] },
           message,
         };
+      });
+    },
+
+    async countWritten(contactId: string) {
+      return adapter.count(
+        'message',
+        and(eq('contactId', contactId), eq('authorType', 'contact'))
+      );
+    },
+
+    /** When each of these automated messages was last sent to the contact, by its rule. */
+    async automatedFor(contactId: string, rules: string[]) {
+      const rows = await adapter.findMany<Message>('message', {
+        where: and(oneOf('automation', rules), eq('contactId', contactId)),
+        orderBy: [{ field: 'createdAt', direction: 'asc' }],
+      });
+      return new Map(rows.map(m => [m.automation as string, m.createdAt]));
+    },
+
+    /**
+     * Says in a conversation what a rule has to say, and nothing on the
+     * conversation moves. Null once the rule has said it as often as it may:
+     * `since` is null for ever, and `person` counts wherever they were told.
+     */
+    async addAutomated(
+      conversationId: string,
+      {
+        id,
+        text,
+        contactId,
+        after,
+        person,
+        since,
+      }: {
+        id: string;
+        text: string;
+        /** Who wrote the message it follows. */
+        contactId: string;
+        /** The message it follows. */
+        after: Date;
+        person: boolean;
+        since: Date | null;
+      }
+    ): Promise<Message | null> {
+      return adapter.transaction(async tx => {
+        // They may be writing in another conversation at this moment. Contacts
+        // before conversations, as a merge of contacts locks them.
+        if (person) {
+          await tx.findOne('contact', {
+            where: eq('id', contactId),
+            forUpdate: true,
+          });
+        }
+        const conversation = await tx.findOne<Row<'conversation'>>(
+          'conversation',
+          { where: eq('id', conversationId), forUpdate: true }
+        );
+        if (!conversation) return null;
+        const said = await tx.count(
+          'message',
+          and(
+            eq('automation', id),
+            person
+              ? eq('contactId', contactId)
+              : eq('conversationId', conversationId),
+            since ? gt('createdAt', since) : undefined
+          )
+        );
+        if (said > 0) return null;
+        return tx.create<Message>('message', {
+          conversationId,
+          authorType: 'system',
+          contactId,
+          automation: id,
+          body: text,
+          createdAt: new Date(Math.max(clock().getTime(), after.getTime() + 1)),
+        });
       });
     },
 
@@ -3765,7 +3864,11 @@ export function createStore(
                   'id',
                   'message',
                   'conversationId',
-                  and(contains('body', word), eq('internal', false))
+                  and(
+                    contains('body', word),
+                    eq('internal', false),
+                    eq('automation', null)
+                  )
                 )
               )
             )

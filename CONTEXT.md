@@ -112,6 +112,12 @@ says **conversation**. Each has:
   public message with the time it arrived, by `runJobs` or by the first
   request that reads the conversation. Until then the row's `status` is what
   the customer sees and `heldStatus` what the agents go by.
+- An **automated** message: a text from `automatedMessages` in the config,
+  written by the `system` with the rule's id in `automation`. After a
+  customer's message it changes nothing on the conversation: it is no reply,
+  so status, wait and clocks stay. Beside the launcher it is a **prompt**,
+  which is stored only once it is answered, as the conversation's first
+  message; its `token` proves the server offered that text to that person.
 - **Waiting**: `waitingSince` is set while the last word is the customer's.
   Once it is older than the inbox's `reminderAfterHours`, an
   `agent-reminder` email goes to the agents, once (`remindedAt`). An inbox

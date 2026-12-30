@@ -116,3 +116,44 @@ it('does not reopen after a move: a request belongs to the moment it was made', 
   await new Promise(resolve => setTimeout(resolve, 50));
   expect(element.shadowRoot?.querySelector('[role="dialog"]')).toBeNull();
 });
+
+it('brings up the automated message that waits for what the page reports', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () =>
+      Response.json({
+        identified: true,
+        name: 'Ada',
+        email: 'ada@example.test',
+        orgs: [],
+        types: ['question'],
+        team: [],
+        inbox: null,
+        conversations: [],
+        prompts: [
+          {
+            id: 'export-failed',
+            text: 'Did the export fail?',
+            lang: 'en',
+            token: 't',
+            once: 'visit',
+            on: { event: 'export-failed' },
+          },
+        ],
+      })
+    )
+  );
+  defineHelpdeskWidget();
+  document.body.innerHTML =
+    '<helpdesk-widget api="/api/helpdesk" inbox="support" locale="en"></helpdesk-widget>';
+  const element = document.querySelector('helpdesk-widget');
+  if (!element) throw new Error('missing');
+  element.report('export-failed');
+  await waitFor(
+    () =>
+      expect(
+        element.shadowRoot?.querySelector('.prompt')?.textContent
+      ).toContain('Did the export fail?'),
+    { timeout: 3000 }
+  );
+});

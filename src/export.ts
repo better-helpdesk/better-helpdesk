@@ -45,6 +45,8 @@ export type ExportedConversation = {
     internal: boolean;
     createdAt: string;
     emailMessageId: string | null;
+    /** The id of the rule that sent it, for an automated message. */
+    automation?: string;
   }[];
   attachments: {
     filename: string;
@@ -135,6 +137,7 @@ export async function* exportConversations(
           internal: m.message.internal,
           createdAt: m.message.createdAt.toISOString(),
           emailMessageId: m.message.emailMessageId,
+          ...(m.message.automation && { automation: m.message.automation }),
         })),
         attachments: attachments.map(a => ({
           filename: a.filename,
@@ -198,15 +201,20 @@ const line = z.object({
     .optional(),
   messages: z
     .array(
-      z.object({
-        author: z.enum(['contact', 'agent', 'system']),
-        name: z.string().max(200).nullable().optional(),
-        email: z.email().max(254).nullable().optional(),
-        body: z.string().min(1).max(20_000),
-        internal: z.boolean().optional(),
-        createdAt: dateString,
-        emailMessageId: z.string().max(255).nullable().optional(),
-      })
+      z
+        .object({
+          author: z.enum(['contact', 'agent', 'system']),
+          name: z.string().max(200).nullable().optional(),
+          email: z.email().max(254).nullable().optional(),
+          body: z.string().min(1).max(20_000),
+          internal: z.boolean().optional(),
+          createdAt: dateString,
+          emailMessageId: z.string().max(255).nullable().optional(),
+          automation: z.string().max(100).nullable().optional(),
+        })
+        .refine(m => !m.automation || m.author === 'system', {
+          message: 'automation is for messages of the author system',
+        })
     )
     .min(1),
 });
@@ -337,7 +345,9 @@ export async function importConversations(
         )
       );
       const status = c.status ?? (c.resolvedAt ? 'resolved' : 'open');
-      const lastPublic = [...c.messages].reverse().find(m => !m.internal);
+      const lastPublic = c.messages
+        .filter(m => !m.internal && !m.automation)
+        .at(-1);
       const firstAgent = c.messages.find(
         m => m.author === 'agent' && !m.internal
       );
@@ -402,6 +412,8 @@ export async function importConversations(
             agentId: null,
             contactId: null,
             internal: first.internal ?? false,
+            automation: first.automation || null,
+            createdAt: new Date(first.createdAt),
           }
         );
       }
@@ -428,6 +440,7 @@ export async function importConversations(
           internal: m.internal ?? false,
           verified: m.author === 'contact' ? false : null,
           emailMessageId: m.emailMessageId || null,
+          automation: m.automation || null,
           createdAt: new Date(m.createdAt),
         });
       }

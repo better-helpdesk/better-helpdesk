@@ -438,6 +438,7 @@ export const adminCss = `
 .sa-msg-body { max-width: min(100%, 65ch); }
 .sa-msg[data-internal="true"] .sa-msg-body { background: var(--a-note); border: 1px dashed var(--a-note-border); }
 /* After the team's own tint, which ties with it: not sent yet, so no fill, and a line that is not closed. */
+.sa-msg[data-automated] .sa-msg-body { background: var(--a-bg); border-color: var(--a-border); }
 .sa-msg[data-held] .sa-msg-body { background: var(--a-bg); border: 1px dashed var(--a-muted); }
 .sa-msg[data-held] .rt-dialog { width: min(100%, 65ch); }
 .sa-msg:focus { outline: none; }

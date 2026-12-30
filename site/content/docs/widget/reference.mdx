@@ -131,8 +131,9 @@ The widget reads two parameters from the query string of the page it is on. The 
 | Method | What it does |
 | --- | --- |
 | `open({ type?, subject?, message? })` | Opens the panel. With `type`, such as `'bug'`, it opens on that type's form when the inbox offers it, and on its first view otherwise; focus moves into the form. `subject` and `message` go into the form's fields the customer has left empty, and the customer can change them before sending; the subject field shows on bug, feature and question forms. On a panel that is already open, it keeps a draft the customer is writing unless `type` names another form, and it never leaves a conversation the customer is replying in. |
+| `report(event)` | Says that something happened on the page, for the [automated messages](/docs/widget/automated-messages#show-one-when-something-happens) that wait for this event. It stays in the browser and holds until the person moves to another page. |
 
-`<helpdesk-widget>` and `<helpdesk-conversations>` both have it. Code that holds the element calls it directly, for example from a button of the host's own:
+`<helpdesk-widget>` and `<helpdesk-conversations>` both have them, though only the first shows automated messages beside a launcher. Code that holds the element calls it directly, for example from a button of the host's own:
 
 ```ts
 document.querySelector('helpdesk-widget')?.open({

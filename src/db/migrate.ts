@@ -605,6 +605,32 @@ const participantRemoved: Record<Family, Migration> = {
   },
 };
 
+// Which rule sent a message nobody typed.
+const AUTOMATION = '0014_automation';
+
+const automation: Record<Family, Migration> = {
+  postgres: {
+    up: db =>
+      run(db, ['ALTER TABLE helpdesk.message ADD COLUMN automation text']),
+  },
+  mysql: {
+    up: db =>
+      run(db, [
+        'ALTER TABLE helpdesk_message ADD COLUMN automation varchar(255) NULL',
+      ]),
+  },
+  sqlite: {
+    up: db =>
+      run(db, ['ALTER TABLE helpdesk_message ADD COLUMN automation text']),
+  },
+  mssql: {
+    up: db =>
+      run(db, [
+        `ALTER TABLE helpdesk.message ADD automation nvarchar(255) ${BIN} NULL`,
+      ]),
+  },
+};
+
 export const migrations: Record<Family, Record<string, Migration>> = {
   postgres: {
     ...postgres,
@@ -626,6 +652,7 @@ export const migrations: Record<Family, Record<string, Migration>> = {
     [HELD_REPLY]: heldReply.postgres,
     [HELD_UNTIL]: heldUntil.postgres,
     [PARTICIPANT_REMOVED]: participantRemoved.postgres,
+    [AUTOMATION]: automation.postgres,
   },
   mysql: {
     '0000_baseline': { up: (db: Db) => createBaseline(db, 'mysql') },
@@ -647,6 +674,7 @@ export const migrations: Record<Family, Record<string, Migration>> = {
     [HELD_REPLY]: heldReply.mysql,
     [HELD_UNTIL]: heldUntil.mysql,
     [PARTICIPANT_REMOVED]: participantRemoved.mysql,
+    [AUTOMATION]: automation.mysql,
   },
   sqlite: {
     '0000_baseline': { up: (db: Db) => createBaseline(db, 'sqlite') },
@@ -671,6 +699,7 @@ export const migrations: Record<Family, Record<string, Migration>> = {
     [HELD_REPLY]: heldReply.sqlite,
     [HELD_UNTIL]: heldUntil.sqlite,
     [PARTICIPANT_REMOVED]: participantRemoved.sqlite,
+    [AUTOMATION]: automation.sqlite,
   },
   mssql: {
     '0000_baseline': { up: (db: Db) => createBaseline(db, 'mssql') },
@@ -693,6 +722,7 @@ export const migrations: Record<Family, Record<string, Migration>> = {
     [HELD_REPLY]: heldReply.mssql,
     [HELD_UNTIL]: heldUntil.mssql,
     [PARTICIPANT_REMOVED]: participantRemoved.mssql,
+    [AUTOMATION]: automation.mssql,
   },
 };
 

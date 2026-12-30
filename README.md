@@ -70,8 +70,9 @@ database, its deploy and its design tokens.
   human-readable references like `ACME-1042`, internal notes, canned replies,
   keyboard navigation, saved views of the inbox filters for one agent or the
   whole team, reminder emails when a customer has waited too long,
-  conversations the team opens itself, and people added to or removed from
-  a conversation.
+  conversations the team opens itself, people added to or removed from a
+  conversation, and messages the team wrote once, shown on a page or sent
+  after a customer writes.
 - **Service levels.** Tiers and an SLA policy per tier and priority in your
   config, with response and resolution targets in business hours or round
   the clock, a clock that pauses while the customer has the ball, a minimum

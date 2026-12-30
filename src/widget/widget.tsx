@@ -50,6 +50,7 @@ import {
   rememberEmoji,
   searchEmoji,
 } from './emoji';
+import { type Prompt, type Reported, usePrompt } from './prompt';
 import { captureScreen, Redactor } from './redact';
 
 export type WidgetEvent =
@@ -88,6 +89,8 @@ export type WidgetProps = {
   inline?: boolean;
   /** Set anew by the host to open the panel, on the form of `type` when the inbox offers it. */
   openRequest?: OpenRequest;
+  /** What the page told the element happened on it. */
+  reported?: Reported;
   errors: () => string[];
   onEvent?: (event: WidgetEvent) => void;
 };
@@ -145,6 +148,8 @@ type Session = {
   confirmation?: string | null;
   /** What the team wants known before anyone writes. */
   notice?: Notice | null;
+  /** Automated messages this person may see on a page. */
+  prompts?: Prompt[];
   /** What the host calls each priority, such as P1. */
   priorityLabels?: Partial<Record<string, Translated>>;
   ratingScale?: 2 | 5;
@@ -166,8 +171,15 @@ type Session = {
 type View =
   | { name: 'home' }
   | { name: 'types' }
-  | { name: 'form'; type: string; prefill?: Prefill; choices?: string[] }
-  | { name: 'chat'; prefill?: Prefill }
+  | {
+      name: 'form';
+      type: string;
+      prefill?: Prefill;
+      choices?: string[];
+      prompt?: Prompt;
+    }
+  // `prompt` is the automated message being answered.
+  | { name: 'chat'; prefill?: Prefill; prompt?: Prompt }
   | { name: 'list' }
   | { name: 'help'; query: string }
   // `query` is set while the conversation is being searched.
@@ -193,6 +205,9 @@ function tokenSubject(token: string | undefined) {
     return token;
   }
 }
+
+const NOTHING_REPORTED: Reported = new Map();
+const NO_PROMPTS: Prompt[] = [];
 
 function storage(kind: 'local' | 'session') {
   try {
@@ -614,6 +629,13 @@ export function Widget(props: WidgetProps) {
         : view
     );
   }, [loaded, reader, drafts]);
+  const prompts = (!inline && data?.prompts) || NO_PROMPTS;
+  const { prompt, dismiss } = usePrompt({
+    api: props.api,
+    prompts,
+    reported: props.reported ?? NOTHING_REPORTED,
+    blocked: open || unread > 0,
+  });
   const keepToken = (value: string) => {
     token.current = value;
     storage('local')?.setItem(visitorKey(props.api), value);
@@ -705,6 +727,22 @@ export function Widget(props: WidgetProps) {
     )?.focus();
   }, [view]);
 
+  const openPanel = () => {
+    // Whoever clicks the launcher beside a prompt means to answer it. One closed
+    // before it was answered opens again: its limit keeps it from showing twice.
+    if (prompt && chatType) {
+      setView(
+        single
+          ? { name: 'form', type: single, prompt }
+          : { name: 'chat', prompt }
+      );
+    } else if (!('prompt' in view && view.prompt)) {
+      setView(home);
+    }
+    setOpen(true);
+    // Closed, it may not have loaded for hours.
+    refreshSession();
+  };
   const close = useCallback(() => {
     if (inline) return;
     setOpen(false);
@@ -716,11 +754,11 @@ export function Widget(props: WidgetProps) {
     // On a page it is not opened, so it neither announces that nor takes focus.
     if (!open || inline) return;
     onEvent?.({ name: 'helpdesk:open' });
-    panel.current
-      ?.querySelector<HTMLElement>(
-        '.rt-input, textarea, input, button.type, button.item'
-      )
-      ?.focus();
+    const field = (selector: string) =>
+      panel.current?.querySelector<HTMLElement>(selector);
+    (
+      field('.rt-input') ?? field('textarea, input, button.type, button.item')
+    )?.focus();
   }, [open, inline, onEvent]);
 
   const shown =
@@ -892,6 +930,7 @@ export function Widget(props: WidgetProps) {
                   t={t}
                   locale={locale}
                   id={view.id}
+                  team={data?.teamName ?? null}
                   canShare={(data?.orgs.length ?? 0) > 0}
                   expanded={expanded}
                   // A phone's sheet and a page's region are as large as they get.
@@ -1016,6 +1055,7 @@ export function Widget(props: WidgetProps) {
               type={chatType}
               kind="chat"
               prefill={view.prefill}
+              prompt={view.prompt}
               api={api}
               t={t}
               session={data}
@@ -1031,6 +1071,7 @@ export function Widget(props: WidgetProps) {
               kind="ticket"
               typeChoices={view.name === 'form' ? view.choices : undefined}
               prefill={view.name === 'form' ? view.prefill : undefined}
+              prompt={view.name === 'form' ? view.prompt : undefined}
               api={api}
               t={t}
               session={data}
@@ -1168,6 +1209,7 @@ export function Widget(props: WidgetProps) {
               changes={changes}
               realtime={Boolean(data?.realtime)}
               who={who ?? null}
+              team={data?.teamName ?? null}
               ratingScale={data?.ratingScale ?? 2}
             />
           )}
@@ -1190,6 +1232,44 @@ export function Widget(props: WidgetProps) {
           )}
         </div>
       )}
+      {prompts.length > 0 && (
+        // Apart from the card: a region has to be there before its text is.
+        <div className="sr-only" role="status" lang={prompt?.lang}>
+          {prompt && `${t('thread.automated')}: ${plainText(prompt.text)}`}
+        </div>
+      )}
+      {prompt && (
+        <section
+          className="prompt"
+          aria-label={t('thread.automated')}
+          onKeyDown={e => {
+            if (e.key !== 'Escape') return;
+            dismiss();
+            launcher.current?.focus();
+          }}>
+          <p className="fine">{automatedBy(data?.teamName, t)}</p>
+          <div lang={prompt.lang}>
+            <RichText
+              text={prompt.text}
+              hosts
+              code={text => <CodeBlock text={text} t={t} />}
+            />
+          </div>
+          <button type="button" className="secondary" onClick={openPanel}>
+            {t('prompt.reply')}
+          </button>
+          <button
+            type="button"
+            className="icon-btn"
+            aria-label={t('prompt.dismiss')}
+            onClick={() => {
+              dismiss();
+              launcher.current?.focus();
+            }}>
+            <Svg d={Icon.close} />
+          </button>
+        </section>
+      )}
       {!inline && (
         <button
           ref={launcher}
@@ -1206,14 +1286,8 @@ export function Widget(props: WidgetProps) {
           }
           aria-expanded={open}
           onClick={() => {
-            if (open) {
-              close();
-            } else {
-              setView(home);
-              setOpen(true);
-              // Closed, it may not have loaded for hours.
-              refreshSession();
-            }
+            if (open) close();
+            else openPanel();
           }}>
           <Svg d={open ? Icon.close : Icon.chat} />
           {!open && props.label && <span>{props.label}</span>}
@@ -1583,6 +1657,7 @@ function NewMessage({
   onToken,
   onCreated,
   prefill,
+  prompt,
 }: Omit<WidgetProps, 'api'> & {
   api: Api;
   t: Translate;
@@ -1592,6 +1667,8 @@ function NewMessage({
   /** Types the customer picks between in the form itself; switching keeps what they wrote. */
   typeChoices?: string[];
   prefill?: Prefill;
+  /** The automated message this answers. */
+  prompt?: Prompt;
   session: Session;
   onToken: (token: string) => void;
   onCreated: (
@@ -1797,6 +1874,16 @@ function NewMessage({
           sharedWithCompany: share,
           segment: segment || undefined,
           priority: priority || undefined,
+          prompt: prompt && {
+            id: prompt.id,
+            text: prompt.text,
+            // The session may have brought a newer one since it was shown.
+            token: (
+              session.prompts?.find(
+                p => p.id === prompt.id && p.text === prompt.text
+              ) ?? prompt
+            ).token,
+          },
           ...(session.identified
             ? {}
             : {
@@ -1901,7 +1988,9 @@ function NewMessage({
       <RichEditor
         ref={message}
         label={messageLabel}
-        placeholder={t(`form.placeholder.${chat ? 'chat' : type}`)}
+        placeholder={t(
+          prompt ? 'thread.reply' : `form.placeholder.${chat ? 'chat' : type}`
+        )}
         value={body}
         onChange={setBody}
         t={t}
@@ -2012,10 +2101,25 @@ function NewMessage({
       <div className="body">
         {session.notice && <TeamNotice t={t} notice={session.notice} />}
         <fieldset className="sent-fields" disabled={sent}>
-          {pinned && (
-            <p className="fine">
-              {t(chat ? 'form.chatHint' : 'form.referenceHint')}
-            </p>
+          {prompt ? (
+            <div className="msg-row theirs">
+              <div className="msg" lang={prompt.lang}>
+                <RichText
+                  text={prompt.text}
+                  hosts
+                  code={text => <CodeBlock text={text} t={t} />}
+                />
+              </div>
+              <span className="msg-meta">
+                {automatedBy(session.teamName, t)}
+              </span>
+            </div>
+          ) : (
+            pinned && (
+              <p className="fine">
+                {t(chat ? 'form.chatHint' : 'form.referenceHint')}
+              </p>
+            )
           )}
           {technical && (
             <label className="field">
@@ -2310,6 +2414,7 @@ type ThreadData = {
     author: 'contact' | 'agent' | 'system';
     name: string | null;
     own: boolean;
+    automated?: boolean;
     body: string;
     createdAt: string;
   }[];
@@ -2323,14 +2428,19 @@ type ThreadData = {
 
 type Message = ThreadData['messages'][number];
 
-const nameOf = (m: Message, t: Translate) =>
-  m.own
-    ? t('thread.you')
-    : m.author === 'agent'
-      ? (m.name ?? t('thread.support'))
-      : m.author === 'contact'
-        ? (m.name ?? t('thread.participant'))
-        : m.name;
+const automatedBy = (team: string | null | undefined, t: Translate) =>
+  [team, t('thread.automated')].filter(Boolean).join(' · ');
+
+const nameOf = (m: Message, t: Translate, team: string | null) =>
+  m.automated
+    ? automatedBy(team, t)
+    : m.own
+      ? t('thread.you')
+      : m.author === 'agent'
+        ? (m.name ?? t('thread.support'))
+        : m.author === 'contact'
+          ? (m.name ?? t('thread.participant'))
+          : m.name;
 
 const JOIN_WITHIN = 5 * 60_000;
 
@@ -2339,6 +2449,8 @@ function joins(a: Message | undefined, b: Message | undefined) {
   return (
     a !== undefined &&
     b !== undefined &&
+    !a.automated &&
+    !b.automated &&
     a.own === b.own &&
     a.author === b.author &&
     a.name === b.name &&
@@ -2358,7 +2470,12 @@ function dayOf(date: string, locale: Locale) {
 }
 
 /** The conversation as a text file's content. */
-function transcriptOf(data: ThreadData, t: Translate, locale: Locale) {
+function transcriptOf(
+  data: ThreadData,
+  t: Translate,
+  locale: Locale,
+  team: string | null
+) {
   const files = filesByMessage(data.messages, data.attachments);
   const at = new Intl.DateTimeFormat(dateLocale(locale), {
     dateStyle: 'long',
@@ -2370,7 +2487,7 @@ function transcriptOf(data: ThreadData, t: Translate, locale: Locale) {
       .join(' · '),
     ...data.messages.map(m =>
       [
-        [m.name ?? nameOf(m, t), at.format(new Date(m.createdAt))]
+        [m.name ?? nameOf(m, t, team), at.format(new Date(m.createdAt))]
           .filter(Boolean)
           .join(' · '),
         plainText(unlabelLinks(m.body)),
@@ -2427,6 +2544,7 @@ function ThreadMenu({
   t,
   locale,
   id,
+  team,
   canShare,
   expanded,
   onExpand,
@@ -2441,6 +2559,7 @@ function ThreadMenu({
   t: Translate;
   locale: Locale;
   id: string;
+  team: string | null;
   canShare: boolean;
   expanded: boolean;
   /** Left out where the panel cannot grow. */
@@ -2464,7 +2583,7 @@ function ThreadMenu({
       // Whoever signed in meanwhile must not be handed the last person's file.
       if (viewer() !== asked) return;
       const url = URL.createObjectURL(
-        new Blob([transcriptOf(data, t, locale)], {
+        new Blob([transcriptOf(data, t, locale, team)], {
           type: 'text/plain;charset=utf-8',
         })
       );
@@ -2577,6 +2696,7 @@ function Thread({
   changes,
   realtime,
   who,
+  team,
   ratingScale,
 }: {
   api: Api;
@@ -2616,6 +2736,8 @@ function Thread({
   realtime: boolean;
   /** Who answers, for the typing line. */
   who: string | null;
+  /** The name automated messages go out under. */
+  team: string | null;
   ratingScale: 2 | 5;
 }) {
   const [polling, setPolling] = useState(true);
@@ -2849,17 +2971,18 @@ function Thread({
   const typed = t(`thread.thanks.${data.conversation.type}`);
   // An unknown type falls back to its own key's last part.
   const thanks = typed === data.conversation.type ? t('thread.thanks') : typed;
+  // An automated message may stand above what the customer wrote first.
+  const first = data.messages.findIndex(m => !m.automated);
+  const opening = data.messages[first];
   const subject = data.conversation.subject;
   // A derived subject is the first message cut short; the bubble below shows it whole.
   const typedSubject =
     subject &&
-    !plainText(data.messages[0]?.body ?? '').startsWith(
-      subject.replace(/…$/, '')
-    )
+    !plainText(opening?.body ?? '').startsWith(subject.replace(/…$/, ''))
       ? subject
       : null;
   // Thanks go to the person who asked, not to someone who only reads along.
-  const noticed = !answered && data.messages[0]?.own === true;
+  const noticed = !answered && opening?.own === true;
   // The receipt notice already says what happens next.
   const status =
     !noticed || data.conversation.status === 'resolved'
@@ -2953,8 +3076,10 @@ function Thread({
             const day = dayOf(m.createdAt, locale);
             const previous = all[index - 1];
             // The receipt notice stands between the first message and the next.
-            const above = (!noticed || index !== 1) && joins(previous, m);
-            const below = (!noticed || index !== 0) && joins(m, all[index + 1]);
+            const above =
+              (!noticed || index !== first + 1) && joins(previous, m);
+            const below =
+              (!noticed || index !== first) && joins(m, all[index + 1]);
             return (
               <Fragment key={m.id}>
                 {(!previous || dayOf(previous.createdAt, locale) !== day) && (
@@ -3011,11 +3136,11 @@ function Thread({
                   </div>
                   {!below && (
                     <span className="msg-meta">
-                      {[nameOf(m, t), timeAgo(m.createdAt, locale, t)]
+                      {[nameOf(m, t, team), timeAgo(m.createdAt, locale, t)]
                         .filter(Boolean)
                         .join(' · ')}
-                      {index === all.length - 1 &&
-                        m.author === 'contact' &&
+                      {m.author === 'contact' &&
+                        all.slice(index + 1).every(n => n.automated) &&
                         data.conversation.agentSeenAt &&
                         Date.parse(data.conversation.agentSeenAt) >=
                           Date.parse(m.createdAt) && (
@@ -3027,7 +3152,7 @@ function Thread({
                     </span>
                   )}
                 </div>
-                {index === 0 && noticed && (
+                {index === first && noticed && (
                   <div className="notice" role="status">
                     <strong>{thanks}</strong>
                     <span>

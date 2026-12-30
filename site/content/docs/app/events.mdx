@@ -114,12 +114,14 @@ Raised by:
 | The arrival of a [scheduled reply](/docs/inbox/sla#set-a-minimum-response-time), when an agent set a status while it waited | That agent |
 | Deleting a scheduled reply, when that changes the status or ends a snooze | The agent |
 
+An [automated message](/docs/widget/automated-messages) that follows a customer's raises `message.created` with `message.automation` set to the rule's `id` and the author type `system`, so a handler can tell it from an agent's reply. One that a conversation starts with raises none of its own: `conversation.created` carries what the customer wrote.
+
 ## Changes that raise no event
 
 - Writes through `helpdesk.store`, so a handler that writes there cannot set itself off.
 - Merging conversations, adding or removing a person, dismissing an AI suggestion, and the suggestion that triage stores.
 - A customer sharing a conversation with their company, or no longer sharing it.
-- Writing, editing or deleting a scheduled reply, and a status an agent sets while one waits; the events come when the reply arrives. What else happens to the conversation is still reported at once, such as the reply assigning it to its author.
+- Writing, editing or deleting a scheduled reply, and a status an agent sets while one waits; the events come when the reply arrives. What else happens to the conversation is still reported at once, such as the reply assigning it to its author; the `conversation` in that event has `heldUntil` and `heldStatus` set, so leave them out of anything a customer can see.
 - Conversations unassigned because their agent was removed from the team.
 - Changes to contacts, companies, deals and activities.
 

@@ -4,6 +4,7 @@
   "pages": [
     "add",
     "support-page",
+    "automated-messages",
     "bot-protection",
     "---Reference---",
     "reference"
