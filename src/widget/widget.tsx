@@ -653,6 +653,10 @@ export function Widget(props: WidgetProps) {
     data ? data.types.includes(type) : true
   );
   const single = offered.length === 1 ? offered[0] : undefined;
+  const inList = (id: string) => {
+    const found = data?.conversations.find(c => c.id === id);
+    return found ? (found.locked ? 'locked' : 'open') : null;
+  };
   const home: View = single ? { name: 'form', type: single } : { name: 'home' };
   // A ticket reports a bug or asks for a feature; the form offers whichever the inbox takes.
   const ticketTypes = offered.filter(
@@ -1171,7 +1175,7 @@ export function Widget(props: WidgetProps) {
               drafts={drafts}
               draftKey={`${reader}:${view.id}`}
               onLoaded={setLoaded}
-              listed={Boolean(data?.conversations.some(c => c.id === view.id))}
+              listed={inList(view.id)}
               invitation={
                 view.id === linked && !data?.identified ? invitation : null
               }
@@ -2709,8 +2713,8 @@ function Thread({
   drafts: Map<string, string>;
   draftKey: string;
   onLoaded: (conversation: Summary | null) => void;
-  /** The customer's list holds it. */
-  listed: boolean;
+  /** How the customer's list holds it, if it does. */
+  listed: 'open' | 'locked' | null;
   /** Lets a visitor ask for a code to the address an agent added. */
   invitation: string | null;
   onToken: (token: string) => void;
@@ -2765,7 +2769,7 @@ function Thread({
     setPolling(!notFound);
     if (notFound) onSeen();
   }, [notFound, onSeen]);
-  // Added back, or here with an address confirmed since.
+  // Added back, given access, or here with an address confirmed since.
   useEffect(() => {
     if (gone && listed) void refresh();
   }, [gone, listed, refresh]);
@@ -2818,6 +2822,7 @@ function Thread({
   const end = useRef<HTMLDivElement>(null);
   const editor = useRef<RichEditorHandle>(null);
   const count = thread.data?.messages.length ?? 0;
+  const until = thread.data?.conversation.lastMessageAt;
   const files = useStagedFiles(api, `widget/conversations/${id}/attachments`);
   const canAttach = Boolean(
     thread.data?.conversation.uploads && thread.data.conversation.own
@@ -2832,7 +2837,7 @@ function Thread({
     const seen = () => {
       if (document.hidden) return;
       document.removeEventListener('visibilitychange', seen);
-      void api(`widget/conversations/${id}/seen`, { body: {} }).then(
+      void api(`widget/conversations/${id}/seen`, { body: { until } }).then(
         onSeen,
         () => {}
       );
@@ -2840,7 +2845,7 @@ function Thread({
     document.addEventListener('visibilitychange', seen);
     seen();
     return () => document.removeEventListener('visibilitychange', seen);
-  }, [count, id, api, onSeen]);
+  }, [count, until, id, api, onSeen]);
 
   const find = findPattern(query ?? '');
   const attached = filesByMessage(
@@ -2927,7 +2932,9 @@ function Thread({
   }, [locked]);
 
   const data = thread.data;
-  if (locked) {
+  // An invitation is for an address of its own, which the locked one need not be.
+  const [invalid, setInvalid] = useState(false);
+  if (locked && (data || !invitation || invalid)) {
     return (
       <LockedCard
         api={api}
@@ -2959,6 +2966,7 @@ function Thread({
           onToken(token);
           onSeen();
         }}
+        onInvalid={() => setInvalid(true)}
         onConfirmed={async () => {
           invited.current = true;
           await refresh();
@@ -3460,6 +3468,7 @@ function InvitationCard({
   conversation,
   invitation,
   onToken,
+  onInvalid,
   onConfirmed,
   onWrite,
 }: {
@@ -3468,6 +3477,7 @@ function InvitationCard({
   conversation: string;
   invitation: string;
   onToken: (token: string) => void;
+  onInvalid: () => void;
   /** Settles once the conversation was asked for again. */
   onConfirmed: () => Promise<void>;
   onWrite: () => void;
@@ -3482,6 +3492,7 @@ function InvitationCard({
   const refuse = () => {
     dropInvitation(conversation);
     setInvalid(true);
+    onInvalid();
   };
   const send = async () => {
     setBusy(true);

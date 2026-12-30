@@ -61,6 +61,8 @@ export function People({
   const removed = people.filter(p => p.removedAt);
   const mailed = active.filter(p => p.mailed);
   const reached = active.filter(p => isReached(p, me.email));
+  // On their way out, while the list still shows them.
+  const leaving = useRef(new Set<string>());
 
   const names = new Intl.ListFormat(dateLocale(locale)).format(
     mailed.map(called)
@@ -97,9 +99,10 @@ export function People({
   const path = `agent/conversations/${conversationId}/participants`;
   const remove = async (person: Person) => {
     const name = called(person);
+    const left = reached.filter(p => !leaving.current.has(p.id));
     if (
-      reached.length === 1 &&
-      reached[0] === person &&
+      left.length === 1 &&
+      left[0] === person &&
       !sharedWith &&
       !(await confirm.ask(
         t('admin.removeLast', { name }),
@@ -107,11 +110,13 @@ export function People({
       ))
     )
       return;
+    leaving.current.add(person.id);
     await change(
       () => api(`${path}/${person.id}`, { method: 'DELETE' }),
       t('admin.personRemoved', { name }),
       person
     );
+    leaving.current.delete(person.id);
   };
   /** Of someone who only claims their address, it asks first, under the name of `action`. */
   const letIn = async (person: Person, action: string) => {

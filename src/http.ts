@@ -676,17 +676,27 @@ export function createHandler(support: Helpdesk) {
     }
   );
 
+  const seenInput = z.object({ until: z.iso.datetime().optional() });
+
   define(
     'POST',
     'widget/conversations/:id/seen',
-    async ({ request, params }) => {
+    async ({ request, params, body }) => {
+      const { until } = seenInput.parse(await body().catch(() => ({})));
       const customer = await support.resolveCustomer(request, {
         create: false,
       });
       const conversation = await support.requireVisible(customer, params.id);
-      if (conversation.contactId === customer.contact?.id) {
+      const now = clock();
+      // A reply that went out after they loaded the thread is not read, and is
+      // yet to be mailed.
+      const seenAt = until && new Date(until) < now ? new Date(until) : now;
+      if (
+        conversation.contactId === customer.contact?.id &&
+        (!conversation.customerSeenAt || conversation.customerSeenAt < seenAt)
+      ) {
         await store.updateConversation(conversation.id, {
-          customerSeenAt: clock(),
+          customerSeenAt: seenAt,
         });
       }
       return json({ ok: true });

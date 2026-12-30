@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { createStore, type HelpdeskStore } from './db/store';
+import { type Contact, createStore, type HelpdeskStore } from './db/store';
 import { formatReference } from './domain';
 import type { ImportReport } from './import';
 
@@ -36,6 +36,10 @@ export type ExportedConversation = {
     invited?: boolean;
     /** An agent removed them; the conversation's own contact is listed only then. */
     removed?: boolean;
+    /** The address the removal holds for; null when it holds for them alone. */
+    removedAddress?: string | null;
+    /** The conversation's own contact. */
+    opener?: boolean;
   }[];
   messages: {
     author: 'contact' | 'agent' | 'system';
@@ -122,7 +126,8 @@ export async function* exportConversations(
             name: p.contact.name,
             email: p.contact.email,
             ...(p.invitedAt && { invited: true }),
-            ...(p.removedAt && { removed: true }),
+            ...(p.removedAt && { removed: true, removedAddress: p.email }),
+            ...(p.main && { opener: true }),
           })),
         messages: messages.map(m => ({
           author: m.message.authorType,
@@ -195,6 +200,8 @@ const line = z.object({
       person.extend({
         invited: z.boolean().optional(),
         removed: z.boolean().optional(),
+        removedAddress: z.email().max(254).nullable().optional(),
+        opener: z.boolean().optional(),
       })
     )
     .max(50)
@@ -318,7 +325,36 @@ export async function importConversations(
     // here when the import is run again.
     await store.adapter.transaction(async tx => {
       const db = createStore(tx, store.options);
-      const contact = await contactFor(db, c.contact);
+      const participants = c.participants ?? [];
+      // Nobody confirmed the address of someone removed for themselves alone. It
+      // may be another's, so they become a contact that does not have it.
+      const apart = new Map<(typeof participants)[number], Contact>();
+      for (const p of participants) {
+        if (!p.removed || p.removedAddress !== null) continue;
+        const name =
+          p.name && p.email ? `${p.name} (${p.email})` : (p.name ?? p.email);
+        apart.set(
+          p,
+          await db.createContact({ name: name?.slice(0, 200), email: null })
+        );
+      }
+      const opener = participants.find(p => p.opener);
+      const openerEmail = c.contact.email?.toLowerCase();
+      const contact =
+        (opener && apart.get(opener)) ?? (await contactFor(db, c.contact));
+      const addressOnly = (address: string) => {
+        const email = address.toLowerCase();
+        return db.createContact(
+          { name: null, email },
+          { channel: 'email', externalId: email, verified: false }
+        );
+      };
+      const authorFor = async (m: { name?: string | null; email: string }) => {
+        for (const [p, separate] of apart) {
+          if (p.email?.toLowerCase() === m.email) return separate;
+        }
+        return contactFor(db, m);
+      };
       let companyId = contact.companyId;
       if (c.company) {
         const company =
@@ -421,8 +457,8 @@ export async function importConversations(
         const email = m.email?.toLowerCase();
         const author =
           m.author === 'contact'
-            ? email && email !== contact.email
-              ? await contactFor(db, m)
+            ? email && email !== openerEmail
+              ? await authorFor({ name: m.name, email })
               : contact
             : null;
         if (author && author.id !== contact.id) {
@@ -445,17 +481,30 @@ export async function importConversations(
         });
       }
       // Removals last: they also hold for whoever wrote a message above.
-      const participants = c.participants ?? [];
       for (const p of [
         ...participants.filter(p => !p.removed),
         ...participants.filter(p => p.removed),
       ]) {
-        const participant = await contactFor(db, p);
+        const found = p.opener
+          ? contact
+          : (apart.get(p) ?? (await contactFor(db, p)));
+        // Here their address may be the customer's too, whom nobody removed.
+        const participant =
+          p.removed && !p.opener && found.id === contact.id && p.email
+            ? await addressOnly(p.email)
+            : found;
         if (p.invited) await db.invite(conversation.id, participant);
         else if (participant.id !== contact.id) {
           await db.addParticipant(conversation.id, participant.id);
         }
-        if (p.removed) await db.removePerson(conversation.id, participant.id);
+        if (!p.removed) continue;
+        await db.removePerson(conversation.id, participant.id);
+        // They went by another address when they were removed.
+        const then = p.removedAddress?.toLowerCase();
+        if (then && then !== participant.email) {
+          const named = await addressOnly(then);
+          await db.removePerson(conversation.id, named.id);
+        }
       }
     });
     report.created++;

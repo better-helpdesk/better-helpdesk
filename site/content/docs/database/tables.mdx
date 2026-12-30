@@ -152,7 +152,7 @@ A row is written on an agent's first request, keyed by the host's user id. The p
 | `contact_id` | `uuid` | no | Deleted with the contact. |
 | `invited_at` | `timestamptz` | yes | When an agent added them; `null` for someone who joined another way, such as by a merge, and in rows from before the column arrived. |
 | `removed_at` | `timestamptz` | yes | When an agent removed them. The row then keeps them out, whatever else would let them in. |
-| `email` | `text` | yes | The address the row holds for, lower-cased: whoever proves it may read along when `invited_at` is set, and is kept out when `removed_at` is. With neither, a merge [closed the conversation](/docs/inbox/merge#merge-conversations-of-two-people) to this contact until they prove it. `null` when the row holds for the contact alone. Indexed. |
+| `email` | `text` | yes | The address the row holds for, lower-cased: whoever proves it may read along when `invited_at` is set, and is kept out when `removed_at` is, as is whoever goes by the contact's own address. With neither, a merge [closed the conversation](/docs/inbox/merge#merge-conversations-of-two-people) to this contact until they prove it. `null` when the row holds for the contact alone. Indexed. |
 
 The primary key is the pair. The conversation's own contact needs no row; one with `removed_at`, or with only an `email`, keeps them out as well. [Add and remove people](/docs/inbox/people) says what each means for the person.
 

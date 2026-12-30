@@ -88,6 +88,10 @@ let server: {
   refusal: string;
 };
 
+let written = 0;
+/** Holds back the answer to every change, which the server has made by then. */
+let gate: Promise<void> | undefined;
+
 const release = (through = '9') => {
   for (const m of server.messages) {
     if (m.deliverAt && m.deliverAt <= through)
@@ -123,7 +127,7 @@ function answer(method: string, path: string, body: Record<string, unknown>) {
     if (method === 'POST' && !id) {
       const later = !body.internal && server.minimum;
       const sent = {
-        ...held(`m${server.messages.length}`, String(body.body), 30),
+        ...held(`new${++written}`, String(body.body), 30),
         createdAt: new Date().toISOString(),
         internal: Boolean(body.internal) || later,
         ...(!later && { deliverAt: null }),
@@ -230,6 +234,8 @@ beforeEach(() => {
     this.open = false;
     this.dispatchEvent(new Event('close'));
   };
+  written = 0;
+  gate = undefined;
   server = {
     me: {
       agent: { id: 'a1', name: 'Grace', role: 'agent' },
@@ -293,6 +299,7 @@ beforeEach(() => {
         String(input).replace(/^.*agent\//, ''),
         JSON.parse(String(init.body ?? '{}'))
       );
+      if (init.method && init.method !== 'GET') await gate;
       const code =
         result === 'removed'
           ? result
@@ -449,6 +456,41 @@ describe('a held reply in the thread', () => {
         within(mine).getByRole('button', { name: 'Edit' })
       )
     );
+  });
+
+  it('keeps what its author types while the text before it is being saved', async () => {
+    await show();
+    const mine = article('Under Settings.');
+    fireEvent.click(within(mine).getByRole('button', { name: 'Edit' }));
+    const write = (text: string) => {
+      const box = within(mine).getByRole('textbox');
+      box.innerHTML = text;
+      fireEvent.input(box);
+    };
+    const save = () =>
+      fireEvent.click(within(mine).getByRole('button', { name: 'Save' }));
+    const stored = () => server.messages.find(m => m.id === 'm2')?.body;
+    let answer = () => {};
+    gate = new Promise(resolve => {
+      answer = resolve;
+    });
+    write('Under Settings, Export.');
+    save();
+    await waitFor(() => expect(stored()).toBe('Under Settings, Export.'));
+    write('Under Settings, Export, CSV.');
+    await act(async () => answer());
+    await waitFor(() =>
+      expect(within(mine).getByRole('button', { name: 'Save' })).toHaveProperty(
+        'disabled',
+        false
+      )
+    );
+    expect(within(mine).getByRole('textbox').textContent).toBe(
+      'Under Settings, Export, CSV.'
+    );
+    save();
+    await waitFor(() => expect(stored()).toBe('Under Settings, Export, CSV.'));
+    await waitFor(() => expect(within(mine).queryByRole('textbox')).toBeNull());
   });
 
   it('puts what its author was typing into the reply box when it goes out first', async () => {
@@ -773,6 +815,23 @@ describe('the people on a conversation', () => {
     expect(document.querySelector('.sa-convo-sub')?.textContent).toContain(
       'Ada (Removed)'
     );
+  });
+
+  it('warns before the last one too while the removal before it is under way', async () => {
+    server.people.push(person('p2', 'Dan'));
+    let answer = () => {};
+    gate = new Promise(resolve => {
+      answer = resolve;
+    });
+    await show();
+    click('Remove Ada from this conversation');
+    click('Remove Dan from this conversation');
+    expect(await confirm('Remove')).toContain(
+      'Dan is the last person who can read this conversation.'
+    );
+    await act(async () => answer());
+    await said('Dan can no longer read this conversation');
+    expect(server.people.map(p => p.removedAt !== null)).toEqual([true, true]);
   });
 
   it('does not call them the last while a company reads along', async () => {

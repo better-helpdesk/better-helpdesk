@@ -138,8 +138,6 @@ const en = {
   'admin.bulkTooMany': 'Select at most {count} conversations.',
   'admin.bulkUnsent':
     'Your text could not be sent to {references}. Only these are still selected, so you can send it again.',
-  'admin.bulkUnchanged':
-    'Sent to all, but the status of {references} could not be changed.',
   'admin.bulkDone': 'Selected conversations changed.',
   'admin.team': 'Team',
   'admin.orLinkExisting': 'Or link an existing company',
@@ -706,8 +704,6 @@ const de: Record<AdminKey, string> = {
   'admin.bulkTooMany': 'Wählen Sie höchstens {count} Unterhaltungen aus.',
   'admin.bulkUnsent':
     'Ihr Text konnte nicht an {references} gesendet werden. Nur diese sind noch ausgewählt, damit Sie ihn erneut senden können.',
-  'admin.bulkUnchanged':
-    'An alle gesendet, aber der Status von {references} konnte nicht geändert werden.',
   'admin.bulkDone': 'Ausgewählte Unterhaltungen geändert.',
   'admin.team': 'Team',
   'admin.orLinkExisting': 'Oder bestehende Firma verknüpfen',
@@ -1286,8 +1282,6 @@ const fr: Record<AdminKey, string> = {
   'admin.bulkTooMany': 'Sélectionnez au plus {count} conversations.',
   'admin.bulkUnsent':
     'Votre texte n’a pas pu être envoyé à {references}. Seules ces conversations restent sélectionnées, afin que vous puissiez le renvoyer.',
-  'admin.bulkUnchanged':
-    'Envoyé à tous, mais le statut de {references} n’a pas pu être modifié.',
   'admin.bulkDone': 'Conversations sélectionnées modifiées.',
   'admin.team': 'Équipe',
   'admin.orLinkExisting': 'Ou lier une entreprise existante',
@@ -1860,8 +1854,6 @@ const it: Record<AdminKey, string> = {
   'admin.bulkTooMany': 'Selezioni al massimo {count} conversazioni.',
   'admin.bulkUnsent':
     'Non è stato possibile inviare il Suo testo a {references}. Solo queste conversazioni restano selezionate, così può inviarlo di nuovo.',
-  'admin.bulkUnchanged':
-    'Inviato a tutti, ma non è stato possibile modificare lo stato di {references}.',
   'admin.bulkDone': 'Conversazioni selezionate modificate.',
   'admin.team': 'Team',
   'admin.orLinkExisting': 'Oppure colleghi un’azienda esistente',

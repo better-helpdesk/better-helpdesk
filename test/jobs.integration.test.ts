@@ -74,6 +74,47 @@ describe('mail to several agents', () => {
   });
 });
 
+it('mails no address twice when its contact was merged between two attempts', async () => {
+  const sent: string[] = [];
+  let down = true;
+  const h = await make({
+    email: {
+      async send(m) {
+        if (down && m.to === 'dan@example.test') throw new Error('timeout');
+        if (m.kind === 'customer-reply') sent.push(m.to);
+      },
+    },
+  });
+  await agents(h, 'ana');
+  const id = await open(h, 'Export');
+  const ana = (method: string, path: string, body?: unknown) =>
+    h.call(method, `agent/conversations/${id}/${path}`, { user: 'ana', body });
+  for (const email of ['bob@example.test', 'dan@example.test']) {
+    await ana('POST', 'participants', { email });
+  }
+  const customer = (await h.findOne('conversation', { id }))?.contactId;
+  await ana('DELETE', `participants/${customer}`);
+  await ana('POST', 'messages', { body: 'Fixed' });
+  await h.runDueJobs();
+  expect(sent).toEqual(['bob@example.test']);
+
+  const { store } = h.support;
+  const added = await h.findOne('contact', { email: 'bob@example.test' });
+  const account = await store.createContact(
+    { name: 'Bob', email: 'bob@example.test' },
+    { channel: 'host', externalId: 'user-bob', verified: true }
+  );
+  await store.addIdentity(account.id, {
+    channel: 'email',
+    externalId: 'bob@example.test',
+    verified: true,
+  });
+  await store.mergeContacts(account.id, added?.id ?? '');
+  down = false;
+  await h.runDueJobs();
+  expect(sent).toEqual(['bob@example.test', 'dan@example.test']);
+});
+
 it('mails whoever took the conversation over since the first attempt', async () => {
   const sent: string[] = [];
   const h = await make({

@@ -3205,7 +3205,6 @@ describe('bulk changes', () => {
   const posts: unknown[] = [];
   let fail: { status: number; error: string; ids?: string[] } | null = null;
   let unsent: string[] = [];
-  let unchanged: string[] = [];
 
   beforeEach(() => {
     posts.length = 0;
@@ -3226,9 +3225,7 @@ describe('bulk changes', () => {
                 JSON.stringify(
                   unsent.length > 0
                     ? { ok: false, failed: unsent }
-                    : unchanged.length > 0
-                      ? { ok: false, unchanged }
-                      : { ok: true }
+                    : { ok: true }
                 )
               );
         }
@@ -3237,7 +3234,6 @@ describe('bulk changes', () => {
     );
     onTestFinished(() => {
       unsent = [];
-      unchanged = [];
       routes['agent/conversations/?'] = { conversations: [conversation] };
       routes['agent/agents/'] = { agents: [] };
     });
@@ -3422,22 +3418,22 @@ describe('bulk changes', () => {
     ).toBe(true);
   });
 
-  it('says which were answered but kept their status, and does not offer to write again', async () => {
-    unchanged = ['c3'];
+  it('still says what it did when the change takes every selected row off the list', async () => {
     render(<HelpdeskAdmin basePath="/support" locale="en" />);
-    for (const name of ['Select DG-1000', 'Select DG-1002']) {
-      fireEvent.click(await screen.findByRole('checkbox', { name }));
-    }
+    fireEvent.click(
+      await screen.findByRole('checkbox', { name: 'Select DG-1000' })
+    );
     const bar = screen.getByRole('toolbar', { name: 'Change selected' });
+    routes['agent/conversations/?'] = { conversations: three.slice(1) };
     fireEvent.change(within(bar).getByRole('combobox', { name: 'Status' }), {
       target: { value: 'resolved' },
     });
-    expect(
-      await screen.findByText(
-        'Sent to all, but the status of DG-1002 could not be changed.'
-      )
-    ).toBeTruthy();
-    expect(screen.queryByRole('alert')).toBeNull();
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('toolbar', { name: 'Change selected' })
+      ).toBeNull()
+    );
+    expect(screen.getByText('Selected conversations changed.')).toBeTruthy();
   });
 
   it("shows the server's reason for a refusal that names no conversation", async () => {

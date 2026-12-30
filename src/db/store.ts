@@ -307,11 +307,32 @@ export const samePerson = (
     a.contact.email.toLowerCase() === b.contact.email?.toLowerCase());
 
 /**
+ * The addresses a removal holds for: the one the person went by then, and the
+ * one they go by now. None when it holds for that contact alone.
+ */
+export const removedAddresses = (out: Person) =>
+  out.removedAt && out.email !== null
+    ? [out.email, out.contact.email?.toLowerCase()]
+    : [];
+
+/**
+ * Whether the removal of `out` keeps `person` out as well; the same as the
+ * store's `isKeptOut`. A visitor who only typed such an address shows nothing
+ * of whose it is.
+ */
+export const keepsOut = (out: Person, person: Person) =>
+  out.removedAt !== null &&
+  (out.contact.id === person.contact.id ||
+    ((!person.alone || person.account) &&
+      person.contact.email !== null &&
+      removedAddresses(out).includes(person.contact.email.toLowerCase())));
+
+/**
  * How a contact comes in, by its own identities. An account is certain to be
  * the host's user, not to hold its address, and another address of theirs
  * proves nothing about the one they go by.
  */
-function standingOf(contact: Contact, own: Row<'identity'>[]) {
+function standingOf(contact: Pick<Contact, 'email'>, own: Row<'identity'>[]) {
   const account = own.some(i => i.channel === 'host');
   const reachable = account || own.some(i => i.channel === 'visitor');
   const proven = own.some(
@@ -696,6 +717,82 @@ export function createStore(
       : null;
   }
 
+  /**
+   * Makes the removal of a contact hold for one more address. A row names one,
+   * so the next goes on the row of a new contact: one that is here already may
+   * be someone else, whom an agent merged with whoever had the address.
+   */
+  async function keepOut(
+    {
+      conversationId,
+      contactId,
+      removedAt,
+      email,
+    }: Omit<Row<'participant'>, 'invitedAt'>,
+    tx: DatabaseAdapter
+  ) {
+    const rows = await tx.findMany<Row<'participant'>>('participant', {
+      where: eq('conversationId', conversationId),
+    });
+    const own = rows.find(r => r.contactId === contactId);
+    if (!own?.removedAt || !email) return;
+    if (rows.some(r => r.removedAt && r.email === email)) return;
+    if (!own.email) {
+      await tx.updateMany(
+        'participant',
+        and(eq('conversationId', conversationId), eq('contactId', contactId)),
+        { email }
+      );
+      return;
+    }
+    const holder = await createStore(tx, options).createContact(
+      { name: null, email },
+      { channel: 'email', externalId: email, verified: false }
+    );
+    await tx.create('participant', {
+      conversationId,
+      contactId: holder.id,
+      removedAt,
+      email,
+    });
+  }
+
+  /**
+   * Someone removed while nobody had proved their address was removed alone.
+   * Once they prove it, the removal holds for the address too.
+   */
+  async function nameRemovals(contactId: string, db = adapter) {
+    const contact = await db.findOne<Row<'contact'>>('contact', {
+      where: eq('id', contactId),
+    });
+    if (!contact?.email) return;
+    const identities = await db.findMany<Row<'identity'>>('identity', {
+      where: eq('contactId', contactId),
+    });
+    if (!standingOf(contact, identities).proven) return;
+    await db.updateMany(
+      'participant',
+      and(eq('contactId', contactId), ne('removedAt', null), eq('email', null)),
+      { email: contact.email.toLowerCase() }
+    );
+  }
+
+  /** The rows that keep out whoever is one of `contacts` or goes by one of `addresses`. */
+  async function keepingOut(contacts: string[], addresses: string[]) {
+    const theirs =
+      addresses.length > 0
+        ? await idsOf('contact', oneOf('email', addresses))
+        : [];
+    return and(
+      ne('removedAt', null),
+      or(
+        contacts.length > 0 && oneOf('contactId', contacts),
+        addresses.length > 0 && oneOf('email', addresses),
+        theirs.length > 0 && and(ne('email', null), oneOf('contactId', theirs))
+      )
+    );
+  }
+
   /** The replies of a conversation still held, in the order they go out. */
   async function heldIn(conversationId: string, db = adapter) {
     return db.findMany<Message & { deliverAt: Date }>('message', {
@@ -894,6 +991,7 @@ export function createStore(
         identity.verified ? { verified: true } : {},
         { ...identity, contactId }
       );
+      if (identity.verified) await nameRemovals(contactId);
     },
 
     async listIdentities(contactId: string) {
@@ -1067,6 +1165,7 @@ export function createStore(
           // A removal under way must not be lost to the copy made here.
           forUpdate: true,
         });
+        const out: Row<'participant'>[] = [];
         for (const { contactId: _, ...given } of sourceIn) {
           const both = and(
             eq('conversationId', given.conversationId),
@@ -1086,12 +1185,15 @@ export function createStore(
             const [open, other] =
               isLocked(own) && !isLocked(given) ? [given, own] : [own, given];
             const rest = isLocked(other) && !isLocked(open) ? open : other;
+            // A removal on either side holds for the merged person, and for the
+            // address it names.
+            const removal = [open, rest].find(r => r.removedAt);
             await tx.updateMany('participant', both, {
               invitedAt: open.invitedAt ?? rest.invitedAt,
-              email: open.email ?? rest.email,
-              // A removal on either side holds for the merged person.
-              removedAt: open.removedAt ?? rest.removedAt,
+              email: removal ? removal.email : (open.email ?? rest.email),
+              removedAt: removal?.removedAt ?? null,
             });
+            if (rest.removedAt) out.push({ ...rest, contactId: targetId });
           }
         }
         const listed = new Set(sourceIn.map(p => p.conversationId));
@@ -1161,6 +1263,8 @@ export function createStore(
         // Read before the purge, which takes the source's tags with it.
         const tagged = await withTags('contact', locked, tx);
         await purge('contact', [sourceId], tx);
+        // Not before: the source's own row still names the address until then.
+        for (const row of out) await keepOut(row, tx);
         if (source && target) {
           await tx.updateMany('contact', eq('id', targetId), {
             email: target.email ?? source.email,
@@ -1184,6 +1288,7 @@ export function createStore(
             );
           }
         }
+        await nameRemovals(targetId, tx);
       });
     },
 
@@ -1339,6 +1444,7 @@ export function createStore(
           )
           .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())[0];
         if (target) await store.mergeContacts(target.id, contactId, tx);
+        else await nameRemovals(contactId, tx);
         return true;
       });
     },
@@ -1860,9 +1966,7 @@ export function createStore(
           return 'changed';
         }
         const clashes = (a: Person[], b: Person[]) =>
-          a.some(
-            p => p.removedAt && b.some(o => !o.removedAt && samePerson(p, o))
-          );
+          a.some(p => b.some(o => !o.removedAt && keepsOut(p, o)));
         if (clashes(from, into) || clashes(into, from)) return 'removed';
         // Its own contact decides whether `openToCode` holds for the result.
         const behindSignIn = (c: Row<'conversation'>, side: Person[]) =>
@@ -1930,6 +2034,18 @@ export function createStore(
                   email: person.email,
                 }),
           });
+        }
+        for (const { contact, removedAt, email } of from) {
+          if (!removedAt) continue;
+          await keepOut(
+            {
+              conversationId: targetId,
+              contactId: contact.id,
+              removedAt,
+              email,
+            },
+            tx
+          );
         }
         const now = clock();
         await tx.updateMany('conversation', eq('id', sourceId), {
@@ -2007,6 +2123,24 @@ export function createStore(
       });
     },
 
+    /** Whether an agent removed them, by any contact or address of theirs. */
+    async isKeptOut(
+      conversationId: string,
+      contacts: string[],
+      addresses: string[]
+    ) {
+      if (contacts.length + addresses.length === 0) return false;
+      return (
+        (await adapter.count(
+          'participant',
+          and(
+            eq('conversationId', conversationId),
+            await keepingOut(contacts, addresses)
+          )
+        )) > 0
+      );
+    },
+
     /** True when the contact was not a participant before. One whom an agent removed stays removed. */
     async addParticipant(conversationId: string, contactId: string) {
       const known = async () =>
@@ -2031,8 +2165,10 @@ export function createStore(
 
     /**
      * An agent lets a contact in, or back in: a removal of the same person is
-     * lifted, and so is a lock. Nobody can sign in to a contact that is only an
-     * address, so there the row holds for whoever proves it. False when they are in already;
+     * lifted, and so is a lock. Of someone who went by this address when they
+     * were removed and goes by another now, only the address is let in. Nobody
+     * can sign in to a contact that is only an address, so there the row holds
+     * for whoever proves it. False when they are in already;
      * `kept-out` when they claim an address whose holder was removed, as they
      * would stay out with it.
      */
@@ -2046,19 +2182,30 @@ export function createStore(
         if (!people || !own) return false;
         if (
           own.alone &&
-          people.some(
-            p =>
-              p.removedAt &&
-              p.email &&
-              p.email === own.contact.email?.toLowerCase()
-          )
+          own.contact.email !== null &&
+          people
+            .flatMap(removedAddresses)
+            .includes(own.contact.email.toLowerCase())
         ) {
           return 'kept-out';
         }
         const same = people.filter(p => p.listed && samePerson(p, own));
         const out = same.filter(p => p.removedAt || p.locked);
-        if (same.length > 0 && out.length === 0) return false;
+        const renamed = people.filter(
+          p => keepsOut(p, own) && !samePerson(p, own)
+        );
+        if (same.length > 0 && out.length + renamed.length === 0) return false;
         const now = clock();
+        for (const person of renamed) {
+          await tx.updateMany(
+            'participant',
+            and(
+              eq('conversationId', conversationId),
+              eq('contactId', person.contact.id)
+            ),
+            { email: person.contact.email?.toLowerCase() ?? null }
+          );
+        }
         // Whoever only typed an address can change it, so the row keeps the one
         // the agent let in; the next merge locks it for that one.
         const addressOn = (p: Person) =>
@@ -2085,7 +2232,7 @@ export function createStore(
             email: addressOn(own),
           });
         }
-        return out.length > 0 ? 'restored' : 'added';
+        return out.length > 0 || own.listed ? 'restored' : 'added';
       });
     },
 
@@ -2220,13 +2367,7 @@ export function createStore(
                 'id',
                 'participant',
                 'conversationId',
-                and(
-                  ne('removedAt', null),
-                  or(
-                    contacts.length > 0 && oneOf('contactId', contacts),
-                    addresses.length > 0 && oneOf('email', addresses)
-                  )
-                )
+                await keepingOut(contacts, addresses)
               )
           ),
           orderBy: [{ field: 'lastMessageAt', direction: 'desc' }],
@@ -3143,13 +3284,13 @@ export function createStore(
               ? row.waitingSince
               : null);
         }
-        const status = !next
-          ? (row.heldStatus ?? 'pending')
-          : row.status === 'resolved'
+        const usual =
+          row.status === 'resolved'
             ? 'resolved'
             : waitingSince
               ? 'open'
               : 'pending';
+        const status = next ? usual : (row.heldStatus ?? usual);
         if (status === 'resolved') waitingSince = null;
         const firstRespondedAt =
           row.firstRespondedAt ?? (delivered[0]?.createdAt as Date);
@@ -3196,7 +3337,9 @@ export function createStore(
           before: before as Conversation,
           updated: updated as Conversation,
           delivered,
-          /** Set when an agent chose the status that came with the last of them. */
+          /** Someone chose the status that came with the last of them. */
+          chosen: !next && (row.heldStatusBy !== null || status !== usual),
+          /** The agent who did; null for host code. */
           statusBy: next ? null : row.heldStatusBy,
         };
       });
