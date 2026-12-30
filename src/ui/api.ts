@@ -4,7 +4,9 @@ export class ApiError extends Error {
   constructor(
     readonly status: number,
     message: string,
-    readonly ids?: string[]
+    readonly ids?: string[],
+    /** Tells apart refusals that share a status. */
+    readonly code?: string
   ) {
     super(message);
   }
@@ -45,7 +47,8 @@ export function createApi(
       throw new ApiError(
         response.status,
         data?.error ?? response.statusText,
-        data?.ids
+        data?.ids,
+        data?.code
       );
     }
     return data;

@@ -261,6 +261,13 @@ export const helpdeskModel = {
     {
       conversationId: f.uuid().ref('conversation', 'cascade'),
       contactId: f.uuid().ref('contact', 'cascade'),
+      /** Set when an agent gave them access. */
+      invitedAt: f.date().orNull(),
+      /**
+       * The address the row was written for. Without `invitedAt`, the
+       * conversation is locked for the contact until they prove it.
+       */
+      email: f.string().orNull(),
     },
     { primaryKey: ['conversationId', 'contactId'] }
   ),

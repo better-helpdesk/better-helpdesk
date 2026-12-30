@@ -331,7 +331,8 @@ export function Dialog({
     <dialog
       ref={ref}
       className="sa-dialog"
-      onClose={onClose}
+      // React hands on the close of a question asked from within this one.
+      onClose={e => e.target === e.currentTarget && onClose()}
       aria-label={title}>
       {open && children}
     </dialog>

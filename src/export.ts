@@ -61,11 +61,11 @@ export async function* exportConversations(
     const page = await store.pageConversations({ after, since });
     if (page.length === 0) return;
     for (const c of page) {
-      const [contact, company, participants, messages, attachments, events] =
+      const [contact, company, people, messages, attachments, events] =
         await Promise.all([
           store.getContact(c.contactId),
           c.companyId ? store.getCompany(c.companyId) : null,
-          store.listParticipants(c.id),
+          store.listPeople(c),
           store.listMessages(c.id, { includeInternal: true }),
           store.listAttachments(c.id),
           store.listEvents(c.id),
@@ -106,10 +106,9 @@ export async function* exportConversations(
         company: company
           ? { name: company.name, domain: company.domain }
           : null,
-        participants: participants.map(p => ({
-          name: p.contact.name,
-          email: p.contact.email,
-        })),
+        participants: people
+          .filter(p => !p.main)
+          .map(p => ({ name: p.contact.name, email: p.contact.email })),
         messages: messages.map(m => ({
           author: m.message.authorType,
           name: m.agentName ?? m.contactName,

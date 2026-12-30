@@ -106,6 +106,8 @@ type Summary = {
   sharedWithCompany: boolean;
   lastMessageAt: string;
   preview: string | null;
+  /** Closed to them since a merge, until they prove the address they typed. */
+  locked?: boolean;
   rating?: 'good' | 'bad' | null;
   ratingScore?: number | null;
   merged?: boolean;
@@ -521,7 +523,9 @@ export function Widget(props: WidgetProps) {
   );
   useEffect(() => {
     setAwaitingTeam(
-      Boolean(session.data?.conversations.some(c => c.status === 'open'))
+      Boolean(
+        session.data?.conversations.some(c => c.status === 'open' && !c.locked)
+      )
     );
     setIsAgent(Boolean(session.data?.agent));
   }, [session.data]);
@@ -1035,8 +1039,10 @@ export function Widget(props: WidgetProps) {
                           {timeAgo(c.lastMessageAt, locale, t)}
                         </span>
                       </span>
-                      {previewOf(c) && (
-                        <span className="preview">{previewOf(c)}</span>
+                      {(c.locked || previewOf(c)) && (
+                        <span className="preview">
+                          {c.locked ? t('locked.preview') : previewOf(c)}
+                        </span>
                       )}
                       <span className="fine">
                         {c.reference} ·{' '}
@@ -1083,6 +1089,7 @@ export function Widget(props: WidgetProps) {
               drafts={drafts}
               draftKey={`${reader}:${view.id}`}
               onLoaded={setLoaded}
+              onWrite={() => setView(single ? home : { name: 'chat' })}
               agentUrl={data?.agent?.url}
               query={view.query}
               onQuery={query => {
@@ -2506,6 +2513,7 @@ function Thread({
   drafts,
   draftKey,
   onLoaded,
+  onWrite,
   agentUrl,
   query,
   onQuery,
@@ -2530,6 +2538,7 @@ function Thread({
   drafts: Map<string, string>;
   draftKey: string;
   onLoaded: (conversation: Summary | null) => void;
+  onWrite: () => void;
   /** The inbox's conversations, when an agent is looking. */
   agentUrl: string | undefined;
   /** Undefined unless the conversation is being searched. */
@@ -2572,7 +2581,9 @@ function Thread({
     return () => changes.removeEventListener('change', onChange);
   }, [changes, id, refresh]);
   const loaded = thread.data;
-  const conversation = loaded?.conversation ?? null;
+  const locked =
+    thread.error instanceof ApiError && thread.error.code === 'locked';
+  const conversation = locked ? null : (loaded?.conversation ?? null);
   useEffect(() => onLoaded(conversation), [conversation, onLoaded]);
   const typing = Boolean(loaded?.conversation.typing);
   // Typing lapses on the server without an event, so the thread looks again
@@ -2699,6 +2710,20 @@ function Thread({
   };
 
   const data = thread.data;
+  if (locked) {
+    return (
+      <LockedCard
+        api={api}
+        t={t}
+        confirm={confirm}
+        onConfirmed={() => {
+          void refresh();
+          onSeen();
+        }}
+        onWrite={onWrite}
+      />
+    );
+  }
   if (!data) {
     if (thread.error instanceof ApiError && thread.error.status === 404) {
       return (
@@ -2954,8 +2979,11 @@ function Thread({
               t={t}
               onChanged={confirmed => {
                 onSeen();
+                if (!confirmed) return;
+                // A merge may have been waiting for this address.
+                void refresh();
                 // The card is gone; without this, focus drops out of the phone sheet's trap.
-                if (confirmed) editor.current?.focus();
+                editor.current?.focus();
               }}
             />
           )}
@@ -3130,6 +3158,67 @@ function LoadFailed({ t, onRetry }: { t: Translate; onRetry: () => void }) {
   );
 }
 
+/** Leaves focus alone while something else on the page holds it. */
+function takeFocus(element: HTMLElement | null) {
+  if (!element) return;
+  const root = element.getRootNode() as Document | ShadowRoot;
+  const held = root.activeElement ?? document.activeElement;
+  if (!held || held === document.body || held.contains(element))
+    element.focus();
+}
+
+/**
+ * For a visitor who typed an address and whose conversation a merge joined
+ * with somebody's, whom only the address can show to be them.
+ */
+function LockedCard({
+  api,
+  t,
+  confirm,
+  onConfirmed,
+  onWrite,
+}: {
+  api: Api;
+  t: Translate;
+  /** Null where no code can be sent, or theirs is confirmed and is another. */
+  confirm: ComponentProps<typeof Thread>['confirm'];
+  onConfirmed: () => void;
+  onWrite: () => void;
+}) {
+  const heading = useRef<HTMLElement>(null);
+  useEffect(() => takeFocus(heading.current), []);
+  if (!confirm) {
+    return (
+      <div className="body empty" role="alert">
+        <Svg d={Icon.messages} />
+        <strong ref={heading} tabIndex={-1}>
+          {t('locked.closed')}
+        </strong>
+        <span className="fine">{t('locked.closedHint')}</span>
+        <button type="button" className="secondary" onClick={onWrite}>
+          <Svg d={Icon.chat} />
+          {t('widget.sendMessage')}
+        </button>
+      </div>
+    );
+  }
+  return (
+    <div className="body locked">
+      <strong ref={heading} tabIndex={-1}>
+        {t('locked.title')}
+      </strong>
+      <p>{t('locked.text')}</p>
+      <CodeForm
+        {...confirm}
+        api={api}
+        t={t}
+        focus={false}
+        onConfirmed={onConfirmed}
+      />
+    </div>
+  );
+}
+
 const intoView = (element: HTMLElement | null) =>
   element?.scrollIntoView({ block: 'nearest' });
 
@@ -3264,7 +3353,8 @@ function CodeForm({
   /** Take the typing over, when the reader's own click brought this up. */
   focus: boolean;
   onConfirmed: () => void;
-  onChange: () => void;
+  /** Left out, the address cannot be changed. */
+  onChange?: () => void;
 }) {
   const [code, setCode] = useState('');
   // A code went out from here; a wrong guess does not take it back.
@@ -3355,9 +3445,11 @@ function CodeForm({
             {t('verify.again')}
           </button>
         )}
-        <button type="button" className="link" onClick={onChange}>
-          {t('verify.change')}
-        </button>
+        {onChange && (
+          <button type="button" className="link" onClick={onChange}>
+            {t('verify.change')}
+          </button>
+        )}
         <span className="fine" role="status">
           {sent && t('verify.resent')}
         </span>

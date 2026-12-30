@@ -6,14 +6,13 @@ type Option = { id: string; name: string | null; email?: string | null };
 
 export type ConversationOption = Option & {
   reference: string;
-  contactId: string;
 };
 
 type ConversationRow = {
   id: string;
   reference: string;
   subject: string | null;
-  contact: { id: string; name: string | null; email: string | null };
+  contact: { name: string | null; email: string | null };
 };
 
 export const conversationOption = (c: ConversationRow): ConversationOption => ({
@@ -21,7 +20,6 @@ export const conversationOption = (c: ConversationRow): ConversationOption => ({
   name: [c.reference, c.subject].filter(Boolean).join(' '),
   email: c.contact.name ?? c.contact.email,
   reference: c.reference,
-  contactId: c.contact.id,
 });
 
 // Module-level so the search effect's dependencies stay stable.

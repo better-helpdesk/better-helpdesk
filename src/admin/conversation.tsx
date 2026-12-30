@@ -36,6 +36,7 @@ import {
   Svg,
   setAsideOn,
   useAsideOn,
+  useConfirm,
   useKeysOn,
   useQueueOn,
   useShortcuts,
@@ -102,6 +103,8 @@ type Detail = {
     name: string | null;
     email: string | null;
     verified: boolean;
+    unconfirmed: boolean;
+    locked: boolean;
     locale: string | null;
     tags: string[];
   } | null;
@@ -109,7 +112,15 @@ type Detail = {
   suggestedCompany: { id: string; name: string } | null;
   links: HostLink[];
   customerContext: Record<string, string>;
-  participants: { id: string; name: string | null; email: string | null }[];
+  participants: {
+    id: string;
+    name: string | null;
+    email: string | null;
+    /** Nobody proved that the address is theirs. */
+    unconfirmed: boolean;
+    /** A merge closed it for them until they prove their address. */
+    locked: boolean;
+  }[];
   viewers: Viewer[];
   messages: {
     id: string;
@@ -272,6 +283,7 @@ export function ConversationView({
   );
   const composer = useRef<RichEditorHandle>(null);
   const toast = useToast();
+  const confirm = useConfirm(t);
   const canAttach = !readOnly && me.uploads;
   const files = useStagedFiles(api, `agent/conversations/${id}/attachments`);
   const { staged, uploading, attach, unstage } = files;
@@ -483,6 +495,28 @@ export function ConversationView({
       p => p?.id === contactId
     );
     return contact?.name ?? contact?.email;
+  };
+  const giveAccess = async (p: Detail['participants'][number]) => {
+    const name = p.name ?? p.email ?? '?';
+    const person = p.name && p.email ? `${p.name} (${p.email})` : name;
+    if (
+      p.unconfirmed &&
+      !(await confirm.ask(
+        t('admin.giveAccessConfirm', { person }),
+        t('admin.giveAccess')
+      ))
+    )
+      return;
+    try {
+      await api(`agent/conversations/${id}/participants`, {
+        body: { contactId: p.id },
+      });
+    } catch {
+      toast.show(t('admin.error'));
+      return;
+    }
+    await detail.refresh();
+    toast.show(t('admin.personAdded', { name }));
   };
   const eventText = (e: TimelineEvent) => {
     const name = e.agentId
@@ -1595,16 +1629,47 @@ export function ConversationView({
         )}
 
         <Section name="participants" title={t('admin.participants')}>
-          {data.participants.map(p => (
+          {[
+            ...(data.contact?.locked ? [data.contact] : []),
+            ...data.participants,
+          ].map(p => (
             <span key={p.id} className="sa-who">
               <Avatar name={p.name ?? p.email} />
-              {p.name ?? p.email}
+              <span>
+                {p.name ?? p.email}
+                {p.locked && (
+                  <span className="sa-fine">
+                    {[
+                      p.name && p.email,
+                      p.unconfirmed && t('admin.unverified'),
+                      t('admin.noAccess'),
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </span>
+                )}
+                {p.locked && !readOnly && (
+                  <button
+                    type="button"
+                    className="sa-link sa-quiet"
+                    aria-label={t('admin.giveAccessLabel', {
+                      name: p.name ?? p.email ?? '?',
+                    })}
+                    onClick={() => void giveAccess(p)}>
+                    {t('admin.giveAccess')}
+                  </button>
+                )}
+              </span>
             </span>
           ))}
           {!readOnly && (
             <ContactPicker
               label={t('admin.addParticipant')}
               onPick={async contact => {
+                const closed = [data.contact, ...data.participants].find(
+                  p => p?.id === contact.id && p.locked
+                );
+                if (closed) return giveAccess(closed);
                 await api(`agent/conversations/${id}/participants`, {
                   body: { contactId: contact.id },
                 });
@@ -1619,10 +1684,12 @@ export function ConversationView({
         onClose={() => setMerging(false)}
         onMerged={detail.refresh}
         conversationId={id}
-        contactId={data.contact?.id}
+        reference={c.reference}
+        contact={data.contact}
         duplicates={c.aiSuggestion?.duplicates ?? []}
       />
       {detail.error && <StaleNotice t={t} />}
+      {confirm.node}
       {toast.node}
     </div>
   );

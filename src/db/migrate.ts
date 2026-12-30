@@ -376,6 +376,130 @@ const referrerIndexes: Record<Family, Migration> = {
   },
 };
 
+// Who an agent let into a conversation, and the address a merge locked it for.
+const PARTICIPANT_LOCK = '0008_participant_lock';
+
+const participantLock: Record<Family, Migration> = {
+  postgres: {
+    up: db =>
+      run(db, [
+        `ALTER TABLE helpdesk.participant
+          ADD COLUMN invited_at timestamp with time zone,
+          ADD COLUMN email text`,
+        'CREATE INDEX participant_email_idx ON helpdesk.participant (email)',
+      ]),
+  },
+  mysql: {
+    up: db =>
+      run(db, [
+        `ALTER TABLE helpdesk_participant
+          ADD COLUMN invited_at datetime(3) NULL,
+          ADD COLUMN email varchar(255) NULL,
+          ADD INDEX helpdesk_participant_email_idx (email)`,
+      ]),
+  },
+  sqlite: {
+    up: db =>
+      run(db, [
+        'ALTER TABLE helpdesk_participant ADD COLUMN invited_at text',
+        'ALTER TABLE helpdesk_participant ADD COLUMN email text',
+        'CREATE INDEX helpdesk_participant_email_idx ON helpdesk_participant (email)',
+      ]),
+  },
+  mssql: {
+    up: db =>
+      run(db, [
+        `ALTER TABLE helpdesk.participant ADD
+          invited_at datetime2(3) NULL,
+          email nvarchar(255) ${BIN} NULL`,
+        'CREATE INDEX helpdesk_participant_email_idx ON helpdesk.participant (email)',
+      ]),
+  },
+};
+
+// What a merge before `email` was there opened to a visitor who only typed an
+// address closes, as a merge leaves it now: see `isLocked` in the store.
+const MERGE_LOCKS = '0009_merge_locks';
+
+const mergeLocks = (family: Family): Migration => {
+  const schema = family === 'postgres' || family === 'mssql';
+  const table = (name: string) =>
+    schema ? `helpdesk.${name}` : `helpdesk_${name}`;
+  const yes = family === 'postgres' ? 'true' : '1';
+  // A reserved word on SQL Server.
+  const identity =
+    family === 'mssql' ? 'helpdesk.[identity]' : table('identity');
+  // Retention may have deleted what was merged in; the event stays.
+  const joined = `(
+      SELECT merged_into_id FROM ${table('conversation')}
+      WHERE merged_into_id IS NOT NULL
+    )`;
+  const recorded = `(
+      SELECT conversation_id FROM ${table('conversation_event')}
+      WHERE kind = 'merged.from'
+    )`;
+  const typed = (column: string) => `${column} IN (
+      SELECT contact_id FROM ${identity} WHERE channel = 'visitor'
+    ) AND ${column} NOT IN (
+      SELECT contact_id FROM ${identity}
+      WHERE channel = 'host' OR verified = ${yes}
+    )`;
+  return {
+    up: db =>
+      run(db, [
+        `UPDATE ${table('participant')} SET email = (
+          SELECT coalesce(lower(k.email), '') FROM ${table('contact')} k
+          WHERE k.id = contact_id
+        )
+        WHERE invited_at IS NULL AND email IS NULL
+          AND (conversation_id IN ${joined} OR conversation_id IN ${recorded})
+          AND ${typed('contact_id')}`,
+        // Whom an agent added keeps their access, for the address they have
+        // now: the next merge then notices when they go by another.
+        `UPDATE ${table('participant')} SET
+          invited_at = (
+            SELECT k.created_at FROM ${table('contact')} k WHERE k.id = contact_id
+          ),
+          email = (
+            SELECT coalesce(lower(k.email), '') FROM ${table('contact')} k
+            WHERE k.id = contact_id
+          )
+        WHERE invited_at IS NULL AND email IS NULL AND ${typed('contact_id')}`,
+        // Their own, once someone else's was merged into it, or into one that
+        // was. Of a deleted one nobody can tell, so somebody else on it counts.
+        `INSERT INTO ${table('participant')} (conversation_id, contact_id, email)
+        SELECT c.id, c.contact_id, coalesce(lower(k.email), '')
+        FROM ${table('conversation')} c
+        JOIN ${table('contact')} k ON k.id = c.contact_id
+        WHERE ${typed('c.contact_id')}
+          AND NOT EXISTS (
+            SELECT 1 FROM ${table('participant')} p
+            WHERE p.conversation_id = c.id AND p.contact_id = c.contact_id
+          )
+          AND (EXISTS (
+            SELECT 1 FROM ${table('conversation')} s
+            WHERE s.merged_into_id = c.id AND (
+              s.contact_id <> c.contact_id OR (
+                (s.id IN ${joined} OR s.id IN ${recorded}) AND EXISTS (
+                  SELECT 1 FROM ${table('participant')} o
+                  WHERE o.conversation_id = s.id AND o.contact_id <> c.contact_id
+                )
+              )
+            )
+          ) OR ((
+            SELECT count(*) FROM ${table('conversation_event')} e
+            WHERE e.conversation_id = c.id AND e.kind = 'merged.from'
+          ) > (
+            SELECT count(*) FROM ${table('conversation')} g
+            WHERE g.merged_into_id = c.id
+          ) AND EXISTS (
+            SELECT 1 FROM ${table('participant')} w
+            WHERE w.conversation_id = c.id AND w.contact_id <> c.contact_id
+          )))`,
+      ]),
+  };
+};
+
 export const migrations: Record<Family, Record<string, Migration>> = {
   postgres: {
     ...postgres,
@@ -391,6 +515,8 @@ export const migrations: Record<Family, Record<string, Migration>> = {
     [CUSTOMER_TYPING]: customerTyping.postgres,
     [REFERENCE_CODE]: referenceCode.postgres,
     [REFERRER_INDEXES]: referrerIndexes.postgres,
+    [PARTICIPANT_LOCK]: participantLock.postgres,
+    [MERGE_LOCKS]: mergeLocks('postgres'),
   },
   mysql: {
     '0000_baseline': { up: (db: Db) => createBaseline(db, 'mysql') },
@@ -406,6 +532,8 @@ export const migrations: Record<Family, Record<string, Migration>> = {
     [CUSTOMER_TYPING]: customerTyping.mysql,
     [REFERENCE_CODE]: referenceCode.mysql,
     [REFERRER_INDEXES]: referrerIndexes.mysql,
+    [PARTICIPANT_LOCK]: participantLock.mysql,
+    [MERGE_LOCKS]: mergeLocks('mysql'),
   },
   sqlite: {
     '0000_baseline': { up: (db: Db) => createBaseline(db, 'sqlite') },
@@ -424,6 +552,8 @@ export const migrations: Record<Family, Record<string, Migration>> = {
     [CUSTOMER_TYPING]: customerTyping.sqlite,
     [REFERENCE_CODE]: referenceCode.sqlite,
     [REFERRER_INDEXES]: referrerIndexes.sqlite,
+    [PARTICIPANT_LOCK]: participantLock.sqlite,
+    [MERGE_LOCKS]: mergeLocks('sqlite'),
   },
   mssql: {
     '0000_baseline': { up: (db: Db) => createBaseline(db, 'mssql') },
@@ -440,6 +570,8 @@ export const migrations: Record<Family, Record<string, Migration>> = {
     [CUSTOMER_TYPING]: customerTyping.mssql,
     [REFERENCE_CODE]: referenceCode.mssql,
     [REFERRER_INDEXES]: referrerIndexes.mssql,
+    [PARTICIPANT_LOCK]: participantLock.mssql,
+    [MERGE_LOCKS]: mergeLocks('mssql'),
   },
 };
 

@@ -61,6 +61,8 @@ describe.skipIf(testFamily !== 'postgres')(
         '0005_customer_typing',
         '0006_reference_code',
         '0007_referrer_indexes',
+        '0008_participant_lock',
+        '0009_merge_locks',
       ]);
       const { rows } = await pool.query(
         'SELECT count(*)::int AS n FROM helpdesk.__migrations'

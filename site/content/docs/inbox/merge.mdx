@@ -1,0 +1,39 @@
+---
+title: Merge conversations
+description: Join two conversations about the same thing, and know who can read the result when they belong to two people.
+---
+
+When somebody writes twice, or two people write about one problem, merge the conversations and answer once. The messages and files of the one you have open move into the other, which stays; the first is resolved and links to it.
+
+1. In the conversation that should go away, open the menu in its header (More options) and choose **Merge into…**.
+2. Search for the other conversation by its reference or its text, and pick it.
+3. Check the question, which names both customers when they differ, and confirm with **Merge**. A merge cannot be undone.
+
+## Merge conversations of two people
+
+After a merge, everyone from both conversations reads the merged one. A visitor who only typed an address is the exception, because nobody knows yet that it is theirs. The merged conversation stays closed to them, also when it was theirs, and **Participants** marks them **No access yet**. The same goes for an account whose address your app does not vouch for, when somebody on the other side goes by that address.
+
+Before you merge, the agent UI names both customers with their addresses. Check them: a visitor can change the address they typed at any time. When one changed since you opened the conversation, the merge is refused and you look again.
+
+A closed conversation opens in one of two ways:
+
+- **They prove the address they had when you merged.** On an inbox with [`verifyEmail`](/docs/inbox/setup#let-visitors-confirm-their-address), the widget says why the conversation is closed and offers to send a code. An account gets in once your app sends `emailVerified` for the address. Proving another address does not open it.
+- **You let them in.** Choose **Give access** under their name when you know from elsewhere that it is them. The next merge with somebody else's conversation closes it again.
+
+Until then your replies still go by email to the conversation's customer, at the address they typed, and stop once they type another one. Someone who wrote both conversations in the same browser notices nothing.
+
+The same holds when you add a visitor who only typed an address under **Participants**: they start with **No access yet**.
+
+A signed-in customer's conversation, or one shared with a company, cannot be merged into a visitor's or an email sender's. A code opens those, and it must not open what somebody wrote behind your login. Merge the other way round.
+
+## Conversations merged before the upgrade
+
+Versions up to 1.6.0 did not make this exception. The migration that comes with the next version closes conversations merged before it in the same way. It cannot tell whom an agent let in on purpose, so look for **No access yet** if a visitor says a conversation no longer opens.
+
+Do not merge anything between running the migration and the end of the deployment. What the old version merges in that time stays open to such a visitor.
+
+The migration leaves these alone:
+
+- A signed-in customer's conversation that was merged into a visitor's. It opens to that visitor once they confirm their address.
+- A conversation merged for an account that claims an address your app does not vouch for.
+- A conversation of a visitor who confirmed another address between the merge and the upgrade.

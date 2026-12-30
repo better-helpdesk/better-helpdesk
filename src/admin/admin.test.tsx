@@ -3858,7 +3858,7 @@ describe('details sidebar', () => {
     expect(aside().hidden).toBe(true);
   });
 
-  it('merges into an AI duplicate after a warning that the customers differ', async () => {
+  it('merges into an AI duplicate once both customers were named, and says why when it is refused', async () => {
     routes['agent/conversations/c1/'] = {
       ...(original as object),
       conversation: {
@@ -3882,11 +3882,19 @@ describe('details sidebar', () => {
         },
       ],
     };
-    routes['agent/conversations/c1/merge/'] = { ok: true };
+    routes['agent/conversations/c2/'] = {
+      contact: {
+        id: 'p2',
+        name: 'Bob',
+        email: 'bob@example.test',
+        unconfirmed: true,
+      },
+    };
+    let refused = true;
     onTestFinished(() => {
       routes['agent/conversations/c1/'] = original;
       delete routes['agent/conversations/?q=DG-1001'];
-      delete routes['agent/conversations/c1/merge/'];
+      delete routes['agent/conversations/c2/'];
     });
     const posts: { url: string; body: unknown }[] = [];
     vi.stubGlobal(
@@ -3895,6 +3903,12 @@ describe('details sidebar', () => {
         const url = String(input);
         if (init?.method === 'POST') {
           posts.push({ url, body: JSON.parse(String(init.body)) });
+          return new Response(
+            JSON.stringify(
+              refused ? { error: 'Changed', code: 'changed' } : { ok: true }
+            ),
+            { status: refused ? 409 : 200 }
+          );
         }
         return respond(url);
       })
@@ -3917,19 +3931,119 @@ describe('details sidebar', () => {
       await screen.findByRole('button', { name: 'More options' })
     );
     fireEvent.click(within(menu).getByRole('button', { name: 'Merge into…' }));
-    fireEvent.click(
-      await screen.findByRole('button', { name: 'DG-1001 CSV export' })
-    );
-
-    const ask = await screen.findByRole('dialog', { name: 'Merge' });
-    expect(ask.textContent).toContain('DG-1001 belongs to another customer');
+    const answer = async (name: string) => {
+      fireEvent.click(
+        await screen.findByRole('button', { name: 'DG-1001 CSV export' })
+      );
+      const ask = await screen.findByRole('dialog', { name: 'Merge' });
+      expect(ask.textContent).toContain(
+        'DG-1000 belongs to Ada (ada@example.test), DG-1001 to Bob (bob@example.test · Unverified).'
+      );
+      fireEvent.click(within(ask).getByRole('button', { name }));
+    };
+    await answer('Cancel');
     expect(posts).toHaveLength(0);
-    fireEvent.click(within(ask).getByRole('button', { name: 'Merge' }));
-
-    await waitFor(() => expect(posts).toHaveLength(1));
-    expect(posts[0]?.url).toContain('agent/conversations/c1/merge');
-    expect(posts[0]?.body).toEqual({ targetId: 'c2' });
+    // Its question gone, the dialog itself is still there.
+    await answer('Merge');
+    expect((await screen.findByRole('alert')).textContent).toContain(
+      'A customer’s address changed since you opened this conversation.'
+    );
+    refused = false;
+    await answer('Merge');
+    await waitFor(() => expect(posts).toHaveLength(2));
+    expect(posts[1]?.url).toContain('agent/conversations/c1/merge');
+    expect(posts[1]?.body).toEqual({
+      targetId: 'c2',
+      seen: { source: 'ada@example.test', target: 'bob@example.test' },
+    });
   });
+
+  it.each(['the button', 'the search'])(
+    'marks whom a merge locked out, and lets them in from %s after a question',
+    async from => {
+      const show = (locked: boolean) => {
+        routes['agent/conversations/c1/'] = {
+          ...(original as object),
+          participants: [
+            {
+              id: 'p2',
+              name: 'Bob',
+              email: 'bob@example.test',
+              unconfirmed: true,
+              locked,
+            },
+          ],
+        };
+      };
+      show(true);
+      onTestFinished(() => {
+        routes['agent/conversations/c1/'] = original;
+      });
+      const posts: { url: string; body: unknown }[] = [];
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (input: string, init?: RequestInit) => {
+          const url = String(input);
+          if (init?.method === 'POST' && url.includes('/participants')) {
+            posts.push({ url, body: JSON.parse(String(init.body)) });
+            show(false);
+            return new Response('{"ok":true}');
+          }
+          if (url.includes('agent/contacts/?q=')) {
+            return new Response(
+              JSON.stringify({
+                contacts: [
+                  { id: 'p2', name: 'Bob', email: 'bob@example.test' },
+                ],
+              })
+            );
+          }
+          return respond(url);
+        })
+      );
+      const { showModal, close } = HTMLDialogElement.prototype;
+      HTMLDialogElement.prototype.showModal = function () {
+        this.open = true;
+      };
+      HTMLDialogElement.prototype.close = function () {
+        this.open = false;
+        this.dispatchEvent(new Event('close'));
+      };
+      onTestFinished(() => {
+        Object.assign(HTMLDialogElement.prototype, { showModal, close });
+      });
+      window.history.replaceState(null, '', '/support/conversations/c1/');
+      render(<HelpdeskAdmin basePath="/support" locale="en" />);
+
+      expect(
+        await screen.findByText('bob@example.test · Unverified · No access yet')
+      ).toBeTruthy();
+      if (from === 'the button') {
+        fireEvent.click(
+          screen.getByRole('button', { name: 'Give access to Bob' })
+        );
+      } else {
+        fireEvent.change(
+          screen.getByRole('searchbox', { name: 'Add contact' }),
+          { target: { value: 'bob' } }
+        );
+        fireEvent.click(
+          await screen.findByRole('button', { name: /bob@example\.test/ })
+        );
+      }
+      const ask = await screen.findByRole('dialog', { name: 'Give access' });
+      expect(ask.textContent).toContain(
+        'Nobody has confirmed that this address belongs to Bob (bob@example.test).'
+      );
+      expect(posts).toHaveLength(0);
+      fireEvent.click(within(ask).getByRole('button', { name: 'Give access' }));
+      expect(
+        await screen.findByText('Bob can now read this conversation')
+      ).toBeTruthy();
+      expect(posts.map(p => p.body)).toEqual([{ contactId: 'p2' }]);
+      expect(screen.queryByText(/No access yet/)).toBeNull();
+    }
+  );
 
   it('links a merged conversation to its target and offers no second merge', async () => {
     routes['agent/conversations/c1/'] = {

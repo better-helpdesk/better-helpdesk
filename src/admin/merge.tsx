@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 
+import type { ApiError } from '../ui/api';
 import { useAdmin } from './context';
 import {
   type ConversationOption,
@@ -8,25 +9,40 @@ import {
 } from './pickers';
 import { Dialog, useConfirm } from './ui';
 
+/** Why the server refused, by its code. */
+const REFUSED: Record<string, string> = {
+  changed: 'admin.mergeChanged',
+  direction: 'admin.mergeDirection',
+};
+
+type Customer = {
+  id: string;
+  name: string | null;
+  email: string | null;
+  unconfirmed: boolean;
+};
+
 export function MergeDialog({
   open,
   onClose,
   onMerged,
   conversationId,
-  contactId,
+  reference: from,
+  contact,
   duplicates,
 }: {
   open: boolean;
   onClose: () => void;
   onMerged: () => Promise<void>;
   conversationId: string;
-  contactId: string | undefined;
+  reference: string;
+  contact: Customer | null;
   duplicates: { conversationId: string; reference: string }[];
 }) {
   const { api, t } = useAdmin();
   const confirm = useConfirm(t);
   const [suggested, setSuggested] = useState<ConversationOption[]>([]);
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null);
 
   // The AI names duplicates by reference; a search finds their customers.
   const references = duplicates.map(d => d.reference).join(' ');
@@ -57,21 +73,47 @@ export function MergeDialog({
     };
   }, [open, references, api, conversationId]);
 
+  const named = (c: Customer | null) => {
+    const known = [
+      c?.name && c.email,
+      c?.unconfirmed && t('admin.unverified'),
+    ].filter(Boolean);
+    const name = c?.name ?? c?.email ?? '?';
+    return known.length > 0 ? `${name} (${known.join(' · ')})` : name;
+  };
   const pick = async (target: ConversationOption) => {
     if (target.id === conversationId) return;
     const { reference } = target;
-    const message =
-      contactId && target.contactId !== contactId
-        ? t('admin.confirmMergeOtherContact', { reference })
-        : t('admin.confirmMergeConversation', { reference });
-    if (!(await confirm.ask(message, t('admin.mergeAction')))) return;
-    setFailed(false);
+    setFailed(null);
     try {
+      // The address decides who reads both, so the agent sees the one of now.
+      const other = await api<{ contact: Customer | null }>(
+        `agent/conversations/${target.id}`
+      );
+      const message =
+        contact?.id === other.contact?.id
+          ? t('admin.confirmMergeConversation', { reference })
+          : t('admin.confirmMergeOtherContact', {
+              reference,
+              from,
+              mine: named(contact),
+              theirs: named(other.contact),
+            });
+      if (!(await confirm.ask(message, t('admin.mergeAction')))) return;
       await api(`agent/conversations/${conversationId}/merge`, {
-        body: { targetId: target.id },
+        body: {
+          targetId: target.id,
+          seen: {
+            source: contact?.email ?? null,
+            target: other.contact?.email ?? null,
+          },
+        },
       });
-    } catch {
-      setFailed(true);
+    } catch (e) {
+      const { code } = e as ApiError;
+      setFailed(REFUSED[String(code)] ?? 'admin.mergeFailed');
+      // The next attempt then names the address they go by now.
+      if (code === 'changed') await onMerged();
       return;
     }
     onClose();
@@ -99,7 +141,7 @@ export function MergeDialog({
         <ConversationPicker label={t('admin.mergeSearch')} onPick={pick} />
         {failed && (
           <p className="sa-error" role="alert">
-            {t('admin.mergeFailed')}
+            {t(failed)}
           </p>
         )}
         <div className="sa-dialog-foot">

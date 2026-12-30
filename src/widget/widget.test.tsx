@@ -2996,6 +2996,133 @@ describe('home, messages and help', () => {
     await waitFor(() => expect(threadLoads).toBe(before + 2));
     await waitFor(() => expect(sessionLoads).toBe(sessions + 1));
   });
+
+  describe('a conversation that a merge joined with somebody else’s', () => {
+    const id = '0d9c4a52-6f0e-4d57-9a55-0c2f6a1b7e11';
+    const EMAIL = 'eve@example.test';
+    const message = {
+      id: 'm1',
+      author: 'contact',
+      name: null,
+      own: true,
+      body: 'Both questions',
+      createdAt: '2026-01-01T00:00:00.000Z',
+    };
+
+    /** It opens once the address is confirmed. */
+    function server({ verify = true } = {}) {
+      const calls: Call[] = [];
+      const state = { confirmed: false, open: false };
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (input: string, init?: RequestInit) => {
+          const path = String(input).replace('/api/support/widget/', '');
+          const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+          calls.push({ url: path, method: init?.method ?? 'GET', body });
+          const answer = (data: unknown, status = 200) =>
+            new Response(JSON.stringify(data), { status });
+          const reads = state.confirmed || state.open;
+          if (path.startsWith('session')) {
+            return answer({
+              ...session,
+              identified: false,
+              orgs: [],
+              email: EMAIL,
+              verify: verify
+                ? { confirmed: state.confirmed, pending: false }
+                : null,
+              conversations: [{ ...ownThread, id, locked: !reads }],
+            });
+          }
+          if (path === 'code/confirm/') {
+            state.confirmed = body.code === '482913';
+            return answer({}, state.confirmed ? 200 : 400);
+          }
+          if (path.startsWith(`conversations/${id}/`) && !reads) {
+            return answer({ error: 'Not found', code: 'locked' }, 404);
+          }
+          if (path.startsWith(`conversations/${id}/`)) {
+            return answer({
+              conversation: { ...ownThread, id },
+              messages: [
+                message,
+                ...(state.confirmed
+                  ? [{ ...message, id: 'm2', own: false, body: 'Theirs' }]
+                  : []),
+              ],
+              attachments: [],
+            });
+          }
+          return answer({});
+        })
+      );
+      render(
+        <Widget
+          api="/api/support"
+          inbox="support"
+          locale="en"
+          errors={() => []}
+        />
+      );
+      fireEvent.click(screen.getByRole('button', { name: 'Open support' }));
+      return { calls, state };
+    }
+    const openIt = async () => {
+      fireEvent.click(await screen.findByRole('button', { name: 'Messages' }));
+      const entry = await screen.findByRole('button', {
+        name: /Export broken/,
+      });
+      fireEvent.click(entry);
+      return entry;
+    };
+    const enter = async () => {
+      fireEvent.click(
+        await screen.findByRole('button', { name: 'Send a code' })
+      );
+      fireEvent.change(await screen.findByLabelText('Six-digit code'), {
+        target: { value: '482913' },
+      });
+      fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+    };
+
+    it('says so in the list, and opens once the visitor confirmed the address', async () => {
+      const { calls } = server();
+      const entry = await openIt();
+      expect(entry.textContent).toContain('Joined with another conversation');
+      expect(
+        await screen.findByText('Confirm your address to read on')
+      ).toBeTruthy();
+      expect(screen.queryByRole('textbox')).toBeNull();
+      expect(calls.filter(c => c.method !== 'GET')).toEqual([]);
+      await enter();
+      expect(await screen.findByText('Both questions')).toBeTruthy();
+      expect(calls.find(c => c.url === 'code/')?.body).toEqual({
+        inbox: 'support',
+        email: EMAIL,
+      });
+    });
+
+    it('shows the rest at once when they confirm in a thread from before the merge', async () => {
+      const { state } = server();
+      state.open = true;
+      await openIt();
+      expect(await screen.findByText('Both questions')).toBeTruthy();
+      await enter();
+      expect(await screen.findByText('Theirs')).toBeTruthy();
+    });
+
+    it('offers to write where no code can be sent', async () => {
+      server({ verify: false });
+      await openIt();
+      expect(
+        await screen.findByText('This conversation no longer opens here.')
+      ).toBeTruthy();
+      expect(screen.queryByRole('button', { name: 'Send a code' })).toBeNull();
+      expect(
+        screen.getByRole('button', { name: 'Send us a message' })
+      ).toBeTruthy();
+    });
+  });
 });
 
 describe('submitting a ticket', () => {

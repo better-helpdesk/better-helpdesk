@@ -196,6 +196,26 @@ export function createHandler(support: Helpdesk) {
     createdAt: c.createdAt,
   });
 
+  /** A conversation its customer cannot read any more: as it was when they opened it. */
+  const lockedView = (customer: Customer, c: Conversation) => ({
+    ...customerView(customer, {
+      ...c,
+      status: 'open',
+      waitingSince: c.createdAt,
+      lastMessageAt: c.createdAt,
+      customerSeenAt: c.createdAt,
+      firstRespondedAt: null,
+      respondBy: null,
+      rating: null,
+      ratingScore: null,
+      agentTypingUntil: null,
+      agentSeenAt: null,
+    }),
+    locked: true,
+    preview: null,
+    lastFromSupport: false,
+  });
+
   /** Another language is better than silence, so it comes with the one it is in. */
   const noticeFor = async (inbox: string, locale: Locale) => {
     const notice = await store.getSetting<NoticeSetting>('notice');
@@ -218,12 +238,13 @@ export function createHandler(support: Helpdesk) {
 
   define('GET', 'widget/session', async ({ request, url }) => {
     const customer = await support.resolveCustomer(request, { create: false });
-    const conversations = await store.listCustomerConversations(
-      customer.contact?.id ?? null,
-      customer.companies.map(c => c.id),
-      { byCode: customer.visitor?.confirmed }
-    );
-    const last = await store.lastMessages(conversations.map(c => c.id));
+    const visible = await support.listVisible(customer);
+    const last = await store.lastMessages(visible.map(c => c.id));
+    // Asked last: a merge since the first look may have moved someone else's
+    // words into what `last` holds.
+    const closed = await support.listLocked(customer);
+    const conversations = visible.filter(c => !closed.some(l => l.id === c.id));
+    const locked = closed.filter(c => c.contactId === customer.contact?.id);
     const key = url.searchParams.get('inbox') ?? '';
     const inbox = Object.hasOwn(config.inboxes, key)
       ? config.inboxes[key]
@@ -300,11 +321,14 @@ export function createHandler(support: Helpdesk) {
         (config.captcha.for === 'everyone' || !customer.identity)
           ? config.captcha.client
           : null,
-      conversations: conversations.map(c => ({
-        ...customerView(customer, c),
-        preview: previewOf(last.get(c.id)?.body, 140),
-        lastFromSupport: last.get(c.id)?.authorType === 'agent',
-      })),
+      conversations: [
+        ...conversations.map(c => ({
+          ...customerView(customer, c),
+          preview: previewOf(last.get(c.id)?.body, 140),
+          lastFromSupport: last.get(c.id)?.authorType === 'agent',
+        })),
+        ...locked.map(c => lockedView(customer, c)),
+      ].sort((a, b) => b.lastMessageAt.getTime() - a.lastMessageAt.getTime()),
     });
   });
 
@@ -399,6 +423,8 @@ export function createHandler(support: Helpdesk) {
     const files = (await store.listAttachments(conversation.id)).filter(
       f => !f.messageId || shown.has(f.messageId)
     );
+    // A merge since the first look may have moved someone else's words in.
+    await support.requireVisible(customer, params.id);
     return json({
       conversation: customerView(customer, conversation),
       messages: messages.map(m => ({
@@ -1302,7 +1328,7 @@ export function createHandler(support: Helpdesk) {
     const [
       contact,
       company,
-      participants,
+      people,
       messages,
       files,
       identities,
@@ -1311,7 +1337,7 @@ export function createHandler(support: Helpdesk) {
     ] = await Promise.all([
       store.getContact(conversation.contactId),
       conversation.companyId ? store.getCompany(conversation.companyId) : null,
-      store.listParticipants(conversation.id),
+      store.listPeople(conversation),
       store.listMessages(conversation.id, { includeInternal: true }),
       store.listAttachments(conversation.id),
       store.listIdentities(conversation.contactId),
@@ -1340,6 +1366,8 @@ export function createHandler(support: Helpdesk) {
         ...contact,
         // A host's user is known by their account; that alone proves no address.
         verified: identities.some(i => i.verified && i.channel !== 'host'),
+        unconfirmed: people.some(p => p.main && p.alone),
+        locked: people.some(p => p.main && p.locked),
       },
       company,
       suggestedCompany,
@@ -1347,7 +1375,9 @@ export function createHandler(support: Helpdesk) {
       customerContext: conversation.companyId
         ? await support.companyContext(conversation.companyId)
         : {},
-      participants: participants.map(p => p.contact),
+      participants: people
+        .filter(p => !p.main)
+        .map(p => ({ ...p.contact, unconfirmed: p.alone, locked: p.locked })),
       viewers: viewers.get(conversation.id) ?? [],
       messages: messages.map(m => ({
         ...m.message,
@@ -1508,7 +1538,7 @@ export function createHandler(support: Helpdesk) {
       if (!(await store.getContact(data.contactId))) {
         throw new HelpdeskError(400, 'Unknown contact');
       }
-      if (await store.addParticipant(conversation.id, data.contactId)) {
+      if (await store.invite(conversation.id, data.contactId)) {
         await store.recordEvents([
           {
             conversationId: conversation.id,
@@ -1527,7 +1557,13 @@ export function createHandler(support: Helpdesk) {
     'conversations/:id/merge',
     async ({ params, body, agent }) => {
       const source = await requireConversation(params.id);
-      const { targetId } = z.object({ targetId: uuid }).parse(await body());
+      const address = z.string().max(MAX_ADDRESS).nullable();
+      const { targetId, seen } = z
+        .object({
+          targetId: uuid,
+          seen: z.object({ source: address, target: address }).optional(),
+        })
+        .parse(await body());
       if (targetId === source.id) {
         throw new HelpdeskError(400, 'A conversation cannot merge into itself');
       }
@@ -1540,9 +1576,21 @@ export function createHandler(support: Helpdesk) {
         {
           source: support.reference(source),
           target: support.reference(target),
-        }
+        },
+        seen
       );
-      if (!merged) throw new HelpdeskError(409, 'Already merged');
+      if (merged !== true) {
+        throw new HelpdeskError(
+          409,
+          {
+            merged: 'Already merged',
+            changed: 'A customer goes by another address now',
+            direction: 'Merge the other way round',
+          }[merged],
+          undefined,
+          merged
+        );
+      }
       return json({ ok: true });
     }
   );
@@ -2190,7 +2238,11 @@ type RouteDefiner = (method: string, path: string, run: Route['run']) => void;
 function errorResponse(error: unknown, headers: HeadersInit) {
   if (error instanceof HelpdeskError) {
     return json(
-      { error: error.message, ...(error.ids && { ids: error.ids }) },
+      {
+        error: error.message,
+        ...(error.ids && { ids: error.ids }),
+        ...(error.code && { code: error.code }),
+      },
       error.status,
       headers
     );
