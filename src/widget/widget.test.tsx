@@ -2955,7 +2955,7 @@ describe('home, messages and help', () => {
     /** It opens once the address is confirmed: under its own id, or in the conversation it went into. */
     function server({ verify = true, into = null as string | null } = {}) {
       const calls: Call[] = [];
-      const state = { confirmed: false, open: false, into };
+      const state = { confirmed: false, open: false, down: false, into };
       vi.stubGlobal(
         'fetch',
         vi.fn(async (input: string, init?: RequestInit) => {
@@ -2980,6 +2980,9 @@ describe('home, messages and help', () => {
           if (path === 'code/confirm/') {
             state.confirmed = body.code === '482913';
             return answer({}, state.confirmed ? 200 : 400);
+          }
+          if (path.startsWith(`conversations/${id}/`) && state.down) {
+            return answer({ error: 'Down' }, 500);
           }
           if (path.startsWith(`conversations/${id}/`) && !reads) {
             return answer({ error: 'Not found', code: 'locked' }, 404);
@@ -3048,6 +3051,8 @@ describe('home, messages and help', () => {
       expect(calls.filter(c => c.method !== 'GET')).toEqual([]);
       await enter();
       expect(await screen.findByText('Both questions')).toBeTruthy();
+      // The card that held it is gone.
+      expect(document.activeElement).toBe(screen.getByRole('textbox'));
       expect(calls.find(c => c.url === 'code/')?.body).toEqual({
         inbox: 'support',
         email: EMAIL,
@@ -3061,6 +3066,29 @@ describe('home, messages and help', () => {
       expect(await screen.findByText('Both questions')).toBeTruthy();
       await enter();
       expect(await screen.findByText('Theirs')).toBeTruthy();
+    });
+
+    it('stays closed when a later look at it fails', async () => {
+      vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+      onTestFinished(() => void vi.useRealTimers());
+      const { calls, state } = server();
+      state.open = true;
+      await openIt();
+      expect(await screen.findByText('Both questions')).toBeTruthy();
+      state.open = false;
+      await act(async () => vi.advanceTimersByTime(5000));
+      await screen.findByText('Confirm your address to read on');
+      state.down = true;
+      const looks = () =>
+        calls.filter(c => c.url.startsWith(`conversations/${id}/`)).length;
+      const before = looks();
+      await enter();
+      await waitFor(() => expect(looks()).toBeGreaterThan(before));
+      await act(async () => {});
+      expect(screen.queryByText('Both questions')).toBeNull();
+      state.down = false;
+      await act(async () => vi.advanceTimersByTime(5000));
+      expect(await screen.findByText('Both questions')).toBeTruthy();
     });
 
     it('leads to the conversation it went into', async () => {

@@ -3936,6 +3936,7 @@ describe('details sidebar', () => {
       ],
     };
     let refused = true;
+    let lookup = Promise.resolve();
     onTestFinished(() => {
       routes['agent/conversations/c1/'] = original;
       delete routes['agent/conversations/?q=DG-1001'];
@@ -3955,6 +3956,7 @@ describe('details sidebar', () => {
             { status: refused ? 409 : 200 }
           );
         }
+        if (url.includes('agent/conversations/c2/')) await lookup;
         return respond(url);
       })
     );
@@ -3972,10 +3974,31 @@ describe('details sidebar', () => {
     window.history.replaceState(null, '', '/support/conversations/c1/');
     render(<HelpdeskAdmin basePath="/support" locale="en" />);
 
-    const menu = openMenu(
-      await screen.findByRole('button', { name: 'More options' })
+    const open = async () => {
+      const menu = openMenu(
+        await screen.findByRole('button', { name: 'More options' })
+      );
+      fireEvent.click(
+        within(menu).getByRole('button', { name: 'Merge into…' })
+      );
+    };
+    await open();
+    // Closed while the other customer was still looked up: nothing is asked.
+    let found = () => {};
+    lookup = new Promise(resolve => {
+      found = resolve;
+    });
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'DG-1001 CSV export' })
     );
-    fireEvent.click(within(menu).getByRole('button', { name: 'Merge into…' }));
+    const dialog = screen.getByRole('dialog', { name: 'Merge into…' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await open();
+    await act(async () => {
+      found();
+      await new Promise(resolve => setTimeout(resolve, 20));
+    });
+    expect(screen.queryByRole('dialog', { name: 'Merge' })).toBeNull();
     const answer = async (name: string) => {
       fireEvent.click(
         await screen.findByRole('button', { name: 'DG-1001 CSV export' })

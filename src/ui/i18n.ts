@@ -202,10 +202,10 @@ const en = {
   'locked.preview': 'Joined with another conversation',
   'locked.title': 'Confirm your address to read on',
   'locked.text':
-    'Our team joined this conversation with another one. Before we show it, we check that the address is yours.',
+    'Before we show this conversation, we check that the address is yours.',
   'locked.closed': 'This conversation no longer opens here.',
   'locked.closedHint':
-    'Our team joined it with another one, and we do not know for sure that it is yours. Write to us and we will help you.',
+    'We do not know for sure that it is yours. Write to us and we will help you.',
   'thread.gone': 'This conversation is no longer available.',
   'thread.seen': 'Seen',
   'thread.participant': 'Participant',
@@ -620,10 +620,10 @@ const de: Record<MessageKey, string> = {
   'locked.preview': 'Mit einer anderen Unterhaltung zusammengeführt',
   'locked.title': 'Bestätigen Sie Ihre Adresse, um weiterzulesen',
   'locked.text':
-    'Unser Team hat diese Unterhaltung mit einer anderen zusammengeführt. Bevor wir sie zeigen, prüfen wir, ob die Adresse Ihnen gehört.',
+    'Bevor wir diese Unterhaltung zeigen, prüfen wir, ob die Adresse Ihnen gehört.',
   'locked.closed': 'Diese Unterhaltung lässt sich hier nicht mehr öffnen.',
   'locked.closedHint':
-    'Unser Team hat sie mit einer anderen zusammengeführt, und wir wissen nicht sicher, ob sie Ihnen gehört. Schreiben Sie uns, wir helfen Ihnen weiter.',
+    'Wir wissen nicht sicher, ob sie Ihnen gehört. Schreiben Sie uns, wir helfen Ihnen weiter.',
   'thread.gone': 'Diese Unterhaltung ist nicht mehr verfügbar.',
   'thread.seen': 'Gesehen',
   'thread.participant': 'Beteiligte Person',
@@ -1030,10 +1030,10 @@ const fr: Record<MessageKey, string> = {
   'locked.preview': 'Réunie avec une autre conversation',
   'locked.title': 'Confirmez votre adresse pour continuer à lire',
   'locked.text':
-    'Notre équipe a réuni cette conversation avec une autre. Avant de l’afficher, nous vérifions que l’adresse est bien la vôtre.',
+    'Avant d’afficher cette conversation, nous vérifions que l’adresse est bien la vôtre.',
   'locked.closed': 'Cette conversation ne s’ouvre plus ici.',
   'locked.closedHint':
-    'Notre équipe l’a réunie avec une autre, et nous ne savons pas avec certitude si elle vous appartient. Écrivez-nous, nous vous aiderons.',
+    'Nous ne savons pas avec certitude si elle vous appartient. Écrivez-nous, nous vous aiderons.',
   'thread.gone': 'Cette conversation n’est plus disponible.',
   'thread.seen': 'Vu',
   'thread.participant': 'Participant',
@@ -1438,10 +1438,10 @@ const it: Record<MessageKey, string> = {
   'locked.preview': 'Unita a un’altra conversazione',
   'locked.title': 'Confermi il Suo indirizzo per continuare a leggere',
   'locked.text':
-    'Il nostro team ha unito questa conversazione a un’altra. Prima di mostrarla verifichiamo che l’indirizzo sia Suo.',
+    'Prima di mostrare questa conversazione verifichiamo che l’indirizzo sia Suo.',
   'locked.closed': 'Questa conversazione non si apre più qui.',
   'locked.closedHint':
-    'Il nostro team l’ha unita a un’altra e non sappiamo con certezza se è Sua. Ci scriva e La aiuteremo.',
+    'Non sappiamo con certezza se è Sua. Ci scriva e La aiuteremo.',
   'thread.gone': 'Questa conversazione non è più disponibile.',
   'thread.seen': 'Visto',
   'thread.participant': 'Partecipante',
