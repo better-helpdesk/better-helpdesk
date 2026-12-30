@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 
 import type { HostLink } from '../config';
 import { isInlineImage, referencePattern } from '../domain';
-import { useResource } from '../ui/api';
+import { type ApiError, useResource } from '../ui/api';
 import { CodeBlock } from '../ui/code-block';
 import {
   ATTACHABLE,
@@ -16,8 +16,15 @@ import { plainText, RichText } from '../ui/rich';
 import { isMac, RichEditor, type RichEditorHandle } from '../ui/rich-editor';
 import { HELPDESK_REMOTE, useAdmin } from './context';
 import { MergeDialog } from './merge';
-import { ContactPicker } from './pickers';
-import { formatSnooze, SnoozeControl } from './snooze';
+import {
+  isReached,
+  OthersLink,
+  othersText,
+  People,
+  type Person,
+} from './people';
+import { meets, ScheduledReply, shownStatus } from './scheduled';
+import { formatDelivery, formatSnooze, SnoozeControl } from './snooze';
 import {
   Avatar,
   browserLabel,
@@ -26,6 +33,7 @@ import {
   humanizeKey,
   LoadError,
   Menu,
+  openSection,
   Property,
   paths,
   RatingChip,
@@ -35,12 +43,12 @@ import {
   StaleNotice,
   Svg,
   setAsideOn,
+  TOAST_LONG,
   useAsideOn,
   useConfirm,
   useKeysOn,
   useQueueOn,
   useShortcuts,
-  useToast,
   type Viewer,
   viewingLine,
 } from './ui';
@@ -54,6 +62,12 @@ type Detail = {
     customerSubject: string | null;
     type: string;
     status: string;
+    /** When the next scheduled reply arrives, and the status the last one brings. */
+    heldUntil?: string | null;
+    heldStatus?: string | null;
+    /** When a reply written now would arrive; null for at once. */
+    nextReplyAt?: string | null;
+    sharedWithCompany?: boolean;
     priority: string;
     inbox: string;
     assigneeId: string | null;
@@ -103,8 +117,6 @@ type Detail = {
     name: string | null;
     email: string | null;
     verified: boolean;
-    unconfirmed: boolean;
-    locked: boolean;
     locale: string | null;
     tags: string[];
   } | null;
@@ -112,15 +124,7 @@ type Detail = {
   suggestedCompany: { id: string; name: string } | null;
   links: HostLink[];
   customerContext: Record<string, string>;
-  participants: {
-    id: string;
-    name: string | null;
-    email: string | null;
-    /** Nobody proved that the address is theirs. */
-    unconfirmed: boolean;
-    /** A merge closed it for them until they prove their address. */
-    locked: boolean;
-  }[];
+  people: Person[];
   viewers: Viewer[];
   messages: {
     id: string;
@@ -129,6 +133,9 @@ type Detail = {
     internal: boolean;
     verified: boolean | null;
     createdAt: string;
+    /** When the customer gets it; null once they have, and for a note. */
+    deliverAt?: string | null;
+    agentId?: string | null;
     agentName: string | null;
     contactName: string | null;
   }[];
@@ -188,10 +195,13 @@ function writeUnsent(key: string, unsent: Unsent) {
 export function ConversationView({
   id,
   narrow,
+  announce,
 }: {
   id: string;
   /** Too narrow for the details beside the thread; they cover it when asked for. */
   narrow: boolean;
+  /** Shows a toast that outlives this view, as the queue moves on to the next one. */
+  announce: (text: string, ms?: number) => void;
 }) {
   const {
     api,
@@ -242,6 +252,22 @@ export function ConversationView({
     const timer = setTimeout(() => void refreshDetail(), 7000);
     return () => clearTimeout(timer);
   }, [latestDetail, refreshDetail]);
+  // A scheduled reply arrives, and the next one no longer waits, without an event either.
+  useEffect(() => {
+    if (!latestDetail) return;
+    const times = [
+      latestDetail.conversation.nextReplyAt,
+      ...latestDetail.messages.map(m => m.deliverAt),
+    ].flatMap(at => (at ? [Date.parse(at) - Date.now()] : []));
+    if (times.length === 0) return;
+    const wait = Math.min(...times);
+    // Past already by this clock but not by the server's: look again, unhurried.
+    const timer = setTimeout(
+      () => void refreshDetail(),
+      wait > 0 ? wait + 500 : 5000
+    );
+    return () => clearTimeout(timer);
+  }, [latestDetail, refreshDetail]);
   // Each keystroke would be a request; one every few seconds keeps the customer's line lit.
   const lastTyping = useRef(0);
   const typing = () => {
@@ -278,12 +304,16 @@ export function ConversationView({
     setUnsent(d => ({ ...d, internal: next }));
   const [slashIndex, setSlashIndex] = useState(0);
   const [busy, setBusy] = useState<'send' | 'draft' | 'rewrite' | null>(null);
-  const [error, setError] = useState<'send' | 'resolve' | 'action' | null>(
+  const [error, setError] = useState<
+    'send' | 'resolve' | 'action' | 'late' | null
+  >(null);
+  const composer = useRef<RichEditorHandle>(null);
+  const confirm = useConfirm(t);
+  /** The scheduled reply being rewritten. Here, so a refresh of the thread cannot lose it. */
+  const [editing, setEditing] = useState<{ id: string; text: string } | null>(
     null
   );
-  const composer = useRef<RichEditorHandle>(null);
-  const toast = useToast();
-  const confirm = useConfirm(t);
+  const [changingHeld, setChangingHeld] = useState(false);
   const canAttach = !readOnly && me.uploads;
   const files = useStagedFiles(api, `agent/conversations/${id}/attachments`);
   const { staged, uploading, attach, unstage } = files;
@@ -304,15 +334,90 @@ export function ConversationView({
     void patch(values)
       .then(() => {
         setError(e => (e === 'action' ? null : e));
-        toast.show(done());
+        announce(done(), loaded?.heldUntil ? TOAST_LONG : undefined);
       })
       .catch(() => setError('action'))
       .finally(() => acting.current.delete(field));
   };
   const resolve = () =>
     act({ status: 'resolved' }, () =>
-      t('admin.resolvedToast', { reference: loaded?.reference ?? '' })
+      loaded?.heldUntil
+        ? t('admin.resolveScheduled')
+        : t('admin.resolvedToast', { reference: loaded?.reference ?? '' })
     );
+
+  // What was scheduled before this load and is no longer: it went out, or a teammate deleted it.
+  const messages = latestDetail?.messages;
+  const scheduled = useRef<string[]>([]);
+  const editingLatest = useRef(editing);
+  editingLatest.current = editing;
+  useEffect(() => {
+    if (!messages) return;
+    const gone = scheduled.current.filter(
+      heldId => !messages.some(m => m.id === heldId && m.deliverAt)
+    );
+    scheduled.current = messages.flatMap(m => (m.deliverAt ? [m.id] : []));
+    if (gone.some(heldId => messages.some(m => m.id === heldId)))
+      announce(t('admin.scheduledSent'));
+    const open = editingLatest.current;
+    if (!open || !gone.includes(open.id)) return;
+    setEditing(null);
+    if (messages.find(m => m.id === open.id)?.body === open.text) return;
+    setUnsent(d => ({
+      ...d,
+      internal: false,
+      reply: d.reply.trim() ? `${d.reply}\n\n${open.text}` : open.text,
+    }));
+    setError('late');
+    requestAnimationFrame(() => composer.current?.focus());
+  }, [messages, announce, t]);
+
+  const changeHeld = async (
+    messageId: string,
+    init: { method?: string; body?: unknown },
+    path = ''
+  ) => {
+    if (changingHeld) return false;
+    setChangingHeld(true);
+    setError(null);
+    try {
+      await api(`agent/conversations/${id}/messages/${messageId}${path}`, init);
+      return true;
+    } catch (e) {
+      if ((e as ApiError).status === 409 || (e as ApiError).status === 404) {
+        // Its author's text is on its way to the reply box, which says so.
+        if (init.method !== 'PATCH') announce(t('admin.scheduledGone'));
+      } else setError('action');
+      return false;
+    } finally {
+      setChangingHeld(false);
+    }
+  };
+  const sendHeld = async (messageId: string) => {
+    await changeHeld(messageId, { body: {} }, '/send');
+    await detail.refresh();
+  };
+  const saveHeld = async () => {
+    if (!editing) return;
+    const saved = await changeHeld(editing.id, {
+      method: 'PATCH',
+      body: { body: editing.text },
+    });
+    if (saved) setEditing(null);
+    await detail.refresh();
+  };
+  const deleteHeld = async (messageId: string) => {
+    if (!(await confirm.ask(t('admin.scheduledDeleteConfirm')))) return;
+    const shown = [
+      ...(root.current?.querySelectorAll<HTMLElement>('.sa-msg') ?? []),
+    ];
+    const before =
+      shown[shown.findIndex(el => el.dataset.message === messageId) - 1];
+    if (await changeHeld(messageId, { method: 'DELETE' }))
+      announce(t('admin.scheduledDeleted'));
+    await detail.refresh();
+    before?.focus();
+  };
   const keysOn = useKeysOn();
   const compose = (note: boolean) => {
     setInternal(note);
@@ -323,7 +428,7 @@ export function ConversationView({
       ? { s: queueOn ? advance : undefined }
       : loaded
         ? {
-            e: () => loaded.status !== 'resolved' && resolve(),
+            e: () => shownStatus(loaded) !== 'resolved' && resolve(),
             a: () =>
               loaded.assigneeId !== me.agent.id &&
               act({ assigneeId: me.agent.id }, () => t('admin.assignedToYou')),
@@ -344,6 +449,13 @@ export function ConversationView({
   }, []);
   const asideToggle = useRef<HTMLButtonElement>(null);
   const asideId = useId();
+  const holdId = useId();
+  const peopleSection = useRef<HTMLDetailsElement>(null);
+  const showPeople = () => {
+    openSection('participants');
+    peopleSection.current?.scrollIntoView?.({ block: 'nearest' });
+    peopleSection.current?.querySelector('summary')?.focus();
+  };
   const toggleAside = () => {
     if (narrow) setCovering(!aside);
     else setAsideOn(!aside);
@@ -356,23 +468,35 @@ export function ConversationView({
   if (!data)
     return <Skeleton kind="thread" aside={aside} label={t('admin.loading')} />;
   const c = data.conversation;
+  const status = shownStatus(c);
+  const later = internal ? null : (c.nextReplyAt ?? null);
+  const removedContact = data.people.some(p => p.main && p.removedAt);
+  const noReaders =
+    data.people.length > 0 &&
+    !data.people.some(p => isReached(p, me.email)) &&
+    !(c.sharedWithCompany && c.companyId);
 
   const send = async (resolve: boolean) => {
     if (!body.trim() || busy || uploading) return;
     setBusy('send');
     setError(null);
+    let deliverAt: string | null | undefined;
     try {
       const notify = internal
         ? mentioned.filter(m => body.includes(`@${m.label}`)).map(m => m.id)
         : [];
-      await api(`agent/conversations/${id}/messages`, {
-        body: {
-          body,
-          internal,
-          ...(notify.length > 0 && { notify }),
-          ...(staged.length > 0 && { attachments: staged.map(f => f.id) }),
-        },
-      });
+      const sent = await api<{ deliverAt?: string | null }>(
+        `agent/conversations/${id}/messages`,
+        {
+          body: {
+            body,
+            internal,
+            ...(notify.length > 0 && { notify }),
+            ...(staged.length > 0 && { attachments: staged.map(f => f.id) }),
+          },
+        }
+      );
+      deliverAt = sent.deliverAt;
     } catch {
       setError('send');
       setBusy(null);
@@ -392,7 +516,14 @@ export function ConversationView({
     try {
       if (resolve) await patch({ status: 'resolved' });
       else await detail.refresh();
-      toast.show(t('thread.sent'));
+      if (deliverAt)
+        announce(
+          t(resolve ? 'admin.scheduledResolveToast' : 'admin.scheduledToast', {
+            date: formatDelivery(deliverAt, locale),
+          }),
+          TOAST_LONG
+        );
+      else announce(t('thread.sent'));
       // A note leaves the customer waiting, so only a reply moves the queue on,
       // and only an agent who is still here.
       if (queueOn && !internal && root.current) advance();
@@ -491,32 +622,10 @@ export function ConversationView({
     return agent?.name ?? agent?.email ?? t('event.formerAgent');
   };
   const contactName = (contactId: unknown) => {
-    const contact = [data.contact, ...data.participants].find(
-      p => p?.id === contactId
+    const contact = data.people.find(p =>
+      p.contactIds.includes(String(contactId))
     );
     return contact?.name ?? contact?.email;
-  };
-  const giveAccess = async (p: Detail['participants'][number]) => {
-    const name = p.name ?? p.email ?? '?';
-    const person = p.name && p.email ? `${p.name} (${p.email})` : name;
-    if (
-      p.unconfirmed &&
-      !(await confirm.ask(
-        t('admin.giveAccessConfirm', { person }),
-        t('admin.giveAccess')
-      ))
-    )
-      return;
-    try {
-      await api(`agent/conversations/${id}/participants`, {
-        body: { contactId: p.id },
-      });
-    } catch {
-      toast.show(t('admin.error'));
-      return;
-    }
-    await detail.refresh();
-    toast.show(t('admin.personAdded', { name }));
   };
   const eventText = (e: TimelineEvent) => {
     const name = e.agentId
@@ -617,6 +726,17 @@ export function ConversationView({
           ? t('event.participantAuto', { contact })
           : t('event.participantAutoUnknown');
       }
+      case 'participant.removed':
+        return t('event.participantRemoved', {
+          name,
+          contact: contactName(e.data.contactId) ?? t('event.unknownContact'),
+        });
+      case 'reply.sent-now':
+        return t('event.replySentNow', { name });
+      case 'reply.edited':
+        return t('event.replyEdited', { name });
+      case 'reply.deleted':
+        return t('event.replyDeleted', { name });
       case 'mentioned':
         return t('event.mentioned', {
           name,
@@ -632,10 +752,27 @@ export function ConversationView({
   };
   // A stable sort keeps a message ahead of the events it caused.
   const timeline = [
-    ...data.messages.map(m => ({ at: m.createdAt, message: m })),
+    ...data.messages.map(m => ({ at: m.deliverAt ?? m.createdAt, message: m })),
     ...data.events.map(e => ({ at: e.createdAt, event: e })),
   ].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+  // Said on the last one, beside the reply box; one written since answers them.
+  const held = data.messages.filter(m => m.deliverAt);
+  const crossed = data.messages.some(
+    o =>
+      o.authorType === 'contact' && held.every(m => o.createdAt > m.createdAt)
+  )
+    ? held.at(-1)
+    : undefined;
   const attached = filesByMessage(data.messages, data.attachments);
+  /** A deadline: counting down, or its date while the clock rests or a scheduled reply meets it. */
+  const due = (dueAt: string, paused = false) =>
+    paused || (status !== 'resolved' && meets(c, dueAt)) ? (
+      <span className="sa-pill" data-tone="muted">
+        {formatSnooze(dueAt, locale)}
+      </span>
+    ) : (
+      <DueChip t={t} locale={locale} dueAt={dueAt} />
+    );
   const mergedInto = c.mergedIntoId && {
     id: c.mergedIntoId,
     reference: String(
@@ -722,7 +859,13 @@ export function ConversationView({
           <p className="sa-fine">
             <span className="num">{c.reference}</span>
             {data.contact &&
-              ` · ${data.contact.name ?? data.contact.email ?? ''}`}
+              ` · ${[
+                data.contact.name ?? data.contact.email ?? '',
+                removedContact && `(${t('admin.removed')})`,
+                othersText(t, data.people),
+              ]
+                .filter(Boolean)
+                .join(' ')}`}
             {c.title && c.customerSubject && c.customerSubject !== c.title && (
               <> · {t('admin.customerSees', { subject: c.customerSubject })}</>
             )}
@@ -752,7 +895,7 @@ export function ConversationView({
                   {t('admin.keyAssign')}
                 </button>
               )}
-              {c.status === 'resolved' ? (
+              {status === 'resolved' ? (
                 <button
                   type="button"
                   className="sa-btn"
@@ -818,73 +961,108 @@ export function ConversationView({
               }
               const m = item.message;
               const files = attached.get(m.id);
+              const note = m.internal && !m.deliverAt;
               const name =
                 m.authorType === 'agent'
                   ? (m.agentName ?? t('thread.support'))
                   : m.authorType === 'system'
                     ? t('admin.automated')
                     : (m.contactName ?? data.contact?.email ?? '');
+              const bubble = (
+                <div className="sa-msg-body">
+                  <RichText
+                    text={m.body}
+                    hosts={m.authorType !== 'agent'}
+                    code={text => <CodeBlock text={text} t={t} />}
+                    references={references}
+                    reference={reference => (
+                      <a
+                        href={href({ q: reference, status: 'any' })}
+                        onClick={e => {
+                          e.preventDefault();
+                          navigate({ q: reference, status: 'any' });
+                        }}>
+                        {reference}
+                      </a>
+                    )}
+                  />
+                </div>
+              );
+              const listed = files && (
+                <div className="sa-msg-files">
+                  {files.map(a => {
+                    const file = `${apiBase}/agent/conversations/${id}/attachments/${a.id}/`;
+                    return (
+                      <a
+                        key={a.id}
+                        href={file}
+                        target="_blank"
+                        rel="noreferrer"
+                        title={a.filename}>
+                        {isInlineImage(a) ? (
+                          <img
+                            className="sa-msg-image"
+                            src={file}
+                            alt={a.filename}
+                            loading="lazy"
+                          />
+                        ) : (
+                          a.filename
+                        )}
+                      </a>
+                    );
+                  })}
+                </div>
+              );
               return (
                 <article
                   key={m.id}
                   className="sa-msg"
+                  tabIndex={-1}
+                  data-message={m.id}
                   data-author={m.authorType}
-                  data-internal={m.internal}>
+                  data-held={m.deliverAt ? '' : undefined}
+                  data-internal={note}>
                   <Avatar name={name} agent={m.authorType === 'agent'} />
-                  <div>
-                    <header>
-                      <strong>{name}</strong>
-                      {m.authorType === 'contact' &&
-                        m.verified === false &&
-                        ` · ${t('admin.unverified')}`}
-                      {m.internal && ` · ${t('admin.note')}`} ·{' '}
-                      {relativeTime(m.createdAt, locale)}
-                    </header>
-                    <div className="sa-msg-body">
-                      <RichText
-                        text={m.body}
-                        hosts={m.authorType !== 'agent'}
-                        code={text => <CodeBlock text={text} t={t} />}
-                        references={references}
-                        reference={reference => (
-                          <a
-                            href={href({ q: reference, status: 'any' })}
-                            onClick={e => {
-                              e.preventDefault();
-                              navigate({ q: reference, status: 'any' });
-                            }}>
-                            {reference}
-                          </a>
-                        )}
-                      />
+                  {m.deliverAt ? (
+                    <ScheduledReply
+                      name={name}
+                      at={m.deliverAt}
+                      together={
+                        data.messages.filter(
+                          o => o.deliverAt && o.deliverAt <= (m.deliverAt ?? '')
+                        ).length
+                      }
+                      crossed={m.id === crossed?.id}
+                      mine={m.agentId === me.agent.id}
+                      text={editing?.id === m.id ? editing.text : null}
+                      body={m.body}
+                      bubble={bubble}
+                      files={listed}
+                      busy={changingHeld}
+                      onSend={() => void sendHeld(m.id)}
+                      onDelete={() => void deleteHeld(m.id)}
+                      onEdit={text =>
+                        setEditing(text === null ? null : { id: m.id, text })
+                      }
+                      onSave={() => void saveHeld()}
+                    />
+                  ) : (
+                    <div>
+                      <header>
+                        <strong>{name}</strong>
+                        {m.authorType === 'contact' &&
+                          m.verified === false &&
+                          ` · ${t('admin.unverified')}`}
+                        {note && ` · ${t('admin.note')}`}{' '}
+                        <span className="sa-nowrap">
+                          · {relativeTime(m.createdAt, locale)}
+                        </span>
+                      </header>
+                      {bubble}
+                      {listed}
                     </div>
-                    {files && (
-                      <div className="sa-msg-files">
-                        {files.map(a => {
-                          const file = `${apiBase}/agent/conversations/${id}/attachments/${a.id}/`;
-                          return (
-                            <a
-                              key={a.id}
-                              href={file}
-                              target="_blank"
-                              rel="noreferrer"
-                              title={a.filename}>
-                              {isInlineImage(a) ? (
-                                <img
-                                  className="sa-msg-image"
-                                  src={file}
-                                  alt={a.filename}
-                                  loading="lazy"
-                                />
-                              ) : (
-                                a.filename
-                              )}
-                            </a>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
+                  )}
                 </article>
               );
             })}
@@ -991,6 +1169,9 @@ export function ConversationView({
             <p className="sa-viewing-warning" role="status">
               {data.viewers.length > 0 && t('admin.viewingWarning')}
             </p>
+            {noReaders && !internal && (
+              <p className="sa-viewing-warning">{t('admin.noReaders')}</p>
+            )}
             <RichEditor
               ref={composer}
               className="rt-composer"
@@ -1100,14 +1281,29 @@ export function ConversationView({
             {(error || files.failed) && (
               <p className="sa-error" role="alert">
                 {t(
-                  error === 'resolve'
-                    ? 'admin.sentNotResolved'
-                    : error
-                      ? 'admin.error'
-                      : 'form.attachFailed'
+                  error === 'late'
+                    ? 'admin.scheduledEditLate'
+                    : error === 'resolve'
+                      ? 'admin.sentNotResolved'
+                      : error
+                        ? 'admin.error'
+                        : 'form.attachFailed'
                 )}
               </p>
             )}
+            {/* Mounted while empty, so it is announced as it comes and goes. */}
+            <p id={holdId} className="sa-hold" role="status">
+              {later && (
+                <>
+                  <Svg d={paths.clock} />
+                  <span>
+                    {t(c.heldUntil ? 'admin.holdHintNext' : 'admin.holdHint', {
+                      date: formatDelivery(later, locale),
+                    })}
+                  </span>
+                </>
+              )}
+            </p>
             <div className="sa-composer-foot">
               {canAttach && (
                 <>
@@ -1199,11 +1395,14 @@ export function ConversationView({
                   type="submit"
                   className="sa-btn sa-primary"
                   title={isMac() ? '⌘ ↵' : 'Ctrl ↵'}
+                  aria-describedby={later ? holdId : undefined}
                   disabled={busy !== null || !body.trim() || uploading}>
-                  {busy === 'send' ? t('admin.sending') : t('admin.send')}
+                  {busy === 'send'
+                    ? t('admin.sending')
+                    : t(later ? 'admin.sendLater' : 'admin.send')}
                 </button>
                 {/* Live while Send is not: resolving needs no reply. */}
-                {c.status !== 'resolved' && (
+                {status !== 'resolved' && (
                   <Menu
                     label={t('admin.sendOptions')}
                     className="sa-btn sa-primary sa-send-more"
@@ -1220,6 +1419,7 @@ export function ConversationView({
                                 ? 'Meta+Shift+Enter'
                                 : 'Control+Shift+Enter'
                             }
+                            aria-describedby={later ? holdId : undefined}
                             disabled={
                               busy !== null || !body.trim() || uploading
                             }
@@ -1227,7 +1427,11 @@ export function ConversationView({
                               close();
                               void send(true);
                             }}>
-                            {t('admin.sendResolve')}
+                            {t(
+                              later
+                                ? 'admin.sendLaterResolve'
+                                : 'admin.sendResolve'
+                            )}
                             <span
                               className="sa-kbd sa-menu-key"
                               aria-hidden="true">
@@ -1276,7 +1480,13 @@ export function ConversationView({
                     navigate({ contact: data.contact?.id ?? '' });
                   }}>
                   <strong>{data.contact.name ?? data.contact.email}</strong>
-                </a>
+                </a>{' '}
+                {removedContact && (
+                  <span className="sa-pill" data-tone="muted">
+                    {t('admin.removed')}
+                  </span>
+                )}{' '}
+                <OthersLink people={data.people} onOpen={showPeople} />
                 <div className="sa-fine">
                   {data.contact.email} ·{' '}
                   {data.contact.verified
@@ -1311,7 +1521,7 @@ export function ConversationView({
                       ? agentLabel(c.assigneeId)
                       : t('admin.unassigned'),
                   ],
-                  [t('admin.status'), t(`agentStatus.${c.status}`)],
+                  [t('admin.status'), t(`agentStatus.${status}`)],
                   ...(c.snoozedUntil
                     ? [
                         [
@@ -1355,12 +1565,15 @@ export function ConversationView({
                 <Select
                   labelled
                   label={t('admin.status')}
-                  value={c.status}
+                  value={status}
                   options={me.statuses}
                   render={s => t(`agentStatus.${s}`)}
                   onChange={v => patch({ status: v })}
                 />
               </Property>
+              {status !== c.status && (
+                <p className="sa-fine">{t('admin.statusScheduled')}</p>
+              )}
               <Property label={t('admin.priority')}>
                 <Select
                   labelled
@@ -1412,23 +1625,15 @@ export function ConversationView({
             <>
               {c.respondBy && !c.firstRespondedAt && (
                 <Property label={t('admin.respondBy')}>
-                  <DueChip t={t} locale={locale} dueAt={c.respondBy} />
+                  {due(c.respondBy)}
                 </Property>
               )}
               {c.replyBy && (
-                <Property label={t('admin.replyBy')}>
-                  <DueChip t={t} locale={locale} dueAt={c.replyBy} />
-                </Property>
+                <Property label={t('admin.replyBy')}>{due(c.replyBy)}</Property>
               )}
               {c.resolveBy && (
                 <Property label={t('admin.resolveBy')}>
-                  {c.slaPausedAt ? (
-                    <span className="sa-pill" data-tone="muted">
-                      {formatSnooze(c.resolveBy, locale)}
-                    </span>
-                  ) : (
-                    <DueChip t={t} locale={locale} dueAt={c.resolveBy} />
-                  )}
+                  {due(c.resolveBy, c.slaPausedAt !== null)}
                 </Property>
               )}
               {c.slaPausedAt && (c.respondBy || c.replyBy || c.resolveBy) && (
@@ -1527,7 +1732,7 @@ export function ConversationView({
                       companyId: data.company?.id ?? c.companyId ?? undefined,
                     },
                   });
-                  toast.show(t('admin.saved'));
+                  announce(t('admin.saved'));
                 }}>
                 <Svg d={paths.plus} />
                 {t('admin.createDeal')}
@@ -1628,56 +1833,17 @@ export function ConversationView({
           </Section>
         )}
 
-        <Section name="participants" title={t('admin.participants')}>
-          {[
-            ...(data.contact?.locked ? [data.contact] : []),
-            ...data.participants,
-          ].map(p => (
-            <span key={p.id} className="sa-who">
-              <Avatar name={p.name ?? p.email} />
-              <span>
-                {p.name ?? p.email}
-                {p.locked && (
-                  <span className="sa-fine">
-                    {[
-                      p.name && p.email,
-                      p.unconfirmed && t('admin.unverified'),
-                      t('admin.noAccess'),
-                    ]
-                      .filter(Boolean)
-                      .join(' · ')}
-                  </span>
-                )}
-                {p.locked && !readOnly && (
-                  <button
-                    type="button"
-                    className="sa-link sa-quiet"
-                    aria-label={t('admin.giveAccessLabel', {
-                      name: p.name ?? p.email ?? '?',
-                    })}
-                    onClick={() => void giveAccess(p)}>
-                    {t('admin.giveAccess')}
-                  </button>
-                )}
-              </span>
-            </span>
-          ))}
-          {!readOnly && (
-            <ContactPicker
-              label={t('admin.addParticipant')}
-              onPick={async contact => {
-                const closed = [data.contact, ...data.participants].find(
-                  p => p?.id === contact.id && p.locked
-                );
-                if (closed) return giveAccess(closed);
-                await api(`agent/conversations/${id}/participants`, {
-                  body: { contactId: contact.id },
-                });
-                await detail.refresh();
-              }}
-            />
-          )}
-        </Section>
+        <People
+          ref={peopleSection}
+          conversationId={id}
+          inbox={c.inbox}
+          people={data.people}
+          sharedWith={
+            c.sharedWithCompany && data.company ? data.company.name : null
+          }
+          refresh={detail.refresh}
+          announce={announce}
+        />
       </aside>
       <MergeDialog
         open={merging}
@@ -1685,12 +1851,11 @@ export function ConversationView({
         onMerged={detail.refresh}
         conversationId={id}
         reference={c.reference}
-        contact={data.contact}
+        people={data.people}
         duplicates={c.aiSuggestion?.duplicates ?? []}
       />
       {detail.error && <StaleNotice t={t} />}
       {confirm.node}
-      {toast.node}
     </div>
   );
 }

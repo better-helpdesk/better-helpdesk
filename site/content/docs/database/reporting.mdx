@@ -131,6 +131,8 @@ GROUP BY 1
 ORDER BY resolved DESC;
 ```
 
+A reply held for a [minimum response time](/docs/inbox/sla#set-a-minimum-response-time) is stored with `internal` set until it reaches the customer, and only then as a reply, under the time it arrived. So the queries above count it once the customer has it. Its conversation keeps the status it had meanwhile, usually `open`; add `AND (held_until IS NULL OR held_status = 'open')` to count only those your team still has to answer.
+
 Every table and column is described in [Database](/docs/database/tables). With [`retentionDays`](/docs/operations/jobs#delete-resolved-conversations-after-a-while) set, deleted conversations leave the reports too, so keep any history you need in a table of your own.
 
 ## Connect a dashboard
@@ -145,4 +147,4 @@ ALTER DEFAULT PRIVILEGES IN SCHEMA helpdesk GRANT SELECT ON TABLES TO helpdesk_r
 REVOKE SELECT ON helpdesk.setting, helpdesk.identity, helpdesk.rate_limit FROM helpdesk_reports;
 ```
 
-The last line keeps three tables out of the dashboard that no report needs: `setting` holds the key that signs rating links, `identity` holds visitor token hashes and your users' ids, and `rate_limit` holds client IP addresses. `audit_log` holds who changed what, which a dashboard may read; add it to the `REVOKE` line if yours should not. On another database, grant read access in its own way and keep the same tables out.
+The last line keeps three tables out of the dashboard that no report needs: `setting` holds the keys that sign rating links and invitations, `identity` holds visitor token hashes and your users' ids, and `rate_limit` holds client IP addresses. `audit_log` holds who changed what, which a dashboard may read; add it to the `REVOKE` line if yours should not. On another database, grant read access in its own way and keep the same tables out.

@@ -29,7 +29,14 @@ export type ExportedConversation = {
   ratingComment: string | null;
   contact: { name: string | null; email: string | null };
   company: { name: string; domain: string | null } | null;
-  participants: { name: string | null; email: string | null }[];
+  participants: {
+    name: string | null;
+    email: string | null;
+    /** An agent added them, so whoever proves the address may read along. */
+    invited?: boolean;
+    /** An agent removed them; the conversation's own contact is listed only then. */
+    removed?: boolean;
+  }[];
   messages: {
     author: 'contact' | 'agent' | 'system';
     name: string | null;
@@ -106,15 +113,23 @@ export async function* exportConversations(
         company: company
           ? { name: company.name, domain: company.domain }
           : null,
+        // The conversation's own contact is among them only once removed from it.
         participants: people
-          .filter(p => !p.main)
-          .map(p => ({ name: p.contact.name, email: p.contact.email })),
+          .filter(p => !p.main || p.removedAt)
+          .map(p => ({
+            name: p.contact.name,
+            email: p.contact.email,
+            ...(p.invitedAt && { invited: true }),
+            ...(p.removedAt && { removed: true }),
+          })),
         messages: messages.map(m => ({
           author: m.message.authorType,
           name: m.agentName ?? m.contactName,
           email:
             (m.message.agentId && agents.get(m.message.agentId)) ||
-            (m.message.contactId && contacts.get(m.message.contactId)) ||
+            (m.message.authorType === 'contact' &&
+              m.message.contactId &&
+              contacts.get(m.message.contactId)) ||
             null,
           body: m.message.body,
           internal: m.message.internal,
@@ -172,7 +187,15 @@ const line = z.object({
     })
     .nullable()
     .optional(),
-  participants: z.array(person).max(50).optional(),
+  participants: z
+    .array(
+      person.extend({
+        invited: z.boolean().optional(),
+        removed: z.boolean().optional(),
+      })
+    )
+    .max(50)
+    .optional(),
   messages: z
     .array(
       z.object({
@@ -408,11 +431,18 @@ export async function importConversations(
           createdAt: new Date(m.createdAt),
         });
       }
-      for (const p of c.participants ?? []) {
+      // Removals last: they also hold for whoever wrote a message above.
+      const participants = c.participants ?? [];
+      for (const p of [
+        ...participants.filter(p => !p.removed),
+        ...participants.filter(p => p.removed),
+      ]) {
         const participant = await contactFor(db, p);
-        if (participant.id !== contact.id) {
+        if (p.invited) await db.invite(conversation.id, participant);
+        else if (participant.id !== contact.id) {
           await db.addParticipant(conversation.id, participant.id);
         }
+        if (p.removed) await db.removePerson(conversation.id, participant.id);
       }
     });
     report.created++;

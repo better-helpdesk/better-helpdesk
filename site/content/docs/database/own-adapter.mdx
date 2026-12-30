@@ -113,7 +113,7 @@ Both must be atomic per row. The store claims jobs with an `updateMany` whose `w
 
 `transaction(fn)` calls `fn` with an adapter whose every call is part of one transaction, and returns what `fn` returns. When `fn` throws, nothing it wrote stays, and the error reaches the caller. The store also calls `transaction` on the adapter it was handed inside a transaction; that call must run as part of the transaction already open, as it does in the in-memory example.
 
-A row read with `forUpdate` stays locked until its transaction ends. The store numbers conversations that way: it reads the reference counter for update, then writes the next value, and two conversations opened at once must not get the same number.
+A row read with `forUpdate` stays locked until its transaction ends. The store numbers conversations that way: it reads the reference counter for update, then writes the next value, and two conversations opened at once must not get the same number. It delivers a reply held for a [minimum response time](/docs/inbox/sla#set-a-minimum-response-time) the same way, with the conversation's row locked, so the customer gets it once however many requests find it due.
 
 ## Create the tables
 
@@ -131,11 +131,11 @@ Each table lists its fields, each with a `kind` (`uuid`, `string`, `text`, `inte
 
 Create every key the model declares, because the store relies on them. One of them holds only for some rows: `identity` has `{ fields: ['channel', 'externalId'], where: 'verified' }`, so a verified email address or host user id belongs to one contact, while unverified copies of it may sit with several. Where your database has no partial unique index, the built-in MySQL migration shows one way round it: a unique key over expressions that are NULL unless `verified` is true.
 
-Foreign keys are yours to add or leave out. The store deletes what hangs off a row itself, as the references in the model say, and never relies on the database to cascade. Indexes are a matter of speed, and the built-in migrations are a guide to which ones the queries use.
+Foreign keys are yours to add or leave out. The store deletes what hangs off a row itself, as the references in the model say, and never relies on the database to cascade. Indexes are a matter of speed, and the built-in migrations are a guide to which ones the queries use, such as `heldUntil` on `conversation` and `email` on `participant`.
 
 The built-in migrations also seed the reference counter. Without that row, the first conversation creates it and takes the number 1000.
 
-When an upgrade changes `helpdeskModel`, your tables must follow it.
+When an upgrade changes `helpdeskModel`, your tables must follow it. A minor release adds fields that may be null, such as `deliverAt` on `message`, or that have a default, so existing rows need no new values.
 
 ## Add capabilities
 
@@ -145,7 +145,7 @@ With the CRUD methods alone, the helpdesk works, and some reads cost more querie
 | --- | --- |
 | `searchConversations(query)` | The inbox search matches each word anywhere in the title, the subject or a message, ignoring case. The capability returns a `Where`, which may be `{ native }`. |
 | `duplicateCandidates(exceptId, words)` | Possible duplicates for AI triage are the 50 latest conversations whose title, subject or public messages contain any of the words, of which the five whose title and subject hold the most of them are kept. A native one returns each conversation's `number`, and its `code` where you use [`referenceFormat`](/docs/reference/configuration#conversations). |
-| `lastMessages(conversationIds)` | The previews in conversation lists take one query per conversation. |
+| `lastMessages(conversationIds)` | The previews in conversation lists take one query per conversation. A native one leaves out messages with `internal` set, among them replies the customer does not have yet; one that returned them would show them early. |
 | `topTags(limit)` | Tags are counted in memory, over the conversations active in the last 90 days. |
 | `contactIdsByActivity(where, limit)` | The contacts list shows the newest contacts first, not the most recently active. |
 | `notificationsFor(agentId, since, limit)` | An agent's notifications are worked out in memory from the last 30 days of events. A native one returns the same kinds, open chats and service-level warnings and breaches included, with the conversation's `number`, and its `code` likewise. |

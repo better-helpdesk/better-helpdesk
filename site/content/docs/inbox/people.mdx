@@ -1,0 +1,58 @@
+---
+title: Add and remove people
+description: Let someone else read and answer a conversation, by contact or by address, tell them by email, and take people out of it again.
+---
+
+A conversation is filed under one person, the customer. Others join it when an agent adds them, and a customer can open it to their whole company by [sharing it](/docs/identity/trust#organizations-companies-and-shared-conversations). In the agent UI, **Participants** in the details beside a conversation lists everyone on it with the customer first, and the customer's name says how many others there are, such as "and 2 others". An agent with the `viewer` role sees the list and changes nothing.
+
+## Add someone
+
+1. Under **Participants**, search for a contact, or enter a complete email address. An address nobody has yet becomes a new contact. A contact marked **Unverified** only claims its address: a visitor typed it, or your app does not vouch for it. The address itself is then on offer too, for its holder.
+2. Confirm with **Add person**. They can read every message from the first one on, but no internal notes, and they can answer.
+
+How they open it depends on whose conversation it is:
+
+| The conversation belongs to | Someone added by address opens it |
+| --- | --- |
+| A visitor or someone who wrote by email, in an inbox with [`verifyEmail`](/docs/inbox/setup#let-visitors-confirm-their-address) | With a code sent to that address, or by signing in to your app |
+| A signed-in customer, or anyone once it is shared with a company | By signing in to your app |
+| Anyone, in an inbox without `verifyEmail` | By signing in to your app |
+
+Signing in works for an account whose address your app vouches for with [`emailVerified: true`](/docs/identity/sign-in). A contact who already signs in to your app gets in with that account. A visitor who only typed an address into the widget never gets in that way: the place goes to whoever proves the address. [Identity and trust](/docs/identity/trust#people-an-agent-adds-or-removes) explains why.
+
+Everyone added can also answer by email, as [Receive email](/docs/email/receive#how-a-message-finds-its-conversation) describes.
+
+## Tell them by email
+
+Set `widgetUrl` on the inbox to a page of yours that has the widget for this inbox on it:
+
+```ts title="lib/helpdesk.ts"
+support: {
+  verifyEmail: true,
+  public: true,
+  widgetUrl: 'https://app.example.com/support/',
+},
+```
+
+Someone an agent adds then gets a [`customer-added`](/docs/email/messages#customer-added) email with a link to the conversation on that page. It goes out with the next [jobs run](/docs/operations/jobs), once, and not to someone who was removed again before. It names your team and the reference, and leaves out the subject, the customer's name and everything anyone wrote.
+
+If the page asks people to sign in first, keep its query string through the sign-in, since it says which conversation to open. Without `widgetUrl` or without an [email adapter](/docs/email/send), nobody is told, and you pass the word on yourself.
+
+## Remove someone
+
+Choose **Remove** beside their name. The conversation is closed to them from their next request on:
+
+- They no longer see it in the widget, and one that has it open says that it is no longer available. They cannot write in it, rate it or open its files. What they wrote stays.
+- Sharing with their company does not let them back in.
+- An email from them opens a conversation of its own, even when it answers this one.
+- Emails about it that were already queued for them are not sent, and the rating links they have stop working.
+
+A removal holds for the person's address, so it covers every contact that goes by it. Only a visitor who merely typed an address, or an account whose address your app does not [vouch for](/docs/identity/sign-in), is removed alone, and the address's holder keeps their place. In the list those two are separate entries, and the one nobody has confirmed says so. While the holder of an address is removed, an account that only claims it cannot be added either. The customer can be removed as well: the conversation stays filed under them and their company, and is closed to them all the same. The agent UI asks again before you remove the last person who can read a conversation, since nobody would see your replies after that.
+
+Removed people stay in the list, apart from the others, with **Add back**, which lifts the removal without another email. Deleting a removed person's contact deletes the removal with it, so [block](/docs/inbox/blocking) someone you want to keep away for good. The conversation's timeline says who added and removed whom.
+
+Two conversations cannot be [merged](/docs/inbox/merge) while someone removed from one can read the other. Remove them from both, or add them back, and merge then.
+
+## Who is emailed about replies
+
+Replies go by email to the customer alone. The others read them in the widget. Once the customer is removed, each reply is emailed to everyone who is left and whom an agent added or who proved their address, one message each, without rating links. A visitor who proved it by code gets none in a conversation that a code does not open. **Participants** says who gets them as soon as more than one person is on the conversation.

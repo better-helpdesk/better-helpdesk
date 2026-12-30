@@ -217,6 +217,12 @@ export const helpdeskModel = {
       waitingSince: f.date().orNull(),
       remindedAt: f.date().orNull(),
       snoozedUntil: f.date().orNull(),
+      /** When the next held reply reaches the customer; until then the row stays as they see it. */
+      heldUntil: f.date().orNull(),
+      /** The status the last held reply brings with it when it is delivered. */
+      heldStatus: f.string().orNull(),
+      /** The agent who chose `heldStatus`; null when the reply itself or the customer did. */
+      heldStatusBy: f.uuid().orNull(),
       customerSeenAt: f.date().orNull(),
       /** `lastMessageAt` as of the last time any agent opened it; a newer message makes it unread. */
       agentSeenAt: f.date().orNull(),
@@ -261,11 +267,14 @@ export const helpdeskModel = {
     {
       conversationId: f.uuid().ref('conversation', 'cascade'),
       contactId: f.uuid().ref('contact', 'cascade'),
-      /** Set when an agent gave them access. */
+      /** Set when an agent added them. */
       invitedAt: f.date().orNull(),
+      /** Set once an agent removed them: the row then keeps them out, whatever else would let them in. */
+      removedAt: f.date().orNull(),
       /**
-       * The address the row was written for. Without `invitedAt`, the
-       * conversation is locked for the contact until they prove it.
+       * The address the row holds for, whichever contact comes with it: who
+       * proves it may read along on an invitation, and is kept out by a removal.
+       * With neither, the conversation is locked for the contact until then.
        */
       email: f.string().orNull(),
     },
@@ -286,6 +295,11 @@ export const helpdeskModel = {
        */
       verified: f.boolean().orNull(),
       emailMessageId: f.string().orNull(),
+      /**
+       * When a held reply reaches the customer. It is `internal` until then, so
+       * whatever reads only public messages cannot show it early; null once delivered.
+       */
+      deliverAt: f.date().orNull(),
       createdAt: f.createdAt(),
     },
     { unique: [{ fields: ['emailMessageId'] }] }

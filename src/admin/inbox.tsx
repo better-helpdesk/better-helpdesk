@@ -17,7 +17,8 @@ import { HELPDESK_CHANGED, type Route, useAdmin } from './context';
 import { ConversationView } from './conversation';
 import { NewConversationDialog } from './new-conversation';
 import { NotificationBell } from './notifications';
-import { formatSnooze, localInput } from './snooze';
+import { answeredUntil, meets, ScheduledPill, shownStatus } from './scheduled';
+import { formatDelivery, formatSnooze, localInput } from './snooze';
 import {
   Avatar,
   Dialog,
@@ -32,6 +33,7 @@ import {
   Svg,
   setQueueOn,
   setSidebarOn,
+  TOAST_LONG,
   useKeysOn,
   useNarrow,
   useQueueOn,
@@ -60,6 +62,11 @@ export type ConversationRow = {
   slaDueAt?: string | null;
   unread?: boolean;
   snoozedUntil?: string | null;
+  /** When the next scheduled reply arrives, and the status the last one brings. */
+  heldUntil?: string | null;
+  heldStatus?: string | null;
+  /** When a reply written now would arrive; null for at once. */
+  nextReplyAt?: string | null;
   rating?: 'good' | 'bad' | null;
   ratingScore?: number | null;
   preview?: string | null;
@@ -76,8 +83,11 @@ const SIDEBAR_FROM = 1160;
 /** Below this a conversation's details cover the thread instead of standing beside it. */
 const DETAILS_FROM = 680;
 
-/** What an entry of the sidebar sets; `status` only for the snoozed ones. */
+/** What an entry of the sidebar sets; `status` only for those in `APART`. */
 const SCOPE = ['assignee', 'inbox', 'priority'] as const;
+
+/** Statuses the inbox lists on their own, beside its open conversations. */
+const APART = ['snoozed', 'scheduled'];
 
 type Entry = {
   key: string;
@@ -110,6 +120,7 @@ export function Inbox() {
   const moreId = useId();
   const [moreOpen, setMoreOpen] = useState(false);
   const [starting, setStarting] = useState(false);
+  const toast = useToast();
   const panes = usePanesTop();
   const threadPane = useRef<HTMLDivElement>(null);
   const noSidebar = useNarrow(panes, SIDEBAR_FROM);
@@ -189,11 +200,10 @@ export function Inbox() {
       filters.assignee
     ] ?? null;
   const total = (found && list.data?.counts?.[found]) ?? rows.length;
-  const filtered =
-    filters.status !== 'open' ||
-    Object.entries(filters).some(
-      ([k, v]) => v && k !== 'status' && k !== 'sort'
-    );
+  const narrowed = Object.entries(filters).some(
+    ([k, v]) => v && k !== 'status' && k !== 'sort'
+  );
+  const filtered = filters.status !== 'open' || narrowed;
   const clear = () => {
     setQuery('');
     setTag('');
@@ -203,10 +213,11 @@ export function Inbox() {
   return (
     <SavedViews filters={filters}>
       {({ views, active: view, counts, actions }) => {
-        const snoozed = filters.status === 'snoozed';
+        const apart = APART.find(s => s === filters.status);
+        const holds = me.minResponse || Boolean(counts?.scheduled);
         const shown = (entry: Entry) =>
           !view &&
-          snoozed === (entry.filters.status === 'snoozed') &&
+          apart === entry.filters.status &&
           SCOPE.every(k => filters[k] === (entry.filters[k] ?? ''));
         const main: Entry[] = [
           {
@@ -244,6 +255,17 @@ export function Inbox() {
             count: counts?.snoozed,
             filters: { status: 'snoozed' },
           },
+          ...(holds || apart === 'scheduled'
+            ? [
+                {
+                  key: 'scheduled',
+                  label: t('admin.scheduled'),
+                  icon: paths.clock,
+                  count: counts?.scheduled,
+                  filters: { status: 'scheduled' },
+                },
+              ]
+            : []),
         ];
         const inboxes: Entry[] =
           me.inboxes.length > 1
@@ -592,6 +614,9 @@ export function Inbox() {
                       </option>
                     ))}
                     <option value="snoozed">{t('admin.snoozed')}</option>
+                    {(holds || apart === 'scheduled') && (
+                      <option value="scheduled">{t('admin.scheduled')}</option>
+                    )}
                     <option value="rated-good">{t('admin.rated.good')}</option>
                     <option value="rated-bad">{t('admin.rated.bad')}</option>
                   </select>
@@ -621,23 +646,27 @@ export function Inbox() {
                 {!list.data && !list.error && (
                   <Skeleton kind="list" label={t('admin.loading')} />
                 )}
-                {list.data && rows.length === 0 && (
-                  <Empty
-                    text={t(
-                      filtered ? 'admin.emptyFiltered' : 'admin.emptyInbox'
-                    )}
-                    action={
-                      filtered && (
-                        <button
-                          type="button"
-                          className="sa-btn"
-                          onClick={clear}>
-                          {t('admin.clearFilters')}
-                        </button>
-                      )
-                    }
-                  />
-                )}
+                {list.data &&
+                  rows.length === 0 &&
+                  (entry?.key === 'scheduled' && !narrowed ? (
+                    <Empty text={t('admin.emptyScheduled')} />
+                  ) : (
+                    <Empty
+                      text={t(
+                        filtered ? 'admin.emptyFiltered' : 'admin.emptyInbox'
+                      )}
+                      action={
+                        filtered && (
+                          <button
+                            type="button"
+                            className="sa-btn"
+                            onClick={clear}>
+                            {t('admin.clearFilters')}
+                          </button>
+                        )
+                      }
+                    />
+                  ))}
                 {rows.length > 0 && (
                   <ConversationList
                     rows={rows}
@@ -679,6 +708,7 @@ export function Inbox() {
                   key={route.conversation}
                   id={route.conversation}
                   narrow={narrowThread}
+                  announce={toast.show}
                 />
               ) : (
                 <div className="sa-none">
@@ -698,6 +728,7 @@ export function Inbox() {
                 </div>
               )}
             </div>
+            {toast.node}
             <NewConversationDialog
               open={starting}
               onClose={() => setStarting(false)}
@@ -768,6 +799,7 @@ function BulkBar({
   const tagListId = useId();
   const toast = useToast();
   const tooMany = rows.length > BULK_LIMIT;
+  const waiting = kind === 'reply' ? rows.filter(r => r.nextReplyAt).length : 0;
   const named = (ids: string[] = []) =>
     rows
       .filter(r => ids.includes(r.id))
@@ -785,18 +817,33 @@ function BulkBar({
     if (tooMany) return false;
     setError(null);
     try {
-      const { failed } = await api<{ failed?: string[] }>(
-        'agent/conversations/bulk',
-        {
-          body: { ids: rows.map(r => r.id), ...change },
-        }
-      );
+      const { failed, unchanged, held } = await api<{
+        failed?: string[];
+        unchanged?: string[];
+        held?: string[];
+      }>('agent/conversations/bulk', {
+        body: { ids: rows.map(r => r.id), ...change },
+      });
       if (failed) {
         setError(t('admin.bulkUnsent', { references: named(failed) }));
         onSelect(failed);
         return false;
       }
-      toast.show(t('admin.bulkDone'));
+      // Their text is out, so the form closes: a second try would send it twice.
+      if (unchanged)
+        toast.show(
+          t('admin.bulkUnchanged', { references: named(unchanged) }),
+          TOAST_LONG
+        );
+      else if (held)
+        toast.show(
+          t('admin.bulkSent', {
+            sent: String(rows.length - held.length),
+            held: String(held.length),
+          }),
+          TOAST_LONG
+        );
+      else toast.show(t('admin.bulkDone'));
       return true;
     } catch (e) {
       const failure = e as ApiError;
@@ -915,6 +962,17 @@ function BulkBar({
                 t={t}
               />
             </div>
+            {waiting > 0 && (
+              <p className="sa-hold">
+                <Svg d={paths.clock} />
+                <span>
+                  {t('admin.bulkHeld', {
+                    held: String(waiting),
+                    count: String(rows.length),
+                  })}
+                </span>
+              </p>
+            )}
             <div className="sa-dialog-foot">
               <button
                 type="button"
@@ -923,7 +981,7 @@ function BulkBar({
                 {t('admin.cancel')}
               </button>
               <button type="submit" className="sa-btn sa-primary">
-                {t('admin.send')}
+                {t(waiting === rows.length ? 'admin.sendLater' : 'admin.send')}
               </button>
             </div>
           </form>
@@ -1058,7 +1116,7 @@ function useWaitTone() {
   };
 }
 
-/** Until when it is snoozed, or how long the customer has waited. */
+/** Until when it is snoozed or its reply waits, or how long the customer has waited. */
 function Wait({
   c,
   toneOf,
@@ -1076,6 +1134,19 @@ function Wait({
         {t('admin.snoozeUntil', {
           date: formatSnooze(c.snoozedUntil, locale),
         })}
+      </span>
+    );
+  const arrives = answeredUntil(c);
+  if (arrives && c.status !== 'resolved')
+    return (
+      <span
+        className="sa-pill sa-scheduled"
+        title={t('admin.scheduledFor', {
+          date: formatSnooze(arrives, locale),
+        })}>
+        <Svg d={paths.clock} />
+        <span className="sa-sr-only">{t('admin.scheduled')} </span>
+        {formatDelivery(arrives, locale)}
       </span>
     );
   if (!c.waitingSince || c.status === 'resolved') return otherwise;
@@ -1123,8 +1194,9 @@ function Pills({
   const { t, locale } = useAdmin();
   return (
     <>
+      {c.heldUntil && !answeredUntil(c) && <ScheduledPill at={c.heldUntil} />}
       {c.tier && <span className="sa-pill">{c.tier}</span>}
-      {c.slaDueAt && c.status !== 'resolved' && (
+      {c.slaDueAt && c.status !== 'resolved' && !meets(c, c.slaDueAt) && (
         <DueChip t={t} locale={locale} dueAt={c.slaDueAt} />
       )}
       {c.rating && <RatingChip t={t} rating={c.rating} score={c.ratingScore} />}
@@ -1378,8 +1450,8 @@ export function ConversationTable({
                 </td>
               )}
               <td>
-                <span className="sa-pill" data-status={c.status}>
-                  {t(`agentStatus.${c.status}`)}
+                <span className="sa-pill" data-status={shownStatus(c)}>
+                  {t(`agentStatus.${shownStatus(c)}`)}
                 </span>
               </td>
               {showPriority && (

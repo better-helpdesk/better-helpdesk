@@ -7,12 +7,21 @@ import {
   onTestFinished,
 } from 'vitest';
 
-import type { HelpdeskEmail, InboundMessage } from '../src';
+import {
+  type HelpdeskEmail,
+  type InboundMessage,
+  memoryRealtime,
+  type RealtimeChange,
+} from '../src';
 import type { KyselyAdapter } from '../src/db/kysely';
 import { migrations } from '../src/db/migrate';
 import { createHarness } from './harness';
 
+const changes: RealtimeChange[] = [];
+const realtime = memoryRealtime();
+realtime.subscribe(change => changes.push(change));
 const h = createHarness({
+  realtime,
   anonymousRateLimit: 200,
   inboxes: {
     support: {},
@@ -55,21 +64,18 @@ const lists = async (who: Who) =>
   ).data.conversations.map((c: { id: string }) => c.id);
 const add = (id: string, body: unknown) =>
   agent('POST', `conversations/${id}/participants`, body);
+const remove = (id: string, contactId: string) =>
+  agent('DELETE', `conversations/${id}/participants/${contactId}`);
 type ShownPerson = {
   id: string;
   email: string | null;
   main: boolean;
-  unconfirmed: boolean;
+  removedAt: string | null;
   locked: boolean;
+  mailed: boolean;
 };
-/** Everyone the agent UI shows on a conversation, its own contact first. */
-const people = async (id: string): Promise<ShownPerson[]> => {
-  const { data } = await agent('GET', `conversations/${id}`);
-  return [
-    { ...data.contact, main: true },
-    ...data.participants.map((p: object) => ({ ...p, main: false })),
-  ];
-};
+const people = async (id: string): Promise<ShownPerson[]> =>
+  (await agent('GET', `conversations/${id}`)).data.people;
 const as = (token: string): Who => ({
   headers: { 'x-helpdesk-visitor': token },
 });
@@ -175,7 +181,13 @@ describe('merging in a visitor who only typed an address', () => {
   it('keeps the other conversation closed to that browser until the address is proven', async () => {
     const target = await mailed();
     const eve = await typed();
+    changes.length = 0;
     expect((await merge(eve.id, target)).status).toBe(200);
+    // An open widget finds out at once.
+    expect(changes).toEqual([
+      { conversationId: eve.id, kind: 'conversation' },
+      { conversationId: target, kind: 'conversation' },
+    ]);
 
     for (const id of [target, eve.id]) {
       expect(await attempts(as(eve.token), id)).toEqual(NOWHERE);
@@ -195,6 +207,10 @@ describe('merging in a visitor who only typed an address', () => {
       'My contract ends in May',
       'Same as before',
     ]);
+    expect(
+      (await h.call('GET', `widget/conversations/${eve.id}`, as(eve.token)))
+        .data.conversation
+    ).toMatchObject({ merged: true, mergedInto: target });
     // One person now, who reads it.
     expect(await people(target)).toMatchObject([{ email: EVE, locked: false }]);
   });
@@ -230,14 +246,11 @@ describe('merging in a visitor who only typed an address', () => {
       }),
     ]);
     expect(JSON.stringify(closed)).not.toMatch(/contract|renews/);
+    // The reply still reaches the mailbox they named.
     expect(await people(eve.id)).toMatchObject([
-      { email: EVE, main: true, locked: true },
+      { email: EVE, main: true, locked: true, mailed: true },
       { email: EVE, main: false, locked: false },
     ]);
-    // The reply still reaches the mailbox they named.
-    h.emails.length = 0;
-    await h.runDueJobs();
-    expect(sent('customer-reply').map(m => m.to)).toEqual([EVE]);
 
     await confirm(eve.token);
     expect(await bodies(as(eve.token), eve.id)).toEqual([
@@ -299,9 +312,12 @@ describe('merging in a visitor who only typed an address', () => {
     const eve = await typed();
     await merge(await mailed(), eve.id);
     const contactId = await contactOf(eve.id);
+    h.emails.length = 0;
     expect((await add(eve.id, { contactId })).status).toBe(200);
     expect(await reads(as(eve.token), eve.id)).toBe(200);
     expect((await people(eve.id))[0]).toMatchObject({ locked: false });
+    await h.runDueJobs();
+    expect(sent('customer-added')).toEqual([]);
 
     const next = await mailed('dan@example.test', 'The other matter');
     await merge(eve.id, next);
@@ -368,7 +384,7 @@ describe('merging in a visitor who only typed an address', () => {
       }
     );
 
-    it('mails no reply there', async () => {
+    it('mails the reply to whoever else is known to read it, not there', async () => {
       const eve = await typed();
       await merge(await mailed('dan@example.test'), eve.id);
       await agent('POST', `conversations/${eve.id}/messages`, {
@@ -377,7 +393,13 @@ describe('merging in a visitor who only typed an address', () => {
       h.emails.length = 0;
       // After the reply was written, before it goes out.
       await swap(eve.token);
-      expect(sent('customer-reply')).toEqual([]);
+      expect(sent('customer-reply').map(m => [m.to, m.ratingLinks])).toEqual([
+        ['dan@example.test', undefined],
+      ]);
+      expect((await people(eve.id)).map(p => [p.email, p.mailed])).toEqual([
+        [MALLORY, false],
+        ['dan@example.test', true],
+      ]);
     });
 
     it('mails no reply there when they type the first one again while it goes out', async () => {
@@ -417,14 +439,13 @@ describe('merging in a visitor who only typed an address', () => {
       expect(sent('customer-reply').map(m => m.to)).not.toContain(MALLORY);
     });
 
-    it.each(['the merged one', 'one of its own'] as const)(
-      'locks the next merge for the address they had when they were let into %s',
+    it.each(['let in', 'removed and added back'] as const)(
+      'locks the next merge for the address they had when they were %s',
       async how => {
         const eve = await typed();
         const first = await mailed();
-        if (how === 'the merged one') await merge(eve.id, first);
-        else await add(first, { contactId: await contactOf(eve.id) });
-        expect(await reads(as(eve.token), first)).toBe(404);
+        await merge(eve.id, first);
+        if (how !== 'let in') await remove(first, await contactOf(eve.id));
         await add(first, { contactId: await contactOf(eve.id) });
         expect(await reads(as(eve.token), first)).toBe(200);
         await swap(eve.token);
@@ -618,7 +639,37 @@ describe('merging in a visitor who only typed an address', () => {
     }
   );
 
-  it.each(['conversations alone', 'contacts too'])(
+  it('gives way to a removal, which proving the address does not lift', async () => {
+    const target = await mailed('dan@example.test');
+    const eve = await typed();
+    await merge(eve.id, target);
+    await remove(target, await contactOf(eve.id));
+    await confirm(eve.token);
+    expect(await reads(as(eve.token), target)).toBe(404);
+    expect(await reads(as(eve.token), eve.id)).toBe(200);
+  });
+
+  it('mails no visitor the replies in a conversation their code does not open', async () => {
+    const mine = await open(ada);
+    const eve = await confirmed(EVE);
+    await merge(eve.id, mine.id);
+    await merge(await mailed('dan@example.test'), mine.id);
+    await remove(mine.id, await contactOf(mine.id));
+    await agent('POST', `conversations/${mine.id}/messages`, { body: 'Done.' });
+    h.emails.length = 0;
+    await h.runDueJobs();
+    // Who only ever writes by mail has no other way to hear of it.
+    expect(sent('customer-reply').map(m => m.to)).toEqual(['dan@example.test']);
+    expect(
+      (await people(mine.id)).filter(p => p.mailed).map(p => p.email)
+    ).toEqual(['dan@example.test']);
+  });
+
+  it.each([
+    'conversations alone',
+    'contacts too',
+    'conversations, and the address swapped',
+  ])(
     'puts no subject a visitor typed into a mail to someone else: merged %s',
     async how => {
       const source = await mailed();
@@ -638,6 +689,7 @@ describe('merging in a visitor who only typed an address', () => {
       if (how === 'contacts too') {
         await agent('POST', `contacts/${target}/merge`, { sourceId });
       }
+      if (how.endsWith('swapped')) await confirm(eve.token, 'mal@evil.test');
       await agent('POST', `conversations/${eve.id}/messages`, {
         body: 'Hello.',
       });
@@ -648,6 +700,17 @@ describe('merging in a visitor who only typed an address', () => {
       ]);
     }
   );
+
+  it('mails no reply to them on behalf of a customer who was removed', async () => {
+    const target = await mailed('dan@example.test');
+    const eve = await typed();
+    await merge(eve.id, target);
+    await remove(target, await contactOf(target));
+    await agent('POST', `conversations/${target}/messages`, { body: 'Done.' });
+    h.emails.length = 0;
+    await h.runDueJobs();
+    expect(sent('customer-reply')).toEqual([]);
+  });
 
   it('ends when an agent merges their contact with one who could read it', async () => {
     const mine = await open(ada);

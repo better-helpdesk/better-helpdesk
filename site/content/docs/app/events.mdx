@@ -41,10 +41,32 @@ Raised by:
 
 - An agent's reply or internal note, `POST agent/conversations/{id}/messages`, and each reply or note of `POST agent/conversations/bulk`
 - `helpdesk.addNote()` from host code
+- A reply held for a [minimum response time](/docs/inbox/sla#set-a-minimum-response-time), once it reaches the customer
 - A customer's message on an existing conversation, `POST widget/conversations/{id}/messages`
 - An inbound email that threads into an existing conversation
 
+No event tells of a held reply while it waits, or that an agent edited or deleted it. It raises `message.created` once, with `internal: false` and the time it arrived as `message.createdAt`: in the `runJobs` that delivers it, or in the request that finds it due first, such as the customer opening the widget. `conversation` then stands as the reply leaves it.
+
 A customer message on a resolved conversation reopens it and raises only `message.created`; its `conversation.status` is `open`. The first message of a new conversation raises `conversation.created` instead. An automated inbound email (an out-of-office or a bounce) raises nothing. When it is signed and answers a conversation, it is stored there as an internal system note; otherwise it is dropped.
+
+## agent.mentioned
+
+<TypeTable
+  type={{
+    kind: { type: "'agent.mentioned'", required: true },
+    conversation: { type: 'Conversation', required: true, description: 'The conversation the note is in.' },
+    message: { type: 'Message', required: true, description: <>The note. Its <code>body</code> is for the team only, so think before you send it anywhere else.</> },
+    author: { type: 'Agent', required: true, description: <>Who wrote the note, as the row of <a href="/docs/database/tables#agent"><code>agent</code></a>: <code>name</code>, <code>email</code> and <code>externalUserId</code>, your id for them, among others.</> },
+    agents: { type: 'Agent[]', required: true, description: 'The teammates named, at least one, without the author.' },
+  }}
+/>
+
+Raised once per note that names teammates with `@`, after its `message.created`:
+
+- An agent's note, `POST agent/conversations/{id}/messages` with `notify`
+- `helpdesk.addNote()` with `agentUserId` and `notify`, a list of agent ids
+
+The agent UI offers `@` in notes alone. A reply sent with `notify` raises the event too, so read `message.internal` and `message.deliverAt` if the difference matters to you. Someone who is no longer on the team is left out, and a note that names nobody else raises nothing here. The [`agent-mention`](/docs/email/messages#agent-mention) email goes out as well. [Post mentions to Slack](/docs/app/react-to-events#post-mentions-to-slack) is a worked example.
 
 ## sla.warning and sla.breach
 
@@ -89,12 +111,15 @@ Raised by:
 | The customer resolving it, `PATCH widget/conversations/{id}` | `null` |
 | The customer rating it, in the widget or from an email link | `null` |
 | `runJobs` waking a snoozed conversation | `null` |
+| The arrival of a [scheduled reply](/docs/inbox/sla#set-a-minimum-response-time), when an agent set a status while it waited | That agent |
+| Deleting a scheduled reply, when that changes the status or ends a snooze | The agent |
 
 ## Changes that raise no event
 
 - Writes through `helpdesk.store`, so a handler that writes there cannot set itself off.
-- Merging conversations, adding a participant, dismissing an AI suggestion, and the suggestion that triage stores.
+- Merging conversations, adding or removing a person, dismissing an AI suggestion, and the suggestion that triage stores.
 - A customer sharing a conversation with their company, or no longer sharing it.
+- Writing, editing or deleting a scheduled reply, and a status an agent sets while one waits; the events come when the reply arrives. What else happens to the conversation is still reported at once, such as the reply assigning it to its author.
 - Conversations unassigned because their agent was removed from the team.
 - Changes to contacts, companies, deals and activities.
 

@@ -500,6 +500,111 @@ const mergeLocks = (family: Family): Migration => {
   };
 };
 
+// Once more: the version before `MERGE_LOCKS` may have kept merging after it
+// ran, until the deployment was over.
+const MERGE_LOCKS_AGAIN = '0010_merge_locks_again';
+
+// Replies held back until a tier's minimum response time has passed: when each goes out.
+const HELD_REPLY = '0011_held_reply';
+
+const heldReply: Record<Family, Migration> = {
+  postgres: {
+    up: db =>
+      run(db, [
+        'ALTER TABLE helpdesk.message ADD COLUMN deliver_at timestamp with time zone',
+      ]),
+  },
+  mysql: {
+    up: db =>
+      run(db, [
+        'ALTER TABLE helpdesk_message ADD COLUMN deliver_at datetime(3) NULL',
+      ]),
+  },
+  sqlite: {
+    up: db =>
+      run(db, ['ALTER TABLE helpdesk_message ADD COLUMN deliver_at text']),
+  },
+  mssql: {
+    up: db =>
+      run(db, [
+        'ALTER TABLE helpdesk.message ADD deliver_at datetime2(3) NULL',
+      ]),
+  },
+};
+
+// What a conversation waits for while a reply is held, and the status that comes with it.
+const HELD_UNTIL = '0012_held_until';
+
+const heldUntil: Record<Family, Migration> = {
+  postgres: {
+    up: db =>
+      run(db, [
+        `ALTER TABLE helpdesk.conversation
+          ADD COLUMN held_until timestamp with time zone,
+          ADD COLUMN held_status text,
+          ADD COLUMN held_status_by uuid`,
+        'CREATE INDEX conversation_held_until_idx ON helpdesk.conversation (held_until)',
+      ]),
+  },
+  mysql: {
+    up: db =>
+      run(db, [
+        `ALTER TABLE helpdesk_conversation
+          ADD COLUMN held_until datetime(3) NULL,
+          ADD COLUMN held_status varchar(255) NULL,
+          ADD COLUMN held_status_by char(36) NULL,
+          ADD INDEX helpdesk_conversation_held_until_idx (held_until)`,
+      ]),
+  },
+  sqlite: {
+    up: db =>
+      run(db, [
+        'ALTER TABLE helpdesk_conversation ADD COLUMN held_until text',
+        'ALTER TABLE helpdesk_conversation ADD COLUMN held_status text',
+        'ALTER TABLE helpdesk_conversation ADD COLUMN held_status_by text',
+        'CREATE INDEX helpdesk_conversation_held_until_idx ON helpdesk_conversation (held_until)',
+      ]),
+  },
+  mssql: {
+    up: db =>
+      run(db, [
+        `ALTER TABLE helpdesk.conversation ADD
+          held_until datetime2(3) NULL,
+          held_status nvarchar(255) ${BIN} NULL,
+          held_status_by nvarchar(36) ${BIN} NULL`,
+        'CREATE INDEX helpdesk_conversation_held_until_idx ON helpdesk.conversation (held_until)',
+      ]),
+  },
+};
+
+// Whom an agent took out of a conversation.
+const PARTICIPANT_REMOVED = '0013_participant_removed';
+
+const participantRemoved: Record<Family, Migration> = {
+  postgres: {
+    up: db =>
+      run(db, [
+        'ALTER TABLE helpdesk.participant ADD COLUMN removed_at timestamp with time zone',
+      ]),
+  },
+  mysql: {
+    up: db =>
+      run(db, [
+        'ALTER TABLE helpdesk_participant ADD COLUMN removed_at datetime(3) NULL',
+      ]),
+  },
+  sqlite: {
+    up: db =>
+      run(db, ['ALTER TABLE helpdesk_participant ADD COLUMN removed_at text']),
+  },
+  mssql: {
+    up: db =>
+      run(db, [
+        'ALTER TABLE helpdesk.participant ADD removed_at datetime2(3) NULL',
+      ]),
+  },
+};
+
 export const migrations: Record<Family, Record<string, Migration>> = {
   postgres: {
     ...postgres,
@@ -517,6 +622,10 @@ export const migrations: Record<Family, Record<string, Migration>> = {
     [REFERRER_INDEXES]: referrerIndexes.postgres,
     [PARTICIPANT_LOCK]: participantLock.postgres,
     [MERGE_LOCKS]: mergeLocks('postgres'),
+    [MERGE_LOCKS_AGAIN]: mergeLocks('postgres'),
+    [HELD_REPLY]: heldReply.postgres,
+    [HELD_UNTIL]: heldUntil.postgres,
+    [PARTICIPANT_REMOVED]: participantRemoved.postgres,
   },
   mysql: {
     '0000_baseline': { up: (db: Db) => createBaseline(db, 'mysql') },
@@ -534,6 +643,10 @@ export const migrations: Record<Family, Record<string, Migration>> = {
     [REFERRER_INDEXES]: referrerIndexes.mysql,
     [PARTICIPANT_LOCK]: participantLock.mysql,
     [MERGE_LOCKS]: mergeLocks('mysql'),
+    [MERGE_LOCKS_AGAIN]: mergeLocks('mysql'),
+    [HELD_REPLY]: heldReply.mysql,
+    [HELD_UNTIL]: heldUntil.mysql,
+    [PARTICIPANT_REMOVED]: participantRemoved.mysql,
   },
   sqlite: {
     '0000_baseline': { up: (db: Db) => createBaseline(db, 'sqlite') },
@@ -554,6 +667,10 @@ export const migrations: Record<Family, Record<string, Migration>> = {
     [REFERRER_INDEXES]: referrerIndexes.sqlite,
     [PARTICIPANT_LOCK]: participantLock.sqlite,
     [MERGE_LOCKS]: mergeLocks('sqlite'),
+    [MERGE_LOCKS_AGAIN]: mergeLocks('sqlite'),
+    [HELD_REPLY]: heldReply.sqlite,
+    [HELD_UNTIL]: heldUntil.sqlite,
+    [PARTICIPANT_REMOVED]: participantRemoved.sqlite,
   },
   mssql: {
     '0000_baseline': { up: (db: Db) => createBaseline(db, 'mssql') },
@@ -572,6 +689,10 @@ export const migrations: Record<Family, Record<string, Migration>> = {
     [REFERRER_INDEXES]: referrerIndexes.mssql,
     [PARTICIPANT_LOCK]: participantLock.mssql,
     [MERGE_LOCKS]: mergeLocks('mssql'),
+    [MERGE_LOCKS_AGAIN]: mergeLocks('mssql'),
+    [HELD_REPLY]: heldReply.mssql,
+    [HELD_UNTIL]: heldUntil.mssql,
+    [PARTICIPANT_REMOVED]: participantRemoved.mssql,
   },
 };
 

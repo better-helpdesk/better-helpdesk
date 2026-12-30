@@ -2,7 +2,7 @@
 export type RealtimeChange = {
   conversationId: string;
   kind: 'message' | 'conversation' | 'typing';
-  /** An internal note; only agents' streams carry it. */
+  /** A note, or something about a reply still held; only agents' streams carry it. */
   internal?: boolean;
   /** The customer typing; only agents' streams carry it, and only it of the typing. */
   by?: 'customer';

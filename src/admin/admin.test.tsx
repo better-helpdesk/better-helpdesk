@@ -97,7 +97,17 @@ const routes: Record<string, unknown> = {
     company: null,
     suggestedCompany: null,
     customerContext: {},
-    participants: [],
+    people: [
+      {
+        id: 'p1',
+        name: 'Ada',
+        email: 'ada@example.test',
+        main: true,
+        unconfirmed: false,
+        removedAt: null,
+        contactIds: ['p1'],
+      },
+    ],
     viewers: [],
     messages: [
       {
@@ -2926,7 +2936,17 @@ describe('HelpdeskAdmin', () => {
     };
     routes['agent/conversations/c1/'] = {
       ...(original as object),
-      participants: [{ id: 'p2', name: 'Bob', email: 'bob@example.test' }],
+      people: [
+        {
+          id: 'p2',
+          name: 'Bob',
+          email: 'bob@example.test',
+          main: false,
+          unconfirmed: false,
+          removedAt: null,
+          contactIds: ['p2'],
+        },
+      ],
       messages: [
         {
           id: 'm1',
@@ -3185,6 +3205,7 @@ describe('bulk changes', () => {
   const posts: unknown[] = [];
   let fail: { status: number; error: string; ids?: string[] } | null = null;
   let unsent: string[] = [];
+  let unchanged: string[] = [];
 
   beforeEach(() => {
     posts.length = 0;
@@ -3205,7 +3226,9 @@ describe('bulk changes', () => {
                 JSON.stringify(
                   unsent.length > 0
                     ? { ok: false, failed: unsent }
-                    : { ok: true }
+                    : unchanged.length > 0
+                      ? { ok: false, unchanged }
+                      : { ok: true }
                 )
               );
         }
@@ -3214,6 +3237,7 @@ describe('bulk changes', () => {
     );
     onTestFinished(() => {
       unsent = [];
+      unchanged = [];
       routes['agent/conversations/?'] = { conversations: [conversation] };
       routes['agent/agents/'] = { agents: [] };
     });
@@ -3396,6 +3420,24 @@ describe('bulk changes', () => {
         }) as HTMLInputElement
       ).checked
     ).toBe(true);
+  });
+
+  it('says which were answered but kept their status, and does not offer to write again', async () => {
+    unchanged = ['c3'];
+    render(<HelpdeskAdmin basePath="/support" locale="en" />);
+    for (const name of ['Select DG-1000', 'Select DG-1002']) {
+      fireEvent.click(await screen.findByRole('checkbox', { name }));
+    }
+    const bar = screen.getByRole('toolbar', { name: 'Change selected' });
+    fireEvent.change(within(bar).getByRole('combobox', { name: 'Status' }), {
+      target: { value: 'resolved' },
+    });
+    expect(
+      await screen.findByText(
+        'Sent to all, but the status of DG-1002 could not be changed.'
+      )
+    ).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 
   it("shows the server's reason for a refusal that names no conversation", async () => {
@@ -3883,12 +3925,15 @@ describe('details sidebar', () => {
       ],
     };
     routes['agent/conversations/c2/'] = {
-      contact: {
-        id: 'p2',
-        name: 'Bob',
-        email: 'bob@example.test',
-        unconfirmed: true,
-      },
+      people: [
+        {
+          id: 'p2',
+          name: 'Bob',
+          email: 'bob@example.test',
+          main: true,
+          unconfirmed: true,
+        },
+      ],
     };
     let refused = true;
     onTestFinished(() => {
@@ -3957,93 +4002,6 @@ describe('details sidebar', () => {
       seen: { source: 'ada@example.test', target: 'bob@example.test' },
     });
   });
-
-  it.each(['the button', 'the search'])(
-    'marks whom a merge locked out, and lets them in from %s after a question',
-    async from => {
-      const show = (locked: boolean) => {
-        routes['agent/conversations/c1/'] = {
-          ...(original as object),
-          participants: [
-            {
-              id: 'p2',
-              name: 'Bob',
-              email: 'bob@example.test',
-              unconfirmed: true,
-              locked,
-            },
-          ],
-        };
-      };
-      show(true);
-      onTestFinished(() => {
-        routes['agent/conversations/c1/'] = original;
-      });
-      const posts: { url: string; body: unknown }[] = [];
-      vi.stubGlobal(
-        'fetch',
-        vi.fn(async (input: string, init?: RequestInit) => {
-          const url = String(input);
-          if (init?.method === 'POST' && url.includes('/participants')) {
-            posts.push({ url, body: JSON.parse(String(init.body)) });
-            show(false);
-            return new Response('{"ok":true}');
-          }
-          if (url.includes('agent/contacts/?q=')) {
-            return new Response(
-              JSON.stringify({
-                contacts: [
-                  { id: 'p2', name: 'Bob', email: 'bob@example.test' },
-                ],
-              })
-            );
-          }
-          return respond(url);
-        })
-      );
-      const { showModal, close } = HTMLDialogElement.prototype;
-      HTMLDialogElement.prototype.showModal = function () {
-        this.open = true;
-      };
-      HTMLDialogElement.prototype.close = function () {
-        this.open = false;
-        this.dispatchEvent(new Event('close'));
-      };
-      onTestFinished(() => {
-        Object.assign(HTMLDialogElement.prototype, { showModal, close });
-      });
-      window.history.replaceState(null, '', '/support/conversations/c1/');
-      render(<HelpdeskAdmin basePath="/support" locale="en" />);
-
-      expect(
-        await screen.findByText('bob@example.test · Unverified · No access yet')
-      ).toBeTruthy();
-      if (from === 'the button') {
-        fireEvent.click(
-          screen.getByRole('button', { name: 'Give access to Bob' })
-        );
-      } else {
-        fireEvent.change(
-          screen.getByRole('searchbox', { name: 'Add contact' }),
-          { target: { value: 'bob' } }
-        );
-        fireEvent.click(
-          await screen.findByRole('button', { name: /bob@example\.test/ })
-        );
-      }
-      const ask = await screen.findByRole('dialog', { name: 'Give access' });
-      expect(ask.textContent).toContain(
-        'Nobody has confirmed that this address belongs to Bob (bob@example.test).'
-      );
-      expect(posts).toHaveLength(0);
-      fireEvent.click(within(ask).getByRole('button', { name: 'Give access' }));
-      expect(
-        await screen.findByText('Bob can now read this conversation')
-      ).toBeTruthy();
-      expect(posts.map(p => p.body)).toEqual([{ contactId: 'p2' }]);
-      expect(screen.queryByText(/No access yet/)).toBeNull();
-    }
-  );
 
   it('links a merged conversation to its target and offers no second merge', async () => {
     routes['agent/conversations/c1/'] = {

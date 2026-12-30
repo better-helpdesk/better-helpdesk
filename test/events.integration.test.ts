@@ -108,6 +108,48 @@ describe('onEvent', () => {
     ]);
   });
 
+  it('reports a mention with the note, its author and the teammates named', async () => {
+    const { id } = await open();
+    h.addUser('ann', { isAgent: true });
+    h.addUser('ben', { isAgent: true });
+    for (const user of ['ann', 'ben'])
+      await h.call('GET', 'agent/me', { user });
+    const ann = await h.findOne('agent', { externalUserId: 'user-ann' });
+    const ben = await h.findOne('agent', { externalUserId: 'user-ben' });
+    events.length = 0;
+    const note = await h.call('POST', `agent/conversations/${id}/messages`, {
+      user: 'ann',
+      body: {
+        body: '@ben can you look?',
+        internal: true,
+        // Naming oneself, or somebody unknown, is no mention.
+        notify: [ben?.id, ann?.id, '00000000-0000-4000-8000-000000000000'],
+      },
+    });
+    expect(note.status).toBe(201);
+    expect(events.map(e => e.kind)).toEqual([
+      'message.created',
+      'agent.mentioned',
+    ]);
+    expect(events[1]).toMatchObject({
+      conversation: { id },
+      message: { id: note.data.id, body: '@ben can you look?', internal: true },
+      author: { id: ann?.id, email: 'ann@example.test' },
+      agents: [{ id: ben?.id, email: 'ben@example.test' }],
+    });
+    expect(events[1]).toHaveProperty('agents.length', 1);
+  });
+
+  it('raises no mention for a note that names nobody', async () => {
+    const { id } = await open();
+    h.addUser('ann', { isAgent: true });
+    await h.call('POST', `agent/conversations/${id}/messages`, {
+      user: 'ann',
+      body: { body: 'Just a note', internal: true },
+    });
+    expect(events.slice(1).map(e => e.kind)).toEqual(['message.created']);
+  });
+
   it('reports what an agent changed, with the values before and who changed it', async () => {
     const { id } = await open();
     h.addUser('agent', { isAgent: true });
@@ -221,7 +263,8 @@ describe('onEvent', () => {
         for (;;) {
           const { rows } = await pool.query(
             `SELECT count(*)::int AS n FROM pg_stat_activity
-             WHERE wait_event_type = 'Lock' AND query LIKE 'update%'`
+             WHERE wait_event_type = 'Lock' AND query ILIKE '%for update%'
+               AND pid <> pg_backend_pid()`
           );
           if (rows[0].n === 2) break;
           await new Promise(resolve => setTimeout(resolve, 10));

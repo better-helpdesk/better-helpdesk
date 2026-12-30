@@ -45,12 +45,23 @@ or "a coding agent", never "an agent".
 - A **participant** is a contact on a conversation. A conversation belongs
   to its contact; `sharedWithCompany` lets other contacts of the same
   company see and join it.
+- A **person** on a conversation is its own contact or a participant, with
+  every contact there that goes by the same address counted as one
+  (`listPeople`, `groupPeople`). A visitor who only typed an address, and an
+  account whose address the host never verified, stand alone.
+- An agent **invites** a person (`invitedAt`) by contact or by address. That
+  lets whoever proves the address read along; the address alone proves
+  nothing. The **invitation** is the `customer-added` email, and the signed
+  link in it that asks for a code.
+- An agent **removes** a person (`removedAt`), the conversation's own contact
+  included. A removal comes before every way in and holds for the address;
+  only adding the person back lifts it.
 - A merge leaves the conversation **locked** for a visitor who only typed an
   address and could read one side alone, and for an unverified account that
   claims the address of someone on the other side (`isLocked`): a participant
-  row with an `email` and no `invitedAt`. So does adding such a visitor. It
-  opens once they prove that address, whatever they go by since, or when an
-  agent gives them access.
+  row with an `email` and neither `invitedAt` nor `removedAt`. It opens once
+  they prove that address, whatever they go by since, or when an agent gives
+  them access.
 
 ## Conversation
 
@@ -93,6 +104,14 @@ says **conversation**. Each has:
 - **Messages** by a `contact`, an `agent` or the `system`. An **internal**
   message is a note only agents see. **Attachments** go to the storage
   adapter; the package stores keys and metadata.
+- A **held** reply: an agent's reply that waits for the customer's **minimum
+  response time** (`minResponseMinutes` of the SLA policy, counted from
+  `waitingSince`). It is stored `internal` with a `deliverAt`, so whatever
+  keeps notes from a customer keeps it from them too. The interface calls it
+  **scheduled**; an agent never picks the time. **Delivery** makes it a
+  public message with the time it arrived, by `runJobs` or by the first
+  request that reads the conversation. Until then the row's `status` is what
+  the customer sees and `heldStatus` what the agents go by.
 - **Waiting**: `waitingSince` is set while the last word is the customer's.
   Once it is older than the inbox's `reminderAfterHours`, an
   `agent-reminder` email goes to the agents, once (`remindedAt`). An inbox
@@ -143,12 +162,14 @@ is on the deal; they are different ladders.
 
 ## Email
 
-- **Outbound** goes through the host's `email.send` adapter as one of seven
+- **Outbound** goes through the host's `email.send` adapter as one of eight
   `HelpdeskEmail` kinds: `customer-reply`, `customer-receipt` (the
   acknowledgement a visitor gets when the inbox has `receipt`),
-  `customer-code` (the code that confirms a visitor's address), `agent-new`,
-  `agent-reminder`, `agent-mention` (to a teammate picked with `@` in an
-  internal note) and `agent-sla` (a warning or breach notice).
+  `customer-code` (the code that confirms a visitor's address),
+  `customer-added` (to someone an agent added to a conversation, when the
+  inbox has a `widgetUrl`), `agent-new`, `agent-reminder`, `agent-mention`
+  (to a teammate picked with `@` in an internal note) and `agent-sla` (a
+  warning or breach notice).
 - **Inbound** arrives when a **relay** (any forwarder; `relays/` has a
   Cloudflare Email Worker) POSTs the raw message to `{basePath}/inbound/`
   with `inboundWebhookSecret`. `src/inbound/` parses it and checks DKIM;
@@ -161,10 +182,10 @@ is on the deal; they are different ladders.
 
 A **job** is queued work in the `job` table, run by a handler keyed on its
 `kind`. `helpdesk.runJobs()` on the host's schedule, or
-`POST {basePath}/jobs` with `jobsSecret`, first wakes due snoozes, then
-sends due reminders, then SLA notices, then applies **retention** (resolved
-conversations are deleted `retentionDays` after resolution), then works
-through due jobs within a time budget.
+`POST {basePath}/jobs` with `jobsSecret`, first delivers due held replies,
+then wakes due snoozes, then sends due reminders, then SLA notices, then
+works through due jobs within a time budget, then applies **retention**
+(resolved conversations are deleted `retentionDays` after resolution).
 
 ## Widget and admin
 

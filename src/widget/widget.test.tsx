@@ -2679,6 +2679,437 @@ describe('home, messages and help', () => {
     });
   });
 
+  describe('a conversation the customer was added to or removed from', () => {
+    const id = '0d9c4a52-6f0e-4d57-9a55-0c2f6a1b7e11';
+    const TOKEN = 'helpdesk-visitor:/api/support';
+    const CODE = '482913';
+    const thread = {
+      conversation: { ...ownThread, id, own: false },
+      messages: [
+        {
+          id: 'm1',
+          author: 'contact',
+          name: 'Ada',
+          own: false,
+          body: 'The contract question',
+          createdAt: '2026-01-01T00:00:00.000Z',
+        },
+      ],
+      attachments: [],
+    };
+    const visitor = { ...session, identified: false, orgs: [], email: null };
+
+    /** A server that knows who may read the conversation: `readers` holds their visitor tokens. */
+    function server({
+      base = visitor as Record<string, unknown>,
+      readers = [] as string[],
+      invitation = 'signed',
+      refusal = 404,
+    } = {}) {
+      const calls: (Call & { token: string | null })[] = [];
+      const allowed = new Set(readers);
+      const state = { open: false, confirms: true };
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (input: string, init?: RequestInit) => {
+          const path = String(input).replace('/api/support/widget/', '');
+          const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+          const token = new Headers(init?.headers).get('x-helpdesk-visitor');
+          calls.push({ url: path, method: init?.method ?? 'GET', body, token });
+          const answer = (status: number, data: unknown = { error: 'No' }) =>
+            new Response(JSON.stringify(data), { status });
+          const reads = state.open || allowed.has(token ?? '');
+          if (path.startsWith('session')) {
+            return answer(200, {
+              ...base,
+              conversations: reads ? [thread.conversation] : [],
+            });
+          }
+          if (path === 'invitation/') {
+            return body.conversation === id && body.invitation === invitation
+              ? answer(200, { visitorToken: 'invited', inbox: 'sales' })
+              : answer(refusal);
+          }
+          if (path === 'code/confirm/') {
+            if (body.inbox !== 'sales' || body.code !== CODE)
+              return answer(400);
+            if (state.confirms && token) allowed.add(token);
+            return answer(200, { ok: true });
+          }
+          if (path.startsWith(`conversations/${id}/`)) {
+            return reads ? answer(200, thread) : answer(404);
+          }
+          return answer(200, {});
+        })
+      );
+      const to = (path: string) => calls.filter(c => c.url === path);
+      return { calls, to, allowed, state };
+    }
+    const visit = (address: string) => {
+      history.replaceState({ router: 7 }, '', address);
+      onTestFinished(() => {
+        history.replaceState(null, '', '/');
+        localStorage.clear();
+      });
+    };
+    const show = () =>
+      render(
+        <Widget
+          api="/api/support"
+          inbox="support"
+          locale="en"
+          errors={() => []}
+        />
+      );
+    const LINK = `/help?a=b%20c&helpdesk=${id}&helpdesk-invite=signed#top`;
+    const here = () => location.pathname + location.search + location.hash;
+    const enter = async (code: string) => {
+      fireEvent.change(await screen.findByLabelText('Six-digit code'), {
+        target: { value: code },
+      });
+      fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+    };
+
+    it('asks someone invited for a code only once they want one, then opens the conversation', async () => {
+      const { to, calls } = server();
+      visit(LINK);
+      show();
+      const heading = await screen.findByText(
+        'Our team added you to a conversation'
+      );
+      expect(document.activeElement).toBe(heading);
+      expect(calls.filter(c => c.method !== 'GET')).toEqual([]);
+      expect(localStorage.getItem(TOKEN)).toBeNull();
+
+      fireEvent.click(screen.getByRole('button', { name: 'Send a code' }));
+      const field = await screen.findByLabelText('Six-digit code');
+      expect(document.activeElement).toBe(field);
+      expect(
+        screen.queryByRole('button', { name: 'Change address' })
+      ).toBeNull();
+      expect(localStorage.getItem(TOKEN)).toBe('invited');
+      // A reload while they look for the mail must still find the invitation.
+      expect(here()).toBe(LINK);
+
+      await enter('000000');
+      expect(await screen.findByText(/That code is not right/)).toBeTruthy();
+      fireEvent.click(screen.getByRole('button', { name: 'Send again' }));
+      expect(await screen.findByText('A new code is on its way.')).toBeTruthy();
+      expect(to('code/')).toMatchObject([
+        { body: { inbox: 'sales' }, token: 'invited' },
+      ]);
+
+      await enter(CODE);
+      expect(await screen.findByText('The contract question')).toBeTruthy();
+      expect(document.activeElement).toBe(
+        screen.getByRole('textbox', { name: 'Write a reply…' })
+      );
+      // They did not ask this, so nobody thanks them for it.
+      expect(screen.queryByText(/^Thank you for/)).toBeNull();
+      expect(here()).toBe(`/help?a=b%20c&helpdesk=${id}#top`);
+      expect(history.state).toEqual({ router: 7 });
+      expect(to('invitation/')).toHaveLength(1);
+    });
+
+    it('opens it at once for a visitor who can read it, and keeps who they are', async () => {
+      const { to } = server({ readers: ['known'] });
+      localStorage.setItem(TOKEN, 'known');
+      visit(LINK);
+      show();
+      expect(await screen.findByText('The contract question')).toBeTruthy();
+      expect(here()).not.toContain('helpdesk-invite');
+      expect(localStorage.getItem(TOKEN)).toBe('known');
+      expect(to('invitation/')).toEqual([]);
+    });
+
+    it('keeps the visitor of this browser until they ask for the code', async () => {
+      server();
+      localStorage.setItem(TOKEN, 'someone');
+      visit(LINK);
+      show();
+      const send = await screen.findByRole('button', { name: 'Send a code' });
+      expect(localStorage.getItem(TOKEN)).toBe('someone');
+      fireEvent.click(send);
+      await screen.findByLabelText('Six-digit code');
+      expect(localStorage.getItem(TOKEN)).toBe('invited');
+    });
+
+    it('says a link no longer works, and offers to write instead', async () => {
+      server({ invitation: 'another' });
+      visit(LINK);
+      show();
+      fireEvent.click(
+        await screen.findByRole('button', { name: 'Send a code' })
+      );
+      const notice = await screen.findByText('This link no longer works.');
+      expect(document.activeElement?.contains(notice)).toBe(true);
+      expect(here()).toBe(`/help?a=b%20c&helpdesk=${id}#top`);
+      expect(localStorage.getItem(TOKEN)).toBeNull();
+      fireEvent.click(
+        screen.getByRole('button', { name: 'Send us a message' })
+      );
+      expect(
+        await screen.findByRole('textbox', { name: 'Message' })
+      ).toBeTruthy();
+    });
+
+    it('keeps the button when a code cannot be sent just now', async () => {
+      server({ invitation: 'another', refusal: 429 });
+      visit(LINK);
+      show();
+      const send = await screen.findByRole('button', { name: 'Send a code' });
+      fireEvent.click(send);
+      expect((await screen.findByRole('alert')).textContent).toMatch(
+        /No more codes can be sent/
+      );
+      expect(screen.getByRole('button', { name: 'Send a code' })).toBeTruthy();
+      expect(here()).toBe(LINK);
+    });
+
+    it('says so when they were removed again before they entered the code', async () => {
+      const { state } = server();
+      visit(LINK);
+      show();
+      fireEvent.click(
+        await screen.findByRole('button', { name: 'Send a code' })
+      );
+      state.confirms = false;
+      await enter(CODE);
+      expect(
+        await screen.findByText('This link no longer works.')
+      ).toBeTruthy();
+    });
+
+    it('offers no code to someone the host signed in', async () => {
+      server({ base: session });
+      visit(LINK);
+      show();
+      expect(
+        await screen.findByText(
+          'This conversation is not available to this account.'
+        )
+      ).toBeTruthy();
+      expect(screen.queryByRole('button', { name: 'Send a code' })).toBeNull();
+    });
+
+    it('closes a thread the customer was removed from, stops asking for it, and opens it again once they are back', async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      onTestFinished(() => void vi.useRealTimers());
+      const { to, state } = server({ base: session });
+      state.open = true;
+      visit(`/?helpdesk=${id}`);
+      show();
+      const editor = await screen.findByRole('textbox', {
+        name: 'Write a reply…',
+      });
+      editor.focus();
+      state.open = false;
+      await act(() => vi.advanceTimersByTimeAsync(5000));
+      const notice = screen.getByText(
+        'This conversation is no longer available.'
+      );
+      expect(document.activeElement?.contains(notice)).toBe(true);
+      expect(screen.queryByText('The contract question')).toBeNull();
+      expect(screen.queryByRole('button', { name: 'More options' })).toBeNull();
+
+      const asked = to(`conversations/${id}/`).length;
+      await act(() => vi.advanceTimersByTimeAsync(50_000));
+      expect(to(`conversations/${id}/`)).toHaveLength(asked);
+
+      state.open = true;
+      await act(() => vi.advanceTimersByTimeAsync(60_000));
+      expect(await screen.findByText('The contract question')).toBeTruthy();
+    });
+
+    it('closes the thread when the reply they send is refused because they were removed', async () => {
+      const { state } = server({ base: session });
+      state.open = true;
+      visit(`/?helpdesk=${id}`);
+      show();
+      const editor = await screen.findByRole('textbox', {
+        name: 'Write a reply…',
+      });
+      editor.innerHTML = 'One more thing';
+      fireEvent.input(editor);
+      state.open = false;
+      fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+      expect(
+        await screen.findByText('This conversation is no longer available.')
+      ).toBeTruthy();
+    });
+  });
+
+  describe('a conversation that a merge joined with somebody else’s', () => {
+    const id = '0d9c4a52-6f0e-4d57-9a55-0c2f6a1b7e11';
+    const target = '1d9c4a52-6f0e-4d57-9a55-0c2f6a1b7e12';
+    const EMAIL = 'eve@example.test';
+    const message = {
+      id: 'm1',
+      author: 'contact',
+      name: null,
+      own: true,
+      body: 'Both questions',
+      createdAt: '2026-01-01T00:00:00.000Z',
+    };
+
+    /** It opens once the address is confirmed: under its own id, or in the conversation it went into. */
+    function server({ verify = true, into = null as string | null } = {}) {
+      const calls: Call[] = [];
+      const state = { confirmed: false, open: false, into };
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (input: string, init?: RequestInit) => {
+          const path = String(input).replace('/api/support/widget/', '');
+          const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+          calls.push({ url: path, method: init?.method ?? 'GET', body });
+          const answer = (data: unknown, status = 200) =>
+            new Response(JSON.stringify(data), { status });
+          const reads = state.confirmed || state.open;
+          if (path.startsWith('session')) {
+            return answer({
+              ...session,
+              identified: false,
+              orgs: [],
+              email: EMAIL,
+              verify: verify
+                ? { confirmed: state.confirmed, pending: false }
+                : null,
+              conversations: [{ ...ownThread, id, locked: !reads }],
+            });
+          }
+          if (path === 'code/confirm/') {
+            state.confirmed = body.code === '482913';
+            return answer({}, state.confirmed ? 200 : 400);
+          }
+          if (path.startsWith(`conversations/${id}/`) && !reads) {
+            return answer({ error: 'Not found', code: 'locked' }, 404);
+          }
+          if (path.startsWith(`conversations/${id}/`)) {
+            return answer({
+              conversation: { ...ownThread, id, mergedInto: state.into },
+              messages: state.into
+                ? []
+                : [
+                    message,
+                    ...(state.confirmed
+                      ? [{ ...message, id: 'm2', own: false, body: 'Theirs' }]
+                      : []),
+                  ],
+              attachments: [],
+            });
+          }
+          if (path.startsWith(`conversations/${target}/`)) {
+            return answer({
+              conversation: { ...ownThread, id: target, own: false },
+              messages: [message],
+              attachments: [],
+            });
+          }
+          return answer({});
+        })
+      );
+      render(
+        <Widget
+          api="/api/support"
+          inbox="support"
+          locale="en"
+          errors={() => []}
+        />
+      );
+      fireEvent.click(screen.getByRole('button', { name: 'Open support' }));
+      return { calls, state };
+    }
+    const openIt = async () => {
+      fireEvent.click(await screen.findByRole('button', { name: 'Messages' }));
+      const entry = await screen.findByRole('button', {
+        name: /Export broken/,
+      });
+      fireEvent.click(entry);
+      return entry;
+    };
+    const enter = async () => {
+      fireEvent.click(
+        await screen.findByRole('button', { name: 'Send a code' })
+      );
+      fireEvent.change(await screen.findByLabelText('Six-digit code'), {
+        target: { value: '482913' },
+      });
+      fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+    };
+
+    it('says so in the list, and opens once the visitor confirmed the address', async () => {
+      const { calls } = server();
+      const entry = await openIt();
+      expect(entry.textContent).toContain('Joined with another conversation');
+      expect(
+        await screen.findByText('Confirm your address to read on')
+      ).toBeTruthy();
+      expect(screen.queryByRole('textbox')).toBeNull();
+      expect(calls.filter(c => c.method !== 'GET')).toEqual([]);
+      await enter();
+      expect(await screen.findByText('Both questions')).toBeTruthy();
+      expect(calls.find(c => c.url === 'code/')?.body).toEqual({
+        inbox: 'support',
+        email: EMAIL,
+      });
+    });
+
+    it('shows the rest at once when they confirm in a thread from before the merge', async () => {
+      const { state } = server();
+      state.open = true;
+      await openIt();
+      expect(await screen.findByText('Both questions')).toBeTruthy();
+      await enter();
+      expect(await screen.findByText('Theirs')).toBeTruthy();
+    });
+
+    it('leads to the conversation it went into', async () => {
+      server({ into: target });
+      await openIt();
+      await enter();
+      expect(await screen.findByText('Both questions')).toBeTruthy();
+      expect(
+        screen.getByRole('textbox', { name: 'Write a reply…' })
+      ).toBeTruthy();
+    });
+
+    it('takes a half-written reply along when it moves while it is open', async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      onTestFinished(() => void vi.useRealTimers());
+      const { state } = server();
+      state.open = true;
+      await openIt();
+      const editor = await screen.findByRole('textbox', {
+        name: 'Write a reply…',
+      });
+      editor.innerHTML = 'One more thing';
+      fireEvent.input(editor);
+      state.into = target;
+      await act(() => vi.advanceTimersByTimeAsync(5000));
+      expect(
+        (await screen.findByRole('textbox', { name: 'Write a reply…' }))
+          .textContent
+      ).toBe('One more thing');
+      expect(screen.getByText('Both questions')).toBeTruthy();
+      // The thread it came from is empty, so this is the other one.
+      expect(
+        screen.queryByRole('button', { name: 'Mark as resolved' })
+      ).toBeNull();
+    });
+
+    it('offers to write where no code can be sent', async () => {
+      server({ verify: false });
+      await openIt();
+      expect(
+        await screen.findByText('This conversation no longer opens here.')
+      ).toBeTruthy();
+      expect(screen.queryByRole('button', { name: 'Send a code' })).toBeNull();
+      expect(
+        screen.getByRole('button', { name: 'Send us a message' })
+      ).toBeTruthy();
+    });
+  });
+
   it('shows each file under its message, and the opening message’s uploads under it', async () => {
     mockApi({
       'widget/session': { ...session, conversations: [ownThread] },
@@ -2995,133 +3426,6 @@ describe('home, messages and help', () => {
 
     await waitFor(() => expect(threadLoads).toBe(before + 2));
     await waitFor(() => expect(sessionLoads).toBe(sessions + 1));
-  });
-
-  describe('a conversation that a merge joined with somebody else’s', () => {
-    const id = '0d9c4a52-6f0e-4d57-9a55-0c2f6a1b7e11';
-    const EMAIL = 'eve@example.test';
-    const message = {
-      id: 'm1',
-      author: 'contact',
-      name: null,
-      own: true,
-      body: 'Both questions',
-      createdAt: '2026-01-01T00:00:00.000Z',
-    };
-
-    /** It opens once the address is confirmed. */
-    function server({ verify = true } = {}) {
-      const calls: Call[] = [];
-      const state = { confirmed: false, open: false };
-      vi.stubGlobal(
-        'fetch',
-        vi.fn(async (input: string, init?: RequestInit) => {
-          const path = String(input).replace('/api/support/widget/', '');
-          const body = init?.body ? JSON.parse(String(init.body)) : undefined;
-          calls.push({ url: path, method: init?.method ?? 'GET', body });
-          const answer = (data: unknown, status = 200) =>
-            new Response(JSON.stringify(data), { status });
-          const reads = state.confirmed || state.open;
-          if (path.startsWith('session')) {
-            return answer({
-              ...session,
-              identified: false,
-              orgs: [],
-              email: EMAIL,
-              verify: verify
-                ? { confirmed: state.confirmed, pending: false }
-                : null,
-              conversations: [{ ...ownThread, id, locked: !reads }],
-            });
-          }
-          if (path === 'code/confirm/') {
-            state.confirmed = body.code === '482913';
-            return answer({}, state.confirmed ? 200 : 400);
-          }
-          if (path.startsWith(`conversations/${id}/`) && !reads) {
-            return answer({ error: 'Not found', code: 'locked' }, 404);
-          }
-          if (path.startsWith(`conversations/${id}/`)) {
-            return answer({
-              conversation: { ...ownThread, id },
-              messages: [
-                message,
-                ...(state.confirmed
-                  ? [{ ...message, id: 'm2', own: false, body: 'Theirs' }]
-                  : []),
-              ],
-              attachments: [],
-            });
-          }
-          return answer({});
-        })
-      );
-      render(
-        <Widget
-          api="/api/support"
-          inbox="support"
-          locale="en"
-          errors={() => []}
-        />
-      );
-      fireEvent.click(screen.getByRole('button', { name: 'Open support' }));
-      return { calls, state };
-    }
-    const openIt = async () => {
-      fireEvent.click(await screen.findByRole('button', { name: 'Messages' }));
-      const entry = await screen.findByRole('button', {
-        name: /Export broken/,
-      });
-      fireEvent.click(entry);
-      return entry;
-    };
-    const enter = async () => {
-      fireEvent.click(
-        await screen.findByRole('button', { name: 'Send a code' })
-      );
-      fireEvent.change(await screen.findByLabelText('Six-digit code'), {
-        target: { value: '482913' },
-      });
-      fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
-    };
-
-    it('says so in the list, and opens once the visitor confirmed the address', async () => {
-      const { calls } = server();
-      const entry = await openIt();
-      expect(entry.textContent).toContain('Joined with another conversation');
-      expect(
-        await screen.findByText('Confirm your address to read on')
-      ).toBeTruthy();
-      expect(screen.queryByRole('textbox')).toBeNull();
-      expect(calls.filter(c => c.method !== 'GET')).toEqual([]);
-      await enter();
-      expect(await screen.findByText('Both questions')).toBeTruthy();
-      expect(calls.find(c => c.url === 'code/')?.body).toEqual({
-        inbox: 'support',
-        email: EMAIL,
-      });
-    });
-
-    it('shows the rest at once when they confirm in a thread from before the merge', async () => {
-      const { state } = server();
-      state.open = true;
-      await openIt();
-      expect(await screen.findByText('Both questions')).toBeTruthy();
-      await enter();
-      expect(await screen.findByText('Theirs')).toBeTruthy();
-    });
-
-    it('offers to write where no code can be sent', async () => {
-      server({ verify: false });
-      await openIt();
-      expect(
-        await screen.findByText('This conversation no longer opens here.')
-      ).toBeTruthy();
-      expect(screen.queryByRole('button', { name: 'Send a code' })).toBeNull();
-      expect(
-        screen.getByRole('button', { name: 'Send us a message' })
-      ).toBeTruthy();
-    });
   });
 });
 

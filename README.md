@@ -69,14 +69,15 @@ database, its deploy and its design tokens.
 - **Shared inbox.** Several inboxes (say, support and sales), priorities,
   human-readable references like `ACME-1042`, internal notes, canned replies,
   keyboard navigation, saved views of the inbox filters for one agent or the
-  whole team, reminder emails when a customer has waited too long, and
-  conversations the team opens itself.
+  whole team, reminder emails when a customer has waited too long,
+  conversations the team opens itself, and people added to or removed from
+  a conversation.
 - **Service levels.** Tiers and an SLA policy per tier and priority in your
   config, with response and resolution targets in business hours or round
-  the clock, a clock that pauses while the customer has the ball, warnings
-  and breaches to the assignee and the supervisors, and attainment on the
-  Statistics page. Roles for agents, supervisors and read-only seats, and
-  an audit log of every change.
+  the clock, a clock that pauses while the customer has the ball, a minimum
+  response time per policy, warnings and breaches to the assignee and the
+  supervisors, and attainment on the Statistics page. Roles for agents,
+  supervisors and read-only seats, and an audit log of every change.
 - **Lightweight CRM.** Contacts and companies taken from your app's identity,
   lead stages, deals with stages and values, logged activities, tags and
   custom fields.

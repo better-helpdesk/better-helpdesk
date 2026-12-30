@@ -106,6 +106,13 @@ const en = {
   'thread.confirmEmail':
     "You'll be notified at {email} and here, under {reference}.",
   'thread.confirmHere': "You'll be notified here, under {reference}.",
+  'invite.title': 'Our team added you to a conversation',
+  'invite.text':
+    'To read it, confirm your address first. We send a code to the address the email came to.',
+  'invite.sent':
+    'We sent a code to the address the email came to. Enter it to read the conversation.',
+  'invite.invalid': 'This link no longer works.',
+  'invite.invalidHint': 'Write to us and we will help you.',
   'verify.where': 'Where can we reach you?',
   'verify.whereHint': 'We email you a code to confirm the address.',
   'verify.cancel': 'Cancel',
@@ -199,7 +206,9 @@ const en = {
   'locked.closed': 'This conversation no longer opens here.',
   'locked.closedHint':
     'Our team joined it with another one, and we do not know for sure that it is yours. Write to us and we will help you.',
+  'thread.gone': 'This conversation is no longer available.',
   'thread.seen': 'Seen',
+  'thread.participant': 'Participant',
   'thread.support': 'Support',
   'thread.shared': 'Shared with your organization',
   'thread.empty': 'No conversations yet.',
@@ -508,6 +517,13 @@ const de: Record<MessageKey, string> = {
     'Sie werden per E-Mail an {email} und hier benachrichtigt (Referenz {reference}).',
   'thread.confirmHere':
     'Sie werden hier benachrichtigt (Referenz {reference}).',
+  'invite.title': 'Unser Team hat Sie zu einer Unterhaltung hinzugefügt',
+  'invite.text':
+    'Um die Unterhaltung zu lesen, bestätigen Sie bitte zuerst Ihre Adresse. Wir senden einen Code an die Adresse, an die die E-Mail ging.',
+  'invite.sent':
+    'Wir haben einen Code an die Adresse gesendet, an die die E-Mail ging. Geben Sie ihn ein, um die Unterhaltung zu lesen.',
+  'invite.invalid': 'Dieser Link funktioniert nicht mehr.',
+  'invite.invalidHint': 'Schreiben Sie uns, wir helfen Ihnen weiter.',
   'verify.where': 'Wie erreichen wir Sie?',
   'verify.whereHint':
     'Wir senden Ihnen per E-Mail einen Code, um die Adresse zu bestätigen.',
@@ -608,7 +624,9 @@ const de: Record<MessageKey, string> = {
   'locked.closed': 'Diese Unterhaltung lässt sich hier nicht mehr öffnen.',
   'locked.closedHint':
     'Unser Team hat sie mit einer anderen zusammengeführt, und wir wissen nicht sicher, ob sie Ihnen gehört. Schreiben Sie uns, wir helfen Ihnen weiter.',
+  'thread.gone': 'Diese Unterhaltung ist nicht mehr verfügbar.',
   'thread.seen': 'Gesehen',
+  'thread.participant': 'Beteiligte Person',
   'thread.support': 'Support',
   'thread.shared': 'Mit Ihrer Organisation geteilt',
   'thread.empty': 'Noch keine Unterhaltungen.',
@@ -912,6 +930,13 @@ const fr: Record<MessageKey, string> = {
   'thread.confirmEmail':
     'Vous recevrez une notification à {email} et ici, sous {reference}.',
   'thread.confirmHere': 'Vous recevrez une notification ici, sous {reference}.',
+  'invite.title': 'Notre équipe vous invite à rejoindre une conversation',
+  'invite.text':
+    'Pour la lire, confirmez d’abord votre adresse. Nous envoyons un code à l’adresse qui a reçu l’e-mail.',
+  'invite.sent':
+    'Nous avons envoyé un code à l’adresse qui a reçu l’e-mail. Saisissez-le pour lire la conversation.',
+  'invite.invalid': 'Ce lien ne fonctionne plus.',
+  'invite.invalidHint': 'Écrivez-nous, nous vous aiderons.',
   'verify.where': 'Où pouvons-nous vous joindre?',
   'verify.whereHint':
     'Nous vous envoyons un code par e-mail pour confirmer l’adresse.',
@@ -1009,7 +1034,9 @@ const fr: Record<MessageKey, string> = {
   'locked.closed': 'Cette conversation ne s’ouvre plus ici.',
   'locked.closedHint':
     'Notre équipe l’a réunie avec une autre, et nous ne savons pas avec certitude si elle vous appartient. Écrivez-nous, nous vous aiderons.',
+  'thread.gone': 'Cette conversation n’est plus disponible.',
   'thread.seen': 'Vu',
+  'thread.participant': 'Participant',
   'thread.support': 'Support',
   'thread.shared': 'Partagé avec votre organisation',
   'thread.empty': 'Pas encore de conversation.',
@@ -1312,6 +1339,13 @@ const it: Record<MessageKey, string> = {
     'Riceverà una notifica a {email} e qui, con il riferimento {reference}.',
   'thread.confirmHere':
     'Riceverà una notifica qui, con il riferimento {reference}.',
+  'invite.title': 'Il nostro team La invita a partecipare a una conversazione',
+  'invite.text':
+    'Per leggerla, confermi prima il Suo indirizzo. Inviamo un codice all’indirizzo che ha ricevuto l’e-mail.',
+  'invite.sent':
+    'Abbiamo inviato un codice all’indirizzo che ha ricevuto l’e-mail. Lo inserisca per leggere la conversazione.',
+  'invite.invalid': 'Questo link non funziona più.',
+  'invite.invalidHint': 'Ci scriva e La aiuteremo.',
   'verify.where': 'Dove possiamo contattarLa?',
   'verify.whereHint':
     'Le inviamo un codice via e-mail per confermare l’indirizzo.',
@@ -1408,7 +1442,9 @@ const it: Record<MessageKey, string> = {
   'locked.closed': 'Questa conversazione non si apre più qui.',
   'locked.closedHint':
     'Il nostro team l’ha unita a un’altra e non sappiamo con certezza se è Sua. Ci scriva e La aiuteremo.',
+  'thread.gone': 'Questa conversazione non è più disponibile.',
   'thread.seen': 'Visto',
+  'thread.participant': 'Partecipante',
   'thread.support': 'Supporto',
   'thread.shared': 'Condivisa con la Sua organizzazione',
   'thread.empty': 'Ancora nessuna conversazione.',

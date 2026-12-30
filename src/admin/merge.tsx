@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 
 import type { ApiError } from '../ui/api';
 import { useAdmin } from './context';
+import { called, type Person } from './people';
 import {
   type ConversationOption,
   ConversationPicker,
@@ -11,16 +12,13 @@ import { Dialog, useConfirm } from './ui';
 
 /** Why the server refused, by its code. */
 const REFUSED: Record<string, string> = {
+  held: 'admin.mergeScheduled',
+  removed: 'admin.mergeRemoved',
   changed: 'admin.mergeChanged',
   direction: 'admin.mergeDirection',
 };
 
-type Customer = {
-  id: string;
-  name: string | null;
-  email: string | null;
-  unconfirmed: boolean;
-};
+const customerOf = (people: Person[]) => people.find(p => p.main);
 
 export function MergeDialog({
   open,
@@ -28,7 +26,7 @@ export function MergeDialog({
   onMerged,
   conversationId,
   reference: from,
-  contact,
+  people,
   duplicates,
 }: {
   open: boolean;
@@ -36,7 +34,7 @@ export function MergeDialog({
   onMerged: () => Promise<void>;
   conversationId: string;
   reference: string;
-  contact: Customer | null;
+  people: Person[];
   duplicates: { conversationId: string; reference: string }[];
 }) {
   const { api, t } = useAdmin();
@@ -73,12 +71,12 @@ export function MergeDialog({
     };
   }, [open, references, api, conversationId]);
 
-  const named = (c: Customer | null) => {
+  const named = (p: Person | undefined) => {
     const known = [
-      c?.name && c.email,
-      c?.unconfirmed && t('admin.unverified'),
+      p?.name && p.email,
+      p?.unconfirmed && t('admin.unverified'),
     ].filter(Boolean);
-    const name = c?.name ?? c?.email ?? '?';
+    const name = called(p ?? { name: null });
     return known.length > 0 ? `${name} (${known.join(' · ')})` : name;
   };
   const pick = async (target: ConversationOption) => {
@@ -87,26 +85,24 @@ export function MergeDialog({
     setFailed(null);
     try {
       // The address decides who reads both, so the agent sees the one of now.
-      const other = await api<{ contact: Customer | null }>(
+      const other = await api<{ people: Person[] }>(
         `agent/conversations/${target.id}`
       );
+      const [mine, theirs] = [customerOf(people), customerOf(other.people)];
       const message =
-        contact?.id === other.contact?.id
+        mine?.id === theirs?.id
           ? t('admin.confirmMergeConversation', { reference })
           : t('admin.confirmMergeOtherContact', {
               reference,
               from,
-              mine: named(contact),
-              theirs: named(other.contact),
+              mine: named(mine),
+              theirs: named(theirs),
             });
       if (!(await confirm.ask(message, t('admin.mergeAction')))) return;
       await api(`agent/conversations/${conversationId}/merge`, {
         body: {
           targetId: target.id,
-          seen: {
-            source: contact?.email ?? null,
-            target: other.contact?.email ?? null,
-          },
+          seen: { source: mine?.email ?? null, target: theirs?.email ?? null },
         },
       });
     } catch (e) {

@@ -138,6 +138,8 @@ const en = {
   'admin.bulkTooMany': 'Select at most {count} conversations.',
   'admin.bulkUnsent':
     'Your text could not be sent to {references}. Only these are still selected, so you can send it again.',
+  'admin.bulkUnchanged':
+    'Sent to all, but the status of {references} could not be changed.',
   'admin.bulkDone': 'Selected conversations changed.',
   'admin.team': 'Team',
   'admin.orLinkExisting': 'Or link an existing company',
@@ -328,7 +330,7 @@ const en = {
   'admin.capturedContext': 'Captured context',
   'admin.attachments': 'Attachments',
   'admin.participants': 'Participants',
-  'admin.addParticipant': 'Add contact',
+  'admin.addParticipant': 'Add by name or email',
   'admin.suggestion': 'AI suggestion',
   'admin.accept': 'Apply',
   'admin.dismiss': 'Dismiss',
@@ -487,6 +489,79 @@ const en = {
   'event.target.response': 'response',
   'event.target.resolution': 'resolution',
   'event.target.reply': 'next reply',
+  'admin.scheduled': 'Scheduled',
+  'admin.scheduledFor': 'Scheduled for {date}',
+  'admin.sendNow': 'Send now',
+  'admin.sendCountNow': 'Send {count} now',
+  'admin.scheduledDeleteConfirm':
+    'Delete this scheduled reply? The customer will not receive it. This cannot be undone.',
+  'admin.scheduledDeleted': 'Scheduled reply deleted',
+  'admin.scheduledSaveBefore':
+    'Save before {date}. After that, the current version is sent.',
+  'admin.scheduledEditLate':
+    'This reply was sent or deleted before you saved. Your changed text is in the reply box.',
+  'admin.scheduledCrossed':
+    'The customer wrote again after this reply was written.',
+  'admin.scheduledSent': 'Scheduled reply sent',
+  'admin.scheduledGone': 'This reply has already been sent or deleted.',
+  'admin.holdHint':
+    'Will be scheduled for {date} because of the minimum response time.',
+  'admin.holdHintNext':
+    'Will be scheduled for {date}, right after the reply above.',
+  'admin.sendLater': 'Send later',
+  'admin.sendLaterResolve': 'Send later and resolve',
+  'admin.scheduledToast': 'Reply scheduled for {date}',
+  'admin.scheduledResolveToast':
+    'Reply scheduled for {date}. The conversation is resolved then.',
+  'admin.resolveScheduled': 'Will be resolved when the scheduled reply is sent',
+  'admin.statusScheduled': 'Applies when the scheduled reply is sent.',
+  'admin.bulkHeld':
+    'Scheduled because of the minimum response time: {held} of {count}.',
+  'admin.bulkSent': 'Replies sent: {sent}. Scheduled: {held}.',
+  'admin.emptyScheduled':
+    'No scheduled replies. A reply written before the minimum response time is over waits here.',
+  'admin.mergeScheduled':
+    'One of these conversations has a scheduled reply. Send or delete it first, then merge.',
+  'admin.mergeRemoved':
+    'Someone who can read one of these conversations was removed from the other. Add them back or remove them from both, then merge.',
+  'admin.othersOne': 'and 1 other',
+  'admin.others': 'and {count} others',
+  'admin.mainContact': 'Main contact',
+  'admin.removed': 'Removed',
+  'admin.removePerson': 'Remove',
+  'admin.removePersonLabel': 'Remove {name} from this conversation',
+  'admin.addBack': 'Add back',
+  'admin.addBackLabel': 'Add back {name} to this conversation',
+  'admin.personRemoved': '{name} can no longer read this conversation',
+  'admin.removeLast':
+    '{name} is the last person who can read this conversation. After this, nobody sees your replies.',
+  'admin.noReaders': 'Nobody can read replies here. Add a person first.',
+  'admin.sharedWith': 'Shared with {company}: everyone there can read this.',
+  'admin.mailedOne': 'Only {name} gets replies by email.',
+  'admin.mailedSome': '{names} get replies by email.',
+  'admin.mailedNone': 'Nobody here gets replies by email.',
+  'admin.mailedAll': 'Everyone above gets replies by email.',
+  'admin.addKeptOut':
+    'Someone with this address was removed. Add them back first.',
+  'admin.addAddress': 'Add {email}',
+  'admin.addPerson': 'Add person',
+  'admin.addConfirm':
+    '{person} will be able to read all messages in this conversation, but not the internal notes.',
+  'admin.addConfirmMail':
+    '{person} will be able to read all messages in this conversation, but not the internal notes. An email tells them about it.',
+  'event.replySentNow': '{name} sent the scheduled reply early',
+  'event.replyEdited': '{name} edited the scheduled reply',
+  'event.replyDeleted': '{name} deleted a scheduled reply',
+  'event.participantRemoved': '{name} removed {contact}',
+  'event.email.customer-added': 'Invitation emailed to {to}',
+  'audit.POST conversations/:id/messages/:messageId/send':
+    'Sent a scheduled reply early',
+  'audit.PATCH conversations/:id/messages/:messageId':
+    'Edited a scheduled reply',
+  'audit.DELETE conversations/:id/messages/:messageId':
+    'Deleted a scheduled reply',
+  'audit.DELETE conversations/:id/participants/:contactId':
+    'Removed a person from a conversation',
   'event.email.agent-sla': 'Service-level notice emailed to {to}',
 } as const;
 
@@ -631,6 +706,8 @@ const de: Record<AdminKey, string> = {
   'admin.bulkTooMany': 'Wählen Sie höchstens {count} Unterhaltungen aus.',
   'admin.bulkUnsent':
     'Ihr Text konnte nicht an {references} gesendet werden. Nur diese sind noch ausgewählt, damit Sie ihn erneut senden können.',
+  'admin.bulkUnchanged':
+    'An alle gesendet, aber der Status von {references} konnte nicht geändert werden.',
   'admin.bulkDone': 'Ausgewählte Unterhaltungen geändert.',
   'admin.team': 'Team',
   'admin.orLinkExisting': 'Oder bestehende Firma verknüpfen',
@@ -829,7 +906,7 @@ const de: Record<AdminKey, string> = {
   'admin.capturedContext': 'Erfasster Kontext',
   'admin.attachments': 'Anhänge',
   'admin.participants': 'Beteiligte',
-  'admin.addParticipant': 'Kontakt hinzufügen',
+  'admin.addParticipant': 'Per Name oder E-Mail hinzufügen',
   'admin.suggestion': 'KI-Vorschlag',
   'admin.accept': 'Übernehmen',
   'admin.dismiss': 'Verwerfen',
@@ -994,6 +1071,80 @@ const de: Record<AdminKey, string> = {
   'event.target.response': 'Antwort',
   'event.target.resolution': 'Lösung',
   'event.target.reply': 'nächste Antwort',
+  'admin.scheduled': 'Geplant',
+  'admin.scheduledFor': 'Geplant für {date}',
+  'admin.sendNow': 'Jetzt senden',
+  'admin.sendCountNow': '{count} jetzt senden',
+  'admin.scheduledDeleteConfirm':
+    'Diese geplante Antwort löschen? Die Kundin oder der Kunde erhält sie nicht. Das lässt sich nicht rückgängig machen.',
+  'admin.scheduledDeleted': 'Geplante Antwort gelöscht',
+  'admin.scheduledSaveBefore':
+    'Speichern Sie vor {date}. Danach wird die bisherige Fassung gesendet.',
+  'admin.scheduledEditLate':
+    'Diese Antwort wurde gesendet oder gelöscht, bevor Sie gespeichert haben. Ihr geänderter Text steht im Antwortfeld.',
+  'admin.scheduledCrossed':
+    'Die Kundschaft hat nach dieser Antwort nochmals geschrieben.',
+  'admin.scheduledSent': 'Geplante Antwort gesendet',
+  'admin.scheduledGone': 'Diese Antwort wurde bereits gesendet oder gelöscht.',
+  'admin.holdHint': 'Wird wegen der Mindestantwortzeit für {date} geplant.',
+  'admin.holdHintNext':
+    'Wird für {date} geplant, direkt nach der Antwort oben.',
+  'admin.sendLater': 'Später senden',
+  'admin.sendLaterResolve': 'Später senden und lösen',
+  'admin.scheduledToast': 'Antwort für {date} geplant',
+  'admin.scheduledResolveToast':
+    'Antwort für {date} geplant. Die Unterhaltung wird dann gelöst.',
+  'admin.resolveScheduled':
+    'Wird gelöst, sobald die geplante Antwort gesendet ist',
+  'admin.statusScheduled': 'Gilt, sobald die geplante Antwort gesendet ist.',
+  'admin.bulkHeld': 'Wegen der Mindestantwortzeit geplant: {held} von {count}.',
+  'admin.bulkSent': 'Gesendete Antworten: {sent}. Geplant: {held}.',
+  'admin.emptyScheduled':
+    'Keine geplanten Antworten. Eine Antwort, die vor Ablauf der Mindestantwortzeit geschrieben wird, wartet hier.',
+  'admin.mergeScheduled':
+    'Eine dieser Unterhaltungen hat eine geplante Antwort. Senden oder löschen Sie diese zuerst, dann können Sie zusammenführen.',
+  'admin.mergeRemoved':
+    'Jemand kann die eine dieser Unterhaltungen lesen und wurde aus der anderen entfernt. Fügen Sie die Person wieder hinzu oder entfernen Sie sie aus beiden, dann können Sie zusammenführen.',
+  'admin.othersOne': 'und 1 weitere Person',
+  'admin.others': 'und {count} weitere Personen',
+  'admin.mainContact': 'Hauptkontakt',
+  'admin.removed': 'Entfernt',
+  'admin.removePerson': 'Entfernen',
+  'admin.removePersonLabel': '{name} aus dieser Unterhaltung entfernen',
+  'admin.addBack': 'Wieder hinzufügen',
+  'admin.addBackLabel': 'Wieder hinzufügen: {name}',
+  'admin.personRemoved': '{name} kann diese Unterhaltung nicht mehr lesen',
+  'admin.removeLast':
+    '{name} ist die letzte Person, die diese Unterhaltung lesen kann. Danach sieht niemand mehr Ihre Antworten.',
+  'admin.noReaders':
+    'Niemand kann hier Antworten lesen. Fügen Sie zuerst eine Person hinzu.',
+  'admin.sharedWith': 'Geteilt mit {company}: Alle dort können mitlesen.',
+  'admin.mailedOne': 'Nur {name} erhält Antworten per E-Mail.',
+  'admin.mailedSome': '{names} erhalten Antworten per E-Mail.',
+  'admin.mailedNone': 'Niemand hier erhält Antworten per E-Mail.',
+  'admin.mailedAll':
+    'Alle oben aufgeführten Personen erhalten Antworten per E-Mail.',
+  'admin.addKeptOut':
+    'Eine Person mit dieser Adresse wurde entfernt. Fügen Sie diese zuerst wieder hinzu.',
+  'admin.addAddress': '{email} hinzufügen',
+  'admin.addPerson': 'Person hinzufügen',
+  'admin.addConfirm':
+    '{person} kann danach alle Nachrichten dieser Unterhaltung lesen, aber nicht die internen Notizen.',
+  'admin.addConfirmMail':
+    '{person} kann danach alle Nachrichten dieser Unterhaltung lesen, aber nicht die internen Notizen. Eine E-Mail informiert darüber.',
+  'event.replySentNow': '{name} hat die geplante Antwort vorzeitig gesendet',
+  'event.replyEdited': '{name} hat die geplante Antwort bearbeitet',
+  'event.replyDeleted': '{name} hat eine geplante Antwort gelöscht',
+  'event.participantRemoved': '{name} hat {contact} entfernt',
+  'event.email.customer-added': 'Einladung per E-Mail an {to} gesendet',
+  'audit.POST conversations/:id/messages/:messageId/send':
+    'Hat eine geplante Antwort vorzeitig gesendet',
+  'audit.PATCH conversations/:id/messages/:messageId':
+    'Hat eine geplante Antwort bearbeitet',
+  'audit.DELETE conversations/:id/messages/:messageId':
+    'Hat eine geplante Antwort gelöscht',
+  'audit.DELETE conversations/:id/participants/:contactId':
+    'Hat eine Person aus einer Unterhaltung entfernt',
   'event.email.agent-sla': 'Service-Level-Hinweis per E-Mail an {to}',
 };
 
@@ -1135,6 +1286,8 @@ const fr: Record<AdminKey, string> = {
   'admin.bulkTooMany': 'Sélectionnez au plus {count} conversations.',
   'admin.bulkUnsent':
     'Votre texte n’a pas pu être envoyé à {references}. Seules ces conversations restent sélectionnées, afin que vous puissiez le renvoyer.',
+  'admin.bulkUnchanged':
+    'Envoyé à tous, mais le statut de {references} n’a pas pu être modifié.',
   'admin.bulkDone': 'Conversations sélectionnées modifiées.',
   'admin.team': 'Équipe',
   'admin.orLinkExisting': 'Ou lier une entreprise existante',
@@ -1326,7 +1479,7 @@ const fr: Record<AdminKey, string> = {
   'admin.capturedContext': 'Contexte capturé',
   'admin.attachments': 'Pièces jointes',
   'admin.participants': 'Participants',
-  'admin.addParticipant': 'Ajouter un contact',
+  'admin.addParticipant': 'Ajouter par nom ou e-mail',
   'admin.suggestion': 'Suggestion de l’IA',
   'admin.accept': 'Appliquer',
   'admin.dismiss': 'Ignorer',
@@ -1490,6 +1643,82 @@ const fr: Record<AdminKey, string> = {
   'event.target.response': 'réponse',
   'event.target.resolution': 'résolution',
   'event.target.reply': 'prochaine réponse',
+  'admin.scheduled': 'Programmées',
+  'admin.scheduledFor': 'Programmée pour {date}',
+  'admin.sendNow': 'Envoyer maintenant',
+  'admin.sendCountNow': 'En envoyer {count} maintenant',
+  'admin.scheduledDeleteConfirm':
+    'Supprimer cette réponse programmée ? Le client ne la recevra pas. Cette action est irréversible.',
+  'admin.scheduledDeleted': 'Réponse programmée supprimée',
+  'admin.scheduledSaveBefore':
+    'Enregistrez avant {date}. Ensuite, la version actuelle sera envoyée.',
+  'admin.scheduledEditLate':
+    'Cette réponse a été envoyée ou supprimée avant que vous n’enregistriez. Votre texte modifié est dans le champ de réponse.',
+  'admin.scheduledCrossed':
+    'Le client a écrit à nouveau après la rédaction de cette réponse.',
+  'admin.scheduledSent': 'Réponse programmée envoyée',
+  'admin.scheduledGone': 'Cette réponse a déjà été envoyée ou supprimée.',
+  'admin.holdHint':
+    'Sera programmée pour {date} en raison du délai de réponse minimal.',
+  'admin.holdHintNext':
+    'Sera programmée pour {date}, juste après la réponse ci-dessus.',
+  'admin.sendLater': 'Envoyer plus tard',
+  'admin.sendLaterResolve': 'Envoyer plus tard et résoudre',
+  'admin.scheduledToast': 'Réponse programmée pour {date}',
+  'admin.scheduledResolveToast':
+    'Réponse programmée pour {date}. La conversation sera résolue à ce moment-là.',
+  'admin.resolveScheduled': 'Sera résolue à l’envoi de la réponse programmée',
+  'admin.statusScheduled': 'S’applique à l’envoi de la réponse programmée.',
+  'admin.bulkHeld':
+    'Programmées en raison du délai de réponse minimal : {held} sur {count}.',
+  'admin.bulkSent': 'Réponses envoyées : {sent}. Programmées : {held}.',
+  'admin.emptyScheduled':
+    'Aucune réponse programmée. Une réponse rédigée avant la fin du délai minimal attend ici.',
+  'admin.mergeScheduled':
+    'L’une de ces conversations a une réponse programmée. Envoyez-la ou supprimez-la, puis fusionnez.',
+  'admin.mergeRemoved':
+    'Une personne qui peut lire l’une de ces conversations a été retirée de l’autre. Rajoutez-la ou retirez-la des deux, puis fusionnez.',
+  'admin.othersOne': 'et 1 autre personne',
+  'admin.others': 'et {count} autres personnes',
+  'admin.mainContact': 'Contact principal',
+  'admin.removed': 'Accès retiré',
+  'admin.removePerson': 'Retirer',
+  'admin.removePersonLabel': 'Retirer {name} de cette conversation',
+  'admin.addBack': 'Rajouter',
+  'admin.addBackLabel': 'Rajouter {name} à cette conversation',
+  'admin.personRemoved': '{name} ne peut plus lire cette conversation',
+  'admin.removeLast':
+    '{name} est la dernière personne à pouvoir lire cette conversation. Ensuite, personne ne verra vos réponses.',
+  'admin.noReaders':
+    'Personne ne peut lire de réponse ici. Ajoutez d’abord une personne.',
+  'admin.sharedWith': 'Partagée avec {company} : tout le monde y a accès.',
+  'admin.mailedOne':
+    'Seule la personne suivante reçoit les réponses par e-mail : {name}.',
+  'admin.mailedSome': '{names} reçoivent les réponses par e-mail.',
+  'admin.mailedNone': 'Personne ici ne reçoit les réponses par e-mail.',
+  'admin.mailedAll':
+    'Toutes les personnes ci-dessus reçoivent les réponses par e-mail.',
+  'admin.addKeptOut':
+    'Une personne avec cette adresse a été retirée. Ajoutez-la de nouveau d’abord.',
+  'admin.addAddress': 'Ajouter {email}',
+  'admin.addPerson': 'Ajouter la personne',
+  'admin.addConfirm':
+    '{person} pourra lire tous les messages de cette conversation, mais pas les notes internes.',
+  'admin.addConfirmMail':
+    '{person} pourra lire tous les messages de cette conversation, mais pas les notes internes. Un e-mail l’en informera.',
+  'event.replySentNow': '{name} a envoyé la réponse programmée en avance',
+  'event.replyEdited': '{name} a modifié la réponse programmée',
+  'event.replyDeleted': '{name} a supprimé une réponse programmée',
+  'event.participantRemoved': '{name} a retiré {contact}',
+  'event.email.customer-added': 'Invitation envoyée par e-mail à {to}',
+  'audit.POST conversations/:id/messages/:messageId/send':
+    'A envoyé une réponse programmée en avance',
+  'audit.PATCH conversations/:id/messages/:messageId':
+    'A modifié une réponse programmée',
+  'audit.DELETE conversations/:id/messages/:messageId':
+    'A supprimé une réponse programmée',
+  'audit.DELETE conversations/:id/participants/:contactId':
+    'A retiré une personne d’une conversation',
   'event.email.agent-sla': 'Avis de niveau de service envoyé par e-mail à {to}',
 };
 
@@ -1631,6 +1860,8 @@ const it: Record<AdminKey, string> = {
   'admin.bulkTooMany': 'Selezioni al massimo {count} conversazioni.',
   'admin.bulkUnsent':
     'Non è stato possibile inviare il Suo testo a {references}. Solo queste conversazioni restano selezionate, così può inviarlo di nuovo.',
+  'admin.bulkUnchanged':
+    'Inviato a tutti, ma non è stato possibile modificare lo stato di {references}.',
   'admin.bulkDone': 'Conversazioni selezionate modificate.',
   'admin.team': 'Team',
   'admin.orLinkExisting': 'Oppure colleghi un’azienda esistente',
@@ -1827,7 +2058,7 @@ const it: Record<AdminKey, string> = {
   'admin.capturedContext': 'Contesto acquisito',
   'admin.attachments': 'Allegati',
   'admin.participants': 'Partecipanti',
-  'admin.addParticipant': 'Aggiungi un contatto',
+  'admin.addParticipant': 'Aggiungi per nome o e-mail',
   'admin.suggestion': 'Suggerimento dell’IA',
   'admin.accept': 'Applica',
   'admin.dismiss': 'Ignora',
@@ -1990,6 +2221,81 @@ const it: Record<AdminKey, string> = {
   'event.target.response': 'risposta',
   'event.target.resolution': 'risoluzione',
   'event.target.reply': 'prossima risposta',
+  'admin.scheduled': 'Programmate',
+  'admin.scheduledFor': 'Programmata: {date}',
+  'admin.sendNow': 'Invia ora',
+  'admin.sendCountNow': 'Inviane {count} ora',
+  'admin.scheduledDeleteConfirm':
+    'Eliminare questa risposta programmata? Il cliente non la riceverà. L’operazione non può essere annullata.',
+  'admin.scheduledDeleted': 'Risposta programmata eliminata',
+  'admin.scheduledSaveBefore':
+    'Termine per salvare: {date}. Dopo, viene inviata la versione attuale.',
+  'admin.scheduledEditLate':
+    'Questa risposta è stata inviata o eliminata prima che Lei salvasse. Il testo modificato è nel campo di risposta.',
+  'admin.scheduledCrossed':
+    'Il cliente ha scritto di nuovo dopo la stesura di questa risposta.',
+  'admin.scheduledSent': 'Risposta programmata inviata',
+  'admin.scheduledGone': 'Questa risposta è già stata inviata o eliminata.',
+  'admin.holdHint':
+    'Invio programmato: {date}, a causa del tempo minimo di risposta.',
+  'admin.holdHintNext':
+    'Invio programmato: {date}, subito dopo la risposta qui sopra.',
+  'admin.sendLater': 'Invia più tardi',
+  'admin.sendLaterResolve': 'Invia più tardi e risolvi',
+  'admin.scheduledToast': 'Risposta programmata: {date}',
+  'admin.scheduledResolveToast':
+    'Risposta programmata: {date}. La conversazione sarà risolta in quel momento.',
+  'admin.resolveScheduled': 'Sarà risolta all’invio della risposta programmata',
+  'admin.statusScheduled': 'Vale dall’invio della risposta programmata.',
+  'admin.bulkHeld':
+    'Programmate a causa del tempo minimo di risposta: {held} su {count}.',
+  'admin.bulkSent': 'Risposte inviate: {sent}. Programmate: {held}.',
+  'admin.emptyScheduled':
+    'Nessuna risposta programmata. Una risposta scritta prima della fine del tempo minimo attende qui.',
+  'admin.mergeScheduled':
+    'Una di queste conversazioni ha una risposta programmata. La invii o la elimini, poi unisca.',
+  'admin.mergeRemoved':
+    'Una persona che può leggere una di queste conversazioni è stata rimossa dall’altra. La aggiunga di nuovo o la rimuova da entrambe, poi unisca.',
+  'admin.othersOne': 'e 1 altra persona',
+  'admin.others': 'e altre {count} persone',
+  'admin.mainContact': 'Contatto principale',
+  'admin.removed': 'Accesso rimosso',
+  'admin.removePerson': 'Rimuovi',
+  'admin.removePersonLabel': 'Rimuovi {name} da questa conversazione',
+  'admin.addBack': 'Aggiungi di nuovo',
+  'admin.addBackLabel': 'Aggiungi di nuovo {name} a questa conversazione',
+  'admin.personRemoved': '{name} non può più leggere questa conversazione',
+  'admin.removeLast':
+    '{name} è l’ultima persona che può leggere questa conversazione. Dopo, nessuno vedrà le Sue risposte.',
+  'admin.noReaders':
+    'Nessuno può leggere le risposte qui. Aggiunga prima una persona.',
+  'admin.sharedWith': 'Condivisa con {company}: lì tutti possono leggerla.',
+  'admin.mailedOne': 'Solo {name} riceve le risposte via e-mail.',
+  'admin.mailedSome': '{names} ricevono le risposte via e-mail.',
+  'admin.mailedNone': 'Nessuno qui riceve le risposte via e-mail.',
+  'admin.mailedAll':
+    'Tutte le persone qui sopra ricevono le risposte via e-mail.',
+  'admin.addKeptOut':
+    'Una persona con questo indirizzo è stata rimossa. Prima la aggiunga di nuovo.',
+  'admin.addAddress': 'Aggiungi {email}',
+  'admin.addPerson': 'Aggiungi persona',
+  'admin.addConfirm':
+    '{person} potrà leggere tutti i messaggi di questa conversazione, ma non le note interne.',
+  'admin.addConfirmMail':
+    '{person} potrà leggere tutti i messaggi di questa conversazione, ma non le note interne. Sarà avvisata via e-mail.',
+  'event.replySentNow': '{name} ha inviato in anticipo la risposta programmata',
+  'event.replyEdited': '{name} ha modificato la risposta programmata',
+  'event.replyDeleted': '{name} ha eliminato una risposta programmata',
+  'event.participantRemoved': '{name} ha rimosso {contact}',
+  'event.email.customer-added': 'Invito inviato via e-mail a {to}',
+  'audit.POST conversations/:id/messages/:messageId/send':
+    'Ha inviato in anticipo una risposta programmata',
+  'audit.PATCH conversations/:id/messages/:messageId':
+    'Ha modificato una risposta programmata',
+  'audit.DELETE conversations/:id/messages/:messageId':
+    'Ha eliminato una risposta programmata',
+  'audit.DELETE conversations/:id/participants/:contactId':
+    'Ha rimosso una persona da una conversazione',
   'event.email.agent-sla':
     'Avviso sul livello di servizio inviato per e-mail a {to}',
 };

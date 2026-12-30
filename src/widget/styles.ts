@@ -355,7 +355,7 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--s-focus); o
 .msg:not(:has(> .rich)):has(.msg-image) :is(a, span):not(:has(img)) { padding: 6px 12px; }
 
 .composer { position: relative; padding: 4px 12px 12px; background: var(--s-bg); box-shadow: 0 -10px 10px var(--s-bg); }
-.footer .primary, .reach .secondary, .verify :is(.primary, .secondary) { border-radius: var(--s-r-dialog); }
+.footer .primary, .reach .secondary, .invitation > .primary, .verify :is(.primary, .secondary) { border-radius: var(--s-r-dialog); }
 .footer[data-pinned] { position: relative; border-top: 0; padding: 4px 16px 16px; box-shadow: 0 -10px 10px var(--s-bg); }
 .footer[data-chat] { padding: 4px 12px 12px; }
 .footer[data-chat] > p { margin: 0 4px; }
@@ -526,9 +526,10 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--s-focus); o
 .empty { flex: 1; display: grid; place-items: center; align-content: center; gap: 6px; text-align: center; padding: 24px 16px; }
 .empty > svg { width: 24px; height: 24px; color: var(--s-muted); }
 .empty > .secondary { margin-top: 10px; }
-:is(.empty, .locked) > strong:focus { outline: none; }
-.locked > strong { font-size: 16px; overflow-wrap: anywhere; }
-.locked > p { margin: 0; }
+.empty:focus, .invitation > strong:focus { outline: none; }
+.invitation > strong { font-size: 16px; overflow-wrap: anywhere; }
+.invitation > p { margin: 0; }
+.invitation > .primary { min-height: 44px; }
 .list-actions { display: flex; gap: 8px; padding: 12px 16px; border-top: 1px solid var(--s-border); }
 .list-actions button { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 40px; }
 .list-actions svg { width: 16px; height: 16px; }
@@ -568,5 +569,5 @@ export const inlineCss = `
   border-radius: var(--s-radius); border: var(--helpdesk-panel-border, 1px solid var(--s-border));
   box-shadow: none; animation: none;
 }
-
+.panel[data-inline] .invitation > * { max-width: 420px; }
 `;

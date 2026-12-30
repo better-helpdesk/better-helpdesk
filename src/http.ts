@@ -26,7 +26,7 @@ import { formatReference, isInlineImage } from './domain';
 import { emitUpdated } from './events';
 import { toInbound } from './inbound/parse';
 import { fromDomainSigned } from './inbound/verify';
-import { eventStream, type RealtimeChange } from './realtime';
+import { eventStream, publishChange, type RealtimeChange } from './realtime';
 import { plainText } from './rich';
 import {
   ATTACHMENT_TYPES,
@@ -41,7 +41,12 @@ import { sourceOf } from './source';
 import { translator } from './ui/i18n';
 import { clip } from './ui/rich';
 
-type Params = { id: string; attachmentId: string };
+type Params = {
+  id: string;
+  attachmentId: string;
+  messageId: string;
+  contactId: string;
+};
 type Route = {
   method: string;
   pattern: RegExp;
@@ -163,7 +168,12 @@ export function createHandler(support: Helpdesk) {
     routes.push({ method, pattern, keys, run });
   };
 
-  const customerView = (customer: Customer, c: Conversation) => ({
+  const customerView = (
+    customer: Customer,
+    c: Conversation,
+    /** The last public word of a person in it, where the caller has it. */
+    last?: Message
+  ) => ({
     id: c.id,
     reference: support.reference(c),
     subject: c.subject,
@@ -184,7 +194,8 @@ export function createHandler(support: Helpdesk) {
     unread:
       c.contactId === customer.contact?.id &&
       (!c.customerSeenAt || c.customerSeenAt < c.lastMessageAt) &&
-      c.waitingSince === null,
+      // An answer can arrive while a later message still waits for its own.
+      (c.waitingSince === null || last?.authorType === 'agent'),
     rating: c.rating,
     ratingScore: c.ratingScore,
     merged: c.mergedIntoId !== null,
@@ -264,16 +275,27 @@ export function createHandler(support: Helpdesk) {
       customer.identity?.orgs.find(o => o.id === org)?.id ??
       customer.identity?.orgs[0]?.id ??
       null;
-    const tier =
-      inbox?.priorities && customer.identity
-        ? await support.resolveTier({
-            user: customer.identity.user,
-            orgId,
-            email: customer.contact?.email ?? null,
-            inbox: key,
-            context: {},
-          })
+    // A visitor who typed an address wrote something with it. One without a
+    // conversation came by an invitation, whose link may have been passed on:
+    // whom it is for stays unsaid until they prove to be that person.
+    const known =
+      customer.identity ||
+      customer.visitor?.confirmed ||
+      conversations.length + locked.length > 0
+        ? customer.contact
         : null;
+    let asked: Promise<string | null> | undefined;
+    const tier = () => {
+      asked ??= support.resolveTier({
+        user: customer.identity?.user ?? null,
+        orgId,
+        // Someone signed in who never wrote has no contact yet.
+        email: known?.email ?? customer.identity?.user.email ?? null,
+        inbox: key,
+        context: {},
+      });
+      return asked;
+    };
     return json({
       // Agents using the widget in the host app see what waits in their inbox.
       agent: customer.identity?.isAgent
@@ -292,7 +314,11 @@ export function createHandler(support: Helpdesk) {
             replyPromise: inbox.replyPromise ?? null,
             privacyUrl: inbox.privacyUrl?.[locale] ?? null,
             qualify: inbox.qualify ?? null,
-            priorities: support.offeredPriorities(key, customer.identity, tier),
+            priorities: support.offeredPriorities(
+              key,
+              customer.identity,
+              inbox.priorities && customer.identity ? await tier() : null
+            ),
             bookingUrl: inbox.bookingUrl ?? null,
           }
         : null,
@@ -301,8 +327,8 @@ export function createHandler(support: Helpdesk) {
       team,
       teamName: config.teamName?.[locale] ?? null,
       identified: Boolean(customer.identity),
-      name: customer.identity?.user.name ?? customer.contact?.name ?? null,
-      email: customer.identity?.user.email ?? customer.contact?.email ?? null,
+      name: customer.identity?.user.name ?? known?.name ?? null,
+      email: customer.identity?.user.email ?? known?.email ?? null,
       // Set where a visitor confirms their address; never for the host's users.
       verify:
         inbox?.verifyEmail && !customer.identity
@@ -323,7 +349,7 @@ export function createHandler(support: Helpdesk) {
           : null,
       conversations: [
         ...conversations.map(c => ({
-          ...customerView(customer, c),
+          ...customerView(customer, c, last.get(c.id)),
           preview: previewOf(last.get(c.id)?.body, 140),
           lastFromSupport: last.get(c.id)?.authorType === 'agent',
         })),
@@ -337,20 +363,37 @@ export function createHandler(support: Helpdesk) {
   define('GET', 'widget/events', async ({ request }) => {
     if (!config.realtime) throw new HelpdeskError(404, 'Not found');
     const customer = await support.resolveCustomer(request, { create: false });
-    if (!customer.contact && customer.companies.length === 0) {
+    if (
+      !customer.contact &&
+      customer.companies.length === 0 &&
+      // An agent may have added them by the address the host vouches for.
+      !customer.identity?.user.emailVerified
+    ) {
       throw new HelpdeskError(401, 'Unauthenticated');
     }
     const seen = new Map<string, { ok: boolean; at: number }>();
-    const visible = async (change: RealtimeChange) => {
+    const check = async (change: RealtimeChange) => {
       if (change.internal || change.by === 'customer') return false;
       const known = seen.get(change.conversationId);
-      if (known && Date.now() - known.at < 60_000) return known.ok;
+      // A change to the conversation may be their own removal.
+      const mayBeRemoval = change.kind === 'conversation';
+      if (known && !mayBeRemoval && Date.now() - known.at < 60_000)
+        return known.ok;
       const conversation = await store.getConversation(change.conversationId);
       const ok = Boolean(
         conversation && (await support.canCustomerSee(customer, conversation))
       );
       seen.set(change.conversationId, { ok, at: Date.now() });
-      return ok;
+      // The removal is the last they hear of it, so an open thread closes.
+      return ok || Boolean(mayBeRemoval && known?.ok);
+    };
+    // One after the other: none arrives before an earlier one, and no answer
+    // from before a removal is remembered after it.
+    let turn: Promise<unknown> = Promise.resolve();
+    const visible = (change: RealtimeChange) => {
+      const answer = turn.then(() => check(change));
+      turn = answer.catch(() => {});
+      return answer;
     };
     return eventStream(config.realtime, { request, visible });
   });
@@ -383,6 +426,19 @@ export function createHandler(support: Helpdesk) {
       .parse(await body());
     await support.confirmCode(request, data.inbox, data.code, data.email);
     return json({ ok: true });
+  });
+
+  define('POST', 'widget/invitation', async ({ request, body }) => {
+    const data = z
+      .object({ conversation: uuid, invitation: z.string().max(200) })
+      .parse(await body());
+    return json(
+      await support.acceptInvitation(
+        request,
+        data.conversation,
+        data.invitation
+      )
+    );
   });
 
   define('PATCH', 'widget/contact', async ({ request, body }) => {
@@ -426,7 +482,10 @@ export function createHandler(support: Helpdesk) {
     // A merge since the first look may have moved someone else's words in.
     await support.requireVisible(customer, params.id);
     return json({
-      conversation: customerView(customer, conversation),
+      conversation: {
+        ...customerView(customer, conversation),
+        mergedInto: await support.goesOnIn(customer, conversation),
+      },
       messages: messages.map(m => ({
         id: m.message.id,
         author: m.message.authorType,
@@ -549,23 +608,26 @@ export function createHandler(support: Helpdesk) {
       }
       // A repeat would move resolvedAt and with it the retention deadline.
       if (data.status && conversation.status !== 'resolved') {
-        const patch: Partial<Conversation> = {
-          status: 'resolved',
-          resolvedAt: clock(),
-          waitingSince: null,
-          snoozedUntil: null,
-        };
-        const updated = await store.updateConversation(conversation.id, patch, {
-          unlessResolved: true,
-        });
-        await emitUpdated(
-          config,
-          conversation,
-          updated,
-          patch,
-          null,
-          'customer'
+        const { changes } = await store.updateConversations(
+          [conversation.id],
+          current =>
+            current.status === 'resolved'
+              ? {}
+              : {
+                  status: 'resolved',
+                  resolvedAt: clock(),
+                  waitingSince: null,
+                  snoozedUntil: null,
+                  // A held reply still arrives, and must not reopen it.
+                  ...(current.heldUntil && {
+                    heldStatus: 'resolved',
+                    heldStatusBy: null,
+                  }),
+                }
         );
+        for (const { before, updated, patch } of changes) {
+          await emitUpdated(config, before, updated, patch, null, 'customer');
+        }
       }
       return json({ ok: true });
     }
@@ -1024,8 +1086,19 @@ export function createHandler(support: Helpdesk) {
       tiers: config.tiers,
       channels: CHANNELS,
       sla: Boolean(config.sla),
+      email: Boolean(config.email),
+      minResponse: [
+        config.sla?.default,
+        ...Object.values(config.sla?.tiers ?? {}),
+      ].some(policy => policy?.minResponseMinutes),
       ratingScale: config.ratingScale,
       inboxes: Object.keys(config.inboxes),
+      /** Where someone added to a conversation is told so by email. */
+      invitingInboxes: config.email
+        ? Object.keys(config.inboxes).filter(
+            key => config.inboxes[key]?.widgetUrl
+          )
+        : [],
       inboxHours: Object.fromEntries(
         Object.entries(config.inboxes).flatMap(([key, inbox]) =>
           inbox.hours ? [[key, config.hoursOf(key)]] : []
@@ -1121,12 +1194,17 @@ export function createHandler(support: Helpdesk) {
   agentRoute('GET', 'conversations', async ({ url, agent }) => {
     const filter = inboxFilter(url.searchParams, agent.id);
     // The assignee tabs split what the other filters leave, priority and period included.
-    const [rows, all, mine, unassigned] = await Promise.all([
-      store.listInbox(filter),
-      store.countInbox({ ...filter, assigneeId: undefined }),
-      store.countInbox({ ...filter, assigneeId: agent.id }),
-      store.countInbox({ ...filter, assigneeId: null }),
-    ]);
+    const read = () =>
+      Promise.all([
+        store.listInbox(filter),
+        store.countInbox({ ...filter, assigneeId: undefined }),
+        store.countInbox({ ...filter, assigneeId: agent.id }),
+        store.countInbox({ ...filter, assigneeId: null }),
+      ]);
+    let [rows, all, mine, unassigned] = await read();
+    if (await support.settleAll(rows.map(r => r.conversation))) {
+      [rows, all, mine, unassigned] = await read();
+    }
     const counts = { all, mine, unassigned };
     const ids = rows.map(r => r.conversation.id);
     const [last, viewers] = await Promise.all([
@@ -1137,6 +1215,11 @@ export function createHandler(support: Helpdesk) {
       counts,
       conversations: rows.map(r => ({
         ...agentView(r.conversation),
+        /** When a reply written now would arrive; null for at once. */
+        nextReplyAt: support.nextReplyAt(
+          r.conversation,
+          last.get(r.conversation.id)
+        ),
         preview: previewOf(last.get(r.conversation.id)?.body, 160),
         viewers: viewers.get(r.conversation.id) ?? [],
         contact: contactName(r.contact),
@@ -1216,13 +1299,14 @@ export function createHandler(support: Helpdesk) {
     const open = (filter: { assigneeId?: string | null; inbox?: string }) =>
       store.countInbox({ status: 'open', ...filter });
     const inboxes = Object.keys(config.inboxes);
-    const [all, mine, unassigned, high, snoozed, ...perInbox] =
+    const [all, mine, unassigned, high, snoozed, scheduled, ...perInbox] =
       await Promise.all([
         open({}),
         open({ assigneeId: agent.id }),
         open({ assigneeId: null }),
         store.countInbox({ status: 'open', priority: 'high' }),
         store.countInbox({ status: 'snoozed' }),
+        store.countInbox({ status: 'scheduled' }),
         ...inboxes.map(inbox => open({ inbox })),
       ]);
     return json({
@@ -1233,6 +1317,7 @@ export function createHandler(support: Helpdesk) {
         unassigned,
         high,
         snoozed,
+        scheduled,
         inboxes: Object.fromEntries(inboxes.map((k, i) => [k, perInbox[i]])),
       },
     });
@@ -1337,7 +1422,7 @@ export function createHandler(support: Helpdesk) {
     ] = await Promise.all([
       store.getContact(conversation.contactId),
       conversation.companyId ? store.getCompany(conversation.companyId) : null,
-      store.listPeople(conversation),
+      support.peopleOn(conversation),
       store.listMessages(conversation.id, { includeInternal: true }),
       store.listAttachments(conversation.id),
       store.listIdentities(conversation.contactId),
@@ -1358,6 +1443,11 @@ export function createHandler(support: Helpdesk) {
     return json({
       conversation: {
         ...agentView(conversation),
+        nextReplyAt: support.nextReplyAt(
+          conversation,
+          messages.filter(m => !m.message.internal).at(-1)?.message,
+          messages.filter(m => m.message.deliverAt).at(-1)?.message.deliverAt
+        ),
         aiSuggestion: await support.allowedSuggestion(
           conversation.aiSuggestion
         ),
@@ -1366,8 +1456,6 @@ export function createHandler(support: Helpdesk) {
         ...contact,
         // A host's user is known by their account; that alone proves no address.
         verified: identities.some(i => i.verified && i.channel !== 'host'),
-        unconfirmed: people.some(p => p.main && p.alone),
-        locked: people.some(p => p.main && p.locked),
       },
       company,
       suggestedCompany,
@@ -1375,9 +1463,7 @@ export function createHandler(support: Helpdesk) {
       customerContext: conversation.companyId
         ? await support.companyContext(conversation.companyId)
         : {},
-      participants: people
-        .filter(p => !p.main)
-        .map(p => ({ ...p.contact, unconfirmed: p.alone, locked: p.locked })),
+      people,
       viewers: viewers.get(conversation.id) ?? [],
       messages: messages.map(m => ({
         ...m.message,
@@ -1418,11 +1504,14 @@ export function createHandler(support: Helpdesk) {
     const { ids, addTag, reply, note, ...fields } = bulkBody.parse(
       await body()
     );
-    const data = await support.checkChange(fields);
+    const { status, snoozedUntil, ...now } = await support.checkChange(fields);
+    // A reply goes first, as from the composer: when it is held, the status waits with it.
+    const data = reply ? now : { ...now, status, snoozedUntil };
+    await support.deliverDue(ids);
     // Read before the transaction: inside it a second pool connection could
     // wait on connections held by batches that wait on it.
     const lastMessages =
-      data.status && data.status !== 'resolved'
+      status && status !== 'resolved' && !reply
         ? await store.lastMessages(ids)
         : new Map<string, Message>();
     const { missing, changes } = await store.updateConversations(
@@ -1439,17 +1528,21 @@ export function createHandler(support: Helpdesk) {
         return support.changePatch(
           conversation,
           tags ? { ...data, tags } : data,
-          lastMessages.get(conversation.id)
-        ).patch;
+          lastMessages.get(conversation.id),
+          agent.id
+        );
       }
     );
-    if (missing.length > 0) throw new HelpdeskError(404, 'Not found', missing);
+    if (missing.length > 0) {
+      throw new HelpdeskError(404, 'Not found', missing);
+    }
     for (const { before, updated, patch } of changes) {
       await emitUpdated(config, before, updated, patch, agent.id);
     }
-    // After the change, so a reply that resolves lands on the resolved thread.
     // One that fails is named, so a second try writes to nobody twice.
     const failed: string[] = [];
+    const unchanged: string[] = [];
+    const held: string[] = [];
     for (const { before, updated } of changes) {
       if (!note && !reply) break;
       if (!updated || updated.mergedIntoId) {
@@ -1463,17 +1556,44 @@ export function createHandler(support: Helpdesk) {
             ? await store.getConversation(updated.id)
             : updated;
           if (current) {
-            await support.addAgentMessage(agent.id, current, reply, false, [], {
-              claim: fields.assigneeId === undefined,
-            });
+            const message = await support.addAgentMessage(
+              agent.id,
+              current,
+              reply,
+              false,
+              [],
+              { claim: fields.assigneeId === undefined }
+            );
+            if (message.deliverAt) held.push(updated.id);
           }
         }
       } catch (error) {
         console.error(`[helpdesk] writing to ${updated.id} failed`, error);
         failed.push(updated.id);
+        continue;
+      }
+      if (!reply || !(status || snoozedUntil !== undefined)) continue;
+      try {
+        await support.changeConversation(
+          updated,
+          {
+            status,
+            snoozedUntil: snoozedUntil?.toISOString() ?? snoozedUntil,
+          },
+          agent.id
+        );
+      } catch (error) {
+        // The reply is out, so naming it as failed would have it sent again.
+        console.error(`[helpdesk] changing ${updated.id} failed`, error);
+        unchanged.push(updated.id);
       }
     }
-    return json(failed.length > 0 ? { ok: false, failed } : { ok: true });
+    return json({
+      ok: failed.length + unchanged.length === 0,
+      ...(failed.length > 0 && { failed }),
+      ...(unchanged.length > 0 && { unchanged }),
+      ...(held.length > 0 && { held }),
+    });
   });
 
   agentRoute(
@@ -1497,9 +1617,42 @@ export function createHandler(support: Helpdesk) {
         data.notify,
         { files: await stagedUploads(conversation, data.attachments) }
       );
-      return json({ id: message.id }, 201);
+      return json({ id: message.id, deliverAt: message.deliverAt }, 201);
     }
   );
+
+  // A reply that is held, by the least wait of its tier, until its `deliverAt`.
+  const heldRoute = (
+    method: string,
+    path: string,
+    run: (
+      conversation: Conversation,
+      messageId: string,
+      agentId: string,
+      body: () => Promise<unknown>
+    ) => Promise<void>
+  ) =>
+    agentRoute(
+      method,
+      `conversations/:id/messages/:messageId${path}`,
+      async ({ params, agent, body }) => {
+        const conversation = await requireConversation(params.id);
+        if (!uuid.safeParse(params.messageId).success) {
+          throw new HelpdeskError(404, 'Not found');
+        }
+        await run(conversation, params.messageId, agent.id, body);
+        return json({ ok: true });
+      }
+    );
+
+  heldRoute('POST', '/send', support.sendHeld);
+  heldRoute('DELETE', '', support.deleteHeld);
+  heldRoute('PATCH', '', async (conversation, messageId, agentId, body) => {
+    const data = z
+      .object({ body: z.string().trim().min(1).max(20_000) })
+      .parse(await body());
+    await support.editHeld(conversation, messageId, agentId, data.body);
+  });
 
   agentRoute(
     'POST',
@@ -1533,21 +1686,33 @@ export function createHandler(support: Helpdesk) {
     'POST',
     'conversations/:id/participants',
     async ({ params, body, agent }) => {
+      const data = z
+        .union([
+          z.object({ contactId: uuid }),
+          z.object({
+            email: z.string().trim().pipe(z.email().max(MAX_ADDRESS)),
+            name: z.string().trim().max(200).optional(),
+          }),
+        ])
+        .parse(await body());
+      await support.addPerson(
+        await requireConversation(params.id),
+        data,
+        agent.id
+      );
+      return json({ ok: true });
+    }
+  );
+
+  agentRoute(
+    'DELETE',
+    'conversations/:id/participants/:contactId',
+    async ({ params, agent }) => {
       const conversation = await requireConversation(params.id);
-      const data = z.object({ contactId: uuid }).parse(await body());
-      if (!(await store.getContact(data.contactId))) {
-        throw new HelpdeskError(400, 'Unknown contact');
+      if (!uuid.safeParse(params.contactId).success) {
+        throw new HelpdeskError(404, 'Not found');
       }
-      if (await store.invite(conversation.id, data.contactId)) {
-        await store.recordEvents([
-          {
-            conversationId: conversation.id,
-            agentId: agent.id,
-            kind: 'participant.added',
-            data: { contactId: data.contactId },
-          },
-        ]);
-      }
+      await support.removePerson(conversation, params.contactId, agent.id);
       return json({ ok: true });
     }
   );
@@ -1567,8 +1732,9 @@ export function createHandler(support: Helpdesk) {
       if (targetId === source.id) {
         throw new HelpdeskError(400, 'A conversation cannot merge into itself');
       }
-      const target = await store.getConversation(targetId);
-      if (!target) throw new HelpdeskError(400, 'Unknown conversation');
+      const found = await store.getConversation(targetId);
+      if (!found) throw new HelpdeskError(400, 'Unknown conversation');
+      const target = await support.settle(found);
       const merged = await store.mergeConversation(
         source.id,
         target.id,
@@ -1584,12 +1750,20 @@ export function createHandler(support: Helpdesk) {
           409,
           {
             merged: 'Already merged',
+            held: 'A reply is still scheduled',
             changed: 'A customer goes by another address now',
+            removed: 'Someone removed from one can read the other',
             direction: 'Merge the other way round',
           }[merged],
           undefined,
           merged
         );
+      }
+      for (const { id } of [source, target]) {
+        await publishChange(config.realtime, {
+          conversationId: id,
+          kind: 'conversation',
+        });
       }
       return json({ ok: true });
     }
@@ -1649,8 +1823,9 @@ export function createHandler(support: Helpdesk) {
               type: suggestion.type ?? conversation.type,
               priority: suggestion.priority ?? conversation.priority,
             },
-            undefined
-          ).patch,
+            undefined,
+            agent.id
+          ),
           // An agent's own title stands; the banner never offered to replace it.
           title: conversation.title ?? suggestion.title,
           aiSuggestion: { ...suggestion, acceptedAt: clock().toISOString() },
@@ -2047,11 +2222,17 @@ export function createHandler(support: Helpdesk) {
   // mail scanner that follows every link must not cast a rating.
   async function ratePage(url: URL, submit: boolean) {
     const link = await support.verifyRatingLink(url.searchParams);
-    const conversation =
+    const found =
       link && uuid.safeParse(link.conversationId).success
         ? await store.getConversation(link.conversationId)
         : null;
-    if (!link || !conversation) {
+    const conversation = found && (await support.settle(found));
+    if (
+      !link ||
+      !conversation ||
+      // The link was theirs, and they have no part in it any more.
+      (await support.isRemoved(conversation, conversation.contactId))
+    ) {
       return page('en', 404, translator('en')('rate.invalid'));
     }
     const contact = await store.getContact(conversation.contactId);
@@ -2189,6 +2370,8 @@ export function createHandler(support: Helpdesk) {
       const params: Params = {
         id: values.id ?? '',
         attachmentId: values.attachmentId ?? '',
+        messageId: values.messageId ?? '',
+        contactId: values.contactId ?? '',
       };
       // Read once: the route and the audit log both look at it.
       let parsed: Promise<unknown> | undefined;

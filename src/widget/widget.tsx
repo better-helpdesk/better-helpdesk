@@ -108,6 +108,8 @@ type Summary = {
   preview: string | null;
   /** Closed to them since a merge, until they prove the address they typed. */
   locked?: boolean;
+  /** Where it goes on since a merge, when they may read it there. */
+  mergedInto?: string | null;
   rating?: 'good' | 'bad' | null;
   ratingScore?: number | null;
   merged?: boolean;
@@ -227,6 +229,28 @@ const linkTo = (id: string) =>
 function linkedConversation() {
   const id = new URLSearchParams(location.search).get(LINK_PARAM) ?? '';
   return /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id) ? id : null;
+}
+
+const INVITE_PARAM = 'helpdesk-invite';
+
+/** What the link in an invitation mail carries besides the conversation. */
+const linkedInvitation = () =>
+  new URLSearchParams(location.search).get(INVITE_PARAM)?.slice(0, 200) || null;
+
+/** Takes the invitation to `id` out of the address, and leaves the rest of it to the page. */
+function dropInvitation(id: string) {
+  if (linkedConversation() !== id || !linkedInvitation()) return;
+  const query = location.search
+    .slice(1)
+    .split('&')
+    .filter(part => !part.startsWith(`${INVITE_PARAM}=`))
+    .join('&');
+  // The page's router keeps its own state here.
+  history.replaceState(
+    history.state,
+    '',
+    `${location.origin}${location.pathname}?${query}${location.hash}`
+  );
 }
 
 function externalReferrer() {
@@ -498,6 +522,7 @@ export function Widget(props: WidgetProps) {
   );
   const inline = Boolean(props.inline);
   const [linked] = useState(linkedConversation);
+  const [invitation] = useState(linkedInvitation);
   const [open, setOpen] = useState(inline || linked !== null);
   const [view, setView] = useState<View>(
     linked ? { name: 'thread', id: linked } : { name: 'home' }
@@ -574,6 +599,21 @@ export function Widget(props: WidgetProps) {
   const unread = data?.conversations.filter(c => c.unread).length ?? 0;
   const { refresh } = session;
   const refreshSession = useCallback(() => void refresh(), [refresh]);
+  // Merged into another, a conversation goes on there, and so does what they
+  // were writing.
+  useEffect(() => {
+    if (!loaded?.mergedInto) return;
+    const { id, mergedInto } = loaded;
+    const [from, to] = [`${reader}:${id}`, `${reader}:${mergedInto}`];
+    const draft = drafts.get(from);
+    drafts.delete(from);
+    if (draft && !drafts.get(to)) drafts.set(to, draft);
+    setView(view =>
+      view.name === 'thread' && view.id === id
+        ? { name: 'thread', id: mergedInto }
+        : view
+    );
+  }, [loaded, reader, drafts]);
   const keepToken = (value: string) => {
     token.current = value;
     storage('local')?.setItem(visitorKey(props.api), value);
@@ -820,7 +860,7 @@ export function Widget(props: WidgetProps) {
           role={inline ? 'region' : 'dialog'}
           aria-modal={modal || undefined}
           tabIndex={modal ? -1 : undefined}
-          aria-label={title}
+          aria-label={title || t('widget.title')}
           onKeyDown={e => {
             if (e.key === 'Escape' && !e.defaultPrevented) close();
             if (e.key === 'Tab' && modal) trapFocus(e);
@@ -1077,9 +1117,10 @@ export function Widget(props: WidgetProps) {
               </button>
             </div>
           )}
-          {view.name === 'thread' && (
+          {/* An invitation is for a visitor, which only the session can tell. */}
+          {view.name === 'thread' && (data || !invitation) && (
             <Thread
-              key={reader}
+              key={`${reader}:${view.id}`}
               api={api}
               apiBase={props.api.replace(/\/$/, '')}
               linkFiles={Boolean(data?.identified)}
@@ -1089,6 +1130,11 @@ export function Widget(props: WidgetProps) {
               drafts={drafts}
               draftKey={`${reader}:${view.id}`}
               onLoaded={setLoaded}
+              listed={Boolean(data?.conversations.some(c => c.id === view.id))}
+              invitation={
+                view.id === linked && !data?.identified ? invitation : null
+              }
+              onToken={keepToken}
               onWrite={() => setView(single ? home : { name: 'chat' })}
               agentUrl={data?.agent?.url}
               query={view.query}
@@ -2282,7 +2328,9 @@ const nameOf = (m: Message, t: Translate) =>
     ? t('thread.you')
     : m.author === 'agent'
       ? (m.name ?? t('thread.support'))
-      : m.name;
+      : m.author === 'contact'
+        ? (m.name ?? t('thread.participant'))
+        : m.name;
 
 const JOIN_WITHIN = 5 * 60_000;
 
@@ -2513,6 +2561,9 @@ function Thread({
   drafts,
   draftKey,
   onLoaded,
+  listed,
+  invitation,
+  onToken,
   onWrite,
   agentUrl,
   query,
@@ -2538,6 +2589,11 @@ function Thread({
   drafts: Map<string, string>;
   draftKey: string;
   onLoaded: (conversation: Summary | null) => void;
+  /** The customer's list holds it. */
+  listed: boolean;
+  /** Lets a visitor ask for a code to the address an agent added. */
+  invitation: string | null;
+  onToken: (token: string) => void;
   onWrite: () => void;
   /** The inbox's conversations, when an agent is looking. */
   agentUrl: string | undefined;
@@ -2562,12 +2618,23 @@ function Thread({
   who: string | null;
   ratingScale: 2 | 5;
 }) {
+  const [polling, setPolling] = useState(true);
   const thread = useResource(
     () => api<ThreadData>(`widget/conversations/${id}`),
     id,
-    realtime ? 30_000 : 5000
+    polling ? (realtime ? 30_000 : 5000) : undefined
   );
   const { refresh } = thread;
+  // An agent can remove someone while they have it open.
+  const gone = statusOf(thread.error) === 404;
+  useEffect(() => {
+    setPolling(!gone);
+    if (gone) onSeen();
+  }, [gone, onSeen]);
+  // Added back, or here with an address confirmed since.
+  useEffect(() => {
+    if (gone && listed) void refresh();
+  }, [gone, listed, refresh]);
   useEffect(() => {
     const onChange = (event: Event) => {
       if (
@@ -2581,10 +2648,16 @@ function Thread({
     return () => changes.removeEventListener('change', onChange);
   }, [changes, id, refresh]);
   const loaded = thread.data;
-  const locked =
-    thread.error instanceof ApiError && thread.error.code === 'locked';
-  const conversation = locked ? null : (loaded?.conversation ?? null);
+  const conversation = gone ? null : (loaded?.conversation ?? null);
   useEffect(() => onLoaded(conversation), [conversation, onLoaded]);
+  const invited = useRef(false);
+  useEffect(() => {
+    if (!conversation) return;
+    dropInvitation(id);
+    // The code's field is gone; without this, focus drops out of the phone sheet's trap.
+    if (invited.current) editor.current?.focus();
+    invited.current = false;
+  }, [conversation, id]);
   const typing = Boolean(loaded?.conversation.typing);
   // Typing lapses on the server without an event, so the thread looks again
   // once it would have, after every load that still shows it.
@@ -2681,10 +2754,11 @@ function Thread({
       setReply(current => (current === reply ? '' : current));
       files.unstage(files.staged);
       await thread.refresh();
-    } catch {
+    } catch (error) {
       // The draft stays in the box so a retry sends the same text.
       if (!drafts.get(draftKey)) drafts.set(draftKey, reply);
       setFailed(true);
+      if (statusOf(error) === 404) void thread.refresh();
     } finally {
       setSending(false);
     }
@@ -2710,7 +2784,7 @@ function Thread({
   };
 
   const data = thread.data;
-  if (locked) {
+  if (thread.error instanceof ApiError && thread.error.code === 'locked') {
     return (
       <LockedCard
         api={api}
@@ -2724,22 +2798,47 @@ function Thread({
       />
     );
   }
+  if (gone && data) {
+    return (
+      <Unavailable title={t('thread.gone')} focus>
+        <WriteButton t={t} onClick={onWrite} />
+      </Unavailable>
+    );
+  }
+  if (gone && invitation) {
+    return (
+      <InvitationCard
+        api={api}
+        t={t}
+        conversation={id}
+        invitation={invitation}
+        onToken={token => {
+          onToken(token);
+          onSeen();
+        }}
+        onConfirmed={async () => {
+          invited.current = true;
+          await refresh();
+          onSeen();
+        }}
+        onWrite={onWrite}
+      />
+    );
+  }
+  if (gone) {
+    return (
+      <Unavailable title={t('thread.unavailable')}>
+        {agentUrl ? (
+          <a className="secondary" href={`${agentUrl}${id}/`}>
+            {t('widget.agentOpenInbox')}
+          </a>
+        ) : (
+          <span className="fine">{t('thread.unavailableHint')}</span>
+        )}
+      </Unavailable>
+    );
+  }
   if (!data) {
-    if (thread.error instanceof ApiError && thread.error.status === 404) {
-      return (
-        <div className="body empty" role="alert">
-          <Svg d={Icon.messages} />
-          <strong>{t('thread.unavailable')}</strong>
-          {agentUrl ? (
-            <a className="secondary" href={`${agentUrl}${id}/`}>
-              {t('widget.agentOpenInbox')}
-            </a>
-          ) : (
-            <span className="fine">{t('thread.unavailableHint')}</span>
-          )}
-        </div>
-      );
-    }
     return thread.error ? (
       <LoadFailed t={t} onRetry={() => void thread.refresh()} />
     ) : (
@@ -2759,9 +2858,11 @@ function Thread({
     )
       ? subject
       : null;
-  // Before anyone answers, the receipt notice already says what happens next.
+  // Thanks go to the person who asked, not to someone who only reads along.
+  const noticed = !answered && data.messages[0]?.own === true;
+  // The receipt notice already says what happens next.
   const status =
-    answered || data.conversation.status === 'resolved'
+    !noticed || data.conversation.status === 'resolved'
       ? t(`status.${data.conversation.status}`)
       : null;
 
@@ -2852,8 +2953,8 @@ function Thread({
             const day = dayOf(m.createdAt, locale);
             const previous = all[index - 1];
             // The receipt notice stands between the first message and the next.
-            const above = (answered || index !== 1) && joins(previous, m);
-            const below = (answered || index !== 0) && joins(m, all[index + 1]);
+            const above = (!noticed || index !== 1) && joins(previous, m);
+            const below = (!noticed || index !== 0) && joins(m, all[index + 1]);
             return (
               <Fragment key={m.id}>
                 {(!previous || dayOf(previous.createdAt, locale) !== day) && (
@@ -2910,7 +3011,9 @@ function Thread({
                   </div>
                   {!below && (
                     <span className="msg-meta">
-                      {nameOf(m, t)} · {timeAgo(m.createdAt, locale, t)}
+                      {[nameOf(m, t), timeAgo(m.createdAt, locale, t)]
+                        .filter(Boolean)
+                        .join(' · ')}
                       {index === all.length - 1 &&
                         m.author === 'contact' &&
                         data.conversation.agentSeenAt &&
@@ -2924,7 +3027,7 @@ function Thread({
                     </span>
                   )}
                 </div>
-                {index === 0 && !answered && (
+                {index === 0 && noticed && (
                   <div className="notice" role="status">
                     <strong>{thanks}</strong>
                     <span>
@@ -3167,6 +3270,133 @@ function takeFocus(element: HTMLElement | null) {
     element.focus();
 }
 
+function Unavailable({
+  title,
+  focus = false,
+  children,
+}: {
+  title: string;
+  /** It replaces what the reader was on. */
+  focus?: boolean;
+  children: ReactNode;
+}) {
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (focus) takeFocus(box.current);
+  }, [focus]);
+  return (
+    <div ref={box} className="body empty" role="alert" tabIndex={-1}>
+      <Svg d={Icon.messages} />
+      <strong>{title}</strong>
+      {children}
+    </div>
+  );
+}
+
+function WriteButton({ t, onClick }: { t: Translate; onClick: () => void }) {
+  return (
+    <button type="button" className="secondary" onClick={onClick}>
+      <Svg d={Icon.chat} />
+      {t('widget.sendMessage')}
+    </button>
+  );
+}
+
+/**
+ * For someone an agent added who has no account here. The address stays
+ * unnamed: the link may have been passed on.
+ */
+function InvitationCard({
+  api,
+  t,
+  conversation,
+  invitation,
+  onToken,
+  onConfirmed,
+  onWrite,
+}: {
+  api: Api;
+  t: Translate;
+  conversation: string;
+  invitation: string;
+  onToken: (token: string) => void;
+  /** Settles once the conversation was asked for again. */
+  onConfirmed: () => Promise<void>;
+  onWrite: () => void;
+}) {
+  const heading = useRef<HTMLElement>(null);
+  // The inbox the code belongs to, which the page's own may not be.
+  const [inbox, setInbox] = useState<string | null>(null);
+  const [invalid, setInvalid] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState('');
+  useEffect(() => takeFocus(heading.current), []);
+  const refuse = () => {
+    dropInvitation(conversation);
+    setInvalid(true);
+  };
+  const send = async () => {
+    setBusy(true);
+    setFailed('');
+    try {
+      const answer = await api<{ visitorToken?: string; inbox: string }>(
+        'widget/invitation',
+        { body: { conversation, invitation } }
+      );
+      if (answer.visitorToken) onToken(answer.visitorToken);
+      setInbox(answer.inbox);
+    } catch (error) {
+      if (statusOf(error) === 404) refuse();
+      else setFailed(sendError(error));
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (invalid) {
+    return (
+      <Unavailable title={t('invite.invalid')} focus>
+        <span className="fine">{t('invite.invalidHint')}</span>
+        <WriteButton t={t} onClick={onWrite} />
+      </Unavailable>
+    );
+  }
+  return (
+    <div className="body invitation">
+      <strong ref={heading} tabIndex={-1}>
+        {t('invite.title')}
+      </strong>
+      {inbox ? (
+        <CodeForm
+          api={api}
+          t={t}
+          inbox={inbox}
+          email={null}
+          pending
+          focus
+          // Still here after that, the conversation is not theirs any more.
+          onConfirmed={() => void onConfirmed().then(refuse)}
+        />
+      ) : (
+        <>
+          <p>{t('invite.text')}</p>
+          <button
+            type="button"
+            className="primary"
+            disabled={busy}
+            onClick={() => void send()}>
+            {t('verify.send')}
+          </button>
+          {failed && (
+            <p className="error" role="alert">
+              {t(failed)}
+            </p>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
 /**
  * For a visitor who typed an address and whose conversation a merge joined
  * with somebody's, whom only the address can show to be them.
@@ -3189,21 +3419,14 @@ function LockedCard({
   useEffect(() => takeFocus(heading.current), []);
   if (!confirm) {
     return (
-      <div className="body empty" role="alert">
-        <Svg d={Icon.messages} />
-        <strong ref={heading} tabIndex={-1}>
-          {t('locked.closed')}
-        </strong>
+      <Unavailable title={t('locked.closed')} focus>
         <span className="fine">{t('locked.closedHint')}</span>
-        <button type="button" className="secondary" onClick={onWrite}>
-          <Svg d={Icon.chat} />
-          {t('widget.sendMessage')}
-        </button>
-      </div>
+        <WriteButton t={t} onClick={onWrite} />
+      </Unavailable>
     );
   }
   return (
-    <div className="body locked">
+    <div className="body invitation">
       <strong ref={heading} tabIndex={-1}>
         {t('locked.title')}
       </strong>
@@ -3334,7 +3557,10 @@ const CODE_ERRORS: Record<number, string> = {
   429: 'verify.tooMany',
 };
 
-/** Confirms `email` with the code sent to it: the address on file, or one to replace it. */
+/**
+ * Confirms `email` with the code sent to it: the address on file, or one to
+ * replace it. Null for an invitation's, which the reader is not told.
+ */
 function CodeForm({
   api,
   t,
@@ -3348,7 +3574,7 @@ function CodeForm({
   api: Api;
   t: Translate;
   inbox: string;
-  email: string;
+  email: string | null;
   pending: boolean;
   /** Take the typing over, when the reader's own click brought this up. */
   focus: boolean;
@@ -3357,6 +3583,8 @@ function CodeForm({
   onChange?: () => void;
 }) {
   const [code, setCode] = useState('');
+  const where = useId();
+  const address = email === null ? {} : { email };
   // A code went out from here; a wrong guess does not take it back.
   const [out, setOut] = useState(false);
   const [sent, setSent] = useState(false);
@@ -3382,7 +3610,7 @@ function CodeForm({
   };
   const send = () =>
     run(
-      () => api('widget/code', { body: { inbox, email } }),
+      () => api('widget/code', { body: { inbox, ...address } }),
       () => {
         setOut(true);
         setSent(true);
@@ -3391,7 +3619,7 @@ function CodeForm({
     );
   const confirm = () =>
     run(
-      () => api('widget/code/confirm', { body: { inbox, code, email } }),
+      () => api('widget/code/confirm', { body: { inbox, code, ...address } }),
       onConfirmed,
       error => CODE_ERRORS[statusOf(error)] ?? 'form.error'
     );
@@ -3403,7 +3631,11 @@ function CodeForm({
         e.preventDefault();
         void (waiting ? confirm() : send());
       }}>
-      <p>{t(waiting ? 'verify.sent' : 'verify.unsent', { email })}</p>
+      <p id={where}>
+        {email === null
+          ? t('invite.sent')
+          : t(waiting ? 'verify.sent' : 'verify.unsent', { email })}
+      </p>
       {waiting ? (
         <div className="verify-code">
           <input
@@ -3413,6 +3645,7 @@ function CodeForm({
             pattern="[0-9]{6}"
             required
             aria-label={t('verify.code')}
+            aria-describedby={where}
             // biome-ignore lint/a11y/noAutofocus: only after the reader's own click.
             autoFocus={focus}
             value={code}
@@ -3464,8 +3697,8 @@ function CodeCard({
   ...props
 }: Omit<
   ComponentProps<typeof CodeForm>,
-  'focus' | 'onConfirmed' | 'onChange'
-> & { onChanged: (confirmed: boolean) => void }) {
+  'email' | 'focus' | 'onConfirmed' | 'onChange'
+> & { email: string; onChanged: (confirmed: boolean) => void }) {
   const [editing, setEditing] = useState(false);
   const [touched, setTouched] = useState(false);
   if (editing) {

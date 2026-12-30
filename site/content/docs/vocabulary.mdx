@@ -27,6 +27,8 @@ A **contact** is a person, and a **company** is an organization. A company is li
 
 A **participant** is a contact added to a conversation that belongs to someone else. A conversation belongs to the contact who started it; when its author shares it with their company (`sharedWithCompany`), the other members of that company can see it and reply too.
 
+The **people** on a conversation are its own contact and its participants, one entry per address: several contacts that go by one address are one person, except a visitor who only typed it and an account whose address your app does not vouch for. An agent can **remove** any of them, the conversation's own contact included. A removed person can no longer read or write it by any way in, until an agent adds them back.
+
 ## Conversations
 
 A **conversation** is the unit of support work. Elsewhere you might call it a ticket; the code says conversation. Each one has:
@@ -59,6 +61,10 @@ A **snoozed** conversation is a pending one with a `snoozedUntil` time. It gets 
 
 A **rating** is the customer's verdict on a resolved conversation, `good` or `bad`, or a score from 1 to 5 with `ratingScale: 5`, given in the widget or through the links in the reply email. A bad rating, or a score of 1 or 2, opens the conversation again.
 
+## Scheduled replies
+
+A **scheduled reply** is an agent's reply that waits for its customer's **minimum response time**, the `minResponseMinutes` of an SLA policy. Agents see it at once with the time it arrives; the customer learns nothing of it until then. The code and the columns call it **held** (`heldUntil`, `heldStatus`, `deliverAt`), and what happens when its time comes **delivery**. Nobody picks the time: it follows from when the customer began to wait.
+
 ## Service levels
 
 A **service level** is the `sla` policy: per tier and priority, a **response target**, the hours until the first public reply, and a **resolution target**, the hours until the conversation is resolved, each counted in business hours or round the clock. A conversation under a target carries a **deadline** for each (`respondBy`, `resolveBy`). The **clock** runs while the status is `open` and pauses while the customer has the ball; a snooze does not pause it. The jobs run sends a **warning** once a share of a target has passed and records a **breach** once the deadline has, each once per target, on the timeline and as an event.
@@ -71,13 +77,13 @@ A **lead stage** sits on a contact or a company, and a **deal stage** sits on a 
 
 ## Email
 
-**Outbound** mail goes through your `email.send` adapter as one of seven kinds: `customer-reply`, `customer-receipt` (the acknowledgement sent when the inbox has `receipt`), `customer-code` (the code that confirms a visitor's address), `agent-new`, `agent-reminder`, `agent-mention` (to a teammate picked with `@` in an internal note), and `agent-sla` (a service-level warning or breach).
+**Outbound** mail goes through your `email.send` adapter as one of eight kinds: `customer-reply`, `customer-receipt` (the acknowledgement sent when the inbox has `receipt`), `customer-code` (the code that confirms a visitor's address), `customer-added` (to someone an agent added to a conversation), `agent-new`, `agent-reminder`, `agent-mention` (to a teammate picked with `@` in an internal note), and `agent-sla` (a service-level warning or breach).
 
 **Inbound** mail arrives when a **relay**, any service that can forward a raw message to a URL, posts it to `{basePath}/inbound/` with `inboundWebhookSecret`. A message is **verified** when its From domain signed it. A reply finds its conversation by the message ids it answers, or by the reference in a plus-address such as `support+ACME-1042@example.com`, which `replyToAddress` puts into the Reply-To header.
 
 ## Jobs and retention
 
-A **job** is a piece of queued work in the `job` table, such as sending an email or running AI triage. Your scheduler runs them through `helpdesk.runJobs()` or `POST {basePath}/jobs` with `jobsSecret`. A run wakes snoozed conversations that are due, queues reminders and service-level notices, applies **retention**, which deletes resolved conversations `retentionDays` after they were resolved, and then works through due jobs within a time budget.
+A **job** is a piece of queued work in the `job` table, such as sending an email or running AI triage. Your scheduler runs them through `helpdesk.runJobs()` or `POST {basePath}/jobs` with `jobsSecret`. A run delivers scheduled replies and wakes snoozed conversations that are due, queues reminders and service-level notices, works through due jobs within a time budget, and then applies **retention**, which deletes resolved conversations `retentionDays` after they were resolved.
 
 ## The two interfaces
 

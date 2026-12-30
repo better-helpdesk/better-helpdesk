@@ -5,7 +5,7 @@ import {
   type SlaPolicy,
   withClosed,
 } from './config';
-import type { Conversation } from './db/store';
+import type { Conversation, Message } from './db/store';
 import { openDaysDeadline, openDeadline, openHoursBetween } from './ui/hours';
 
 /** The clock a conversation runs on: its targets, counted in `hours` or round the clock. */
@@ -33,9 +33,7 @@ export function targetHours(
     : days * 24;
 }
 
-export type SlaClockFor = (
-  conversation: Pick<Conversation, 'inbox' | 'tier' | 'priority'>
-) => SlaClock | null;
+export type SlaClockFor = (conversation: PolicyKey) => SlaClock | null;
 
 export type SlaTargetName = 'response' | 'resolution' | 'reply';
 
@@ -61,16 +59,64 @@ export function deadline(
     : new Date(from.getTime() + afterHours * HOUR);
 }
 
-/** The policy a conversation falls under: its tier's, else the default; then the target for its priority. */
+type PolicyKey = Pick<Conversation, 'inbox' | 'tier' | 'priority'>;
+
+/** The policy a conversation falls under: its tier's, else the default. */
+const policyOf = (
+  sla: ResolvedConfig['sla'],
+  { tier }: Pick<Conversation, 'tier'>
+): SlaPolicy | undefined =>
+  (tier ? sla?.tiers?.[tier] : undefined) ?? sla?.default;
+
+/**
+ * Since when the customer waits for a reply, `last` being the last public word
+ * of a person. Resolved with the customer's, they still wait for one, as when
+ * it is reopened: resolving first must not be a way around the least wait.
+ */
+export const waitsSince = (
+  { status, waitingSince }: Pick<Conversation, 'status' | 'waitingSince'>,
+  last?: Pick<Message, 'authorType' | 'createdAt'> | null
+) =>
+  waitingSince ??
+  (status === 'resolved' && last?.authorType === 'contact'
+    ? last.createdAt
+    : null);
+
+/**
+ * When a reply written at `now` reaches the customer, or null for at once: not
+ * before the least wait since they began to wait, nor before a reply that is
+ * still held.
+ */
+export function deliveryTime({
+  waitingSince,
+  minimumMs,
+  lastHeld,
+  now,
+}: {
+  waitingSince: Date | null;
+  minimumMs: number;
+  lastHeld: Date | null;
+  now: Date;
+}) {
+  const at = Math.max(
+    waitingSince && minimumMs ? waitingSince.getTime() + minimumMs : 0,
+    lastHeld ? lastHeld.getTime() + 1 : 0
+  );
+  return at > now.getTime() ? new Date(at) : null;
+}
+
+/** The least wait of a conversation's policy in milliseconds; 0 when it has none. */
+export const minimumWaitFor =
+  (config: Pick<ResolvedConfig, 'sla'>) =>
+  (conversation: Pick<Conversation, 'tier'>) =>
+    (policyOf(config.sla, conversation)?.minResponseMinutes ?? 0) * 60_000;
+
+/** The clock of a conversation's policy, with the target for its priority. */
 export function slaClockFor(
   config: Pick<ResolvedConfig, 'sla' | 'inboxes' | 'teamClosed'>
 ): SlaClockFor {
   return conversation => {
-    const sla = config.sla;
-    if (!sla) return null;
-    const policy: SlaPolicy | undefined =
-      (conversation.tier ? sla.tiers?.[conversation.tier] : undefined) ??
-      sla.default;
+    const policy = policyOf(config.sla, conversation);
     const target = policy?.targets[conversation.priority];
     if (!target) return null;
     const hours =

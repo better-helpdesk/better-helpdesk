@@ -26,7 +26,9 @@ Identity tokens are HS256 JWTs signed with `identityTokenSecret`, and expire. Ev
 
 The codes that confirm an address are signed the same way, with a key of their own; [below](#codes-that-confirm-an-address) is how they are guarded.
 
-Rating links, which let a customer rate a resolved conversation from the reply email, are signed with a key the package generates and keeps in its own `setting` table, and expire after 30 days. A link opens a small page with a button, and only the button records the rating, so a mail scanner that follows every link rates nothing. The page refuses to be framed and sends no referrer, because its URL carries the signature.
+Rating links, which let a customer rate a resolved conversation from the reply email, are signed with a key the package generates and keeps in its own `setting` table, and expire after 30 days. A link opens a small page with a button, and only the button records the rating, so a mail scanner that follows every link rates nothing. The page refuses to be framed and sends no referrer, because its URL carries the signature. The links of a customer an agent [removed](/docs/identity/trust#people-an-agent-adds-or-removes) from the conversation are refused like a forged one.
+
+The link in a [`customer-added`](/docs/email/messages#customer-added) email may carry a signature too, made with a key of its own over the conversation, the invited address and an expiry 30 days ahead. It lets whoever has the link ask for a code to that address and nothing more: the conversation opens for the code, not for the link. The answer never names the address. A link that is forged, expired or for another conversation, and one whose reader was removed or blocked, all get the same 404 and send nothing.
 
 ## Rate limits
 
@@ -34,7 +36,7 @@ Anything a stranger can trigger costs something: a row, an email, perhaps a call
 
 | What | Limit per hour | Counted by |
 | --- | --- | --- |
-| Visitor writes: new conversations, messages, uploads | `anonymousRateLimit`, default 20 | Client address; an IPv6 address counts as its whole /64 |
+| Visitor writes: new conversations, messages, uploads, codes asked for, invitations followed | `anonymousRateLimit`, default 20 | Client address; an IPv6 address counts as its whole /64 |
 | Signed-in customer writes | `customerRateLimit`, default 60 | Contact |
 | Inbound mail from one address | 30 | Sender address, signed and unsigned mail apart |
 | Inbound mail from one domain | 100 | Sender domain, signed and unsigned mail apart |
@@ -72,11 +74,15 @@ Mail reaches the helpdesk through a relay, and relays differ in what they check.
 
 What follows from that:
 
-- Only a verified message from someone already on a conversation is added to it. Anything else opens a new conversation, because the reference in a plus-address can be guessed.
+- Only a verified message from someone already on a conversation is added to it. Anything else opens a new conversation, because the reference in a plus-address can be guessed. Someone an agent removed from the conversation is no longer on it.
 - An automatic reply or a bounce that is not signed is discarded. One that is signed is kept as an internal note on the conversation it answers; it never opens a conversation or reopens one.
 - A message is stored once. A relay that delivers it again is answered without a second copy.
 
 The raw message may be up to 25 MiB, with headers up to 64 KiB. DNS lookups for DKIM keys use the system resolver unless you pass `dnsResolver`.
+
+## Replies the customer does not have yet
+
+A reply held for a [minimum response time](/docs/inbox/sla#set-a-minimum-response-time) must not be readable before its time, or the wait means nothing. It is stored as an internal message until it arrives, so everything that keeps notes from customers keeps it from them as well: the widget's routes, its event stream, file downloads and the text AI drafts are written from. The conversation's own row stays as it was, so neither its status nor its order in the customer's list gives away that someone answered. Your own code that reads the `message` table has to leave out `internal` rows in the same way before it shows anything to a customer.
 
 ## Bounds on input
 

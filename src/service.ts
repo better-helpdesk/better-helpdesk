@@ -33,14 +33,23 @@ import {
   type IdentityInput,
   isLocked,
   type Message,
+  NOTIFY_DELAY,
   type Person,
+  samePerson,
 } from './db/store';
 import { formatReference, referenceCode } from './domain';
 import { emit, emitUpdated } from './events';
 import { verifyIdentityToken } from './identity-token';
 import { publishChange } from './realtime';
 import { plainText } from './rich';
-import { deadline, hoursBetween, slaPatch, targetHours } from './sla';
+import {
+  deadline,
+  deliveryTime,
+  hoursBetween,
+  slaPatch,
+  targetHours,
+  waitsSince,
+} from './sla';
 import { nextOpening, openCutoff } from './ui/hours';
 import { nextWorkday } from './ui/i18n';
 import { clip, unlabelLinks } from './ui/rich';
@@ -75,7 +84,7 @@ export class HelpdeskError extends Error {
     message: string,
     /** The conversations a bulk change failed on. */
     readonly ids?: string[],
-    /** Tells apart refusals that share a status. */
+    /** What a client tells apart when one status has several reasons. */
     readonly code?: string
   ) {
     super(message);
@@ -127,6 +136,11 @@ export function normalizeEmail(email: string) {
   return email.trim().toLowerCase();
 }
 
+function isSignature(given: string, expected: string) {
+  const [a, b] = [Buffer.from(given), Buffer.from(expected)];
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
 function toLocale(value: string | null | undefined): Locale {
   const tag = value?.toLowerCase() ?? '';
   return tag.startsWith('de')
@@ -166,6 +180,7 @@ export function ipBucket(ip: string) {
 }
 
 const RATING_LINK_DAYS = 30;
+const INVITATION_DAYS = 30;
 const MAX_TAGS = 50;
 const uuid = z.uuid();
 const RATINGS = ['good', 'bad', '1', '2', '3', '4', '5'] as const;
@@ -343,40 +358,75 @@ export function createHelpdesk(input: HelpdeskConfig) {
     return identity;
   }
 
-  /** The address a customer proved, if any: by a code, or by the host's word. */
-  const provenAddress = ({ identity, contact, visitor }: Customer) =>
-    (visitor?.confirmed && contact?.email) ||
-    (identity?.user.emailVerified &&
-      identity.user.email &&
-      normalizeEmail(identity.user.email)) ||
-    null;
+  /** What a customer is known by, for what they may see. */
+  async function accessOf({ identity, contact, companies, visitor }: Customer) {
+    const own = identity?.user.email && normalizeEmail(identity.user.email);
+    const typed = visitor && !visitor.confirmed;
+    // Writing would join them to whoever holds the address they proved; until
+    // then a removal of that contact holds for them all the same.
+    const holder =
+      own && identity?.user.emailVerified ? await store.holderOf(own) : null;
+    return {
+      contactId: contact?.id ?? null,
+      contacts: [contact?.id, holder].flatMap(id => id ?? []),
+      companyIds: companies.map(c => c.id),
+      byCode: visitor?.confirmed ?? false,
+      proven:
+        (visitor?.confirmed && contact?.email) ||
+        (identity?.user.emailVerified && own) ||
+        null,
+      // An address a visitor only typed says nothing about who they are.
+      addresses: typed
+        ? []
+        : [
+            ...new Set(
+              [own, contact?.email].filter((v): v is string => Boolean(v))
+            ),
+          ],
+    };
+  }
 
   /** `locked` for one that opens to them once they prove the address they typed; null keeps it unsaid. */
   async function accessTo(
     customer: Customer,
     conversation: Conversation
   ): Promise<'open' | 'locked' | null> {
+    const { contactId, contacts, companyIds, byCode, proven, addresses } =
+      await accessOf(customer);
+    const rows = await store.participantRows(conversation.id);
+    // First, since it outlasts every way in.
+    if (
+      rows.some(
+        r =>
+          r.removedAt &&
+          (contacts.includes(r.contactId) ||
+            (r.email && addresses.includes(r.email)))
+      )
+    ) {
+      return null;
+    }
     if (
       conversation.sharedWithCompany &&
       conversation.companyId &&
-      customer.companies.some(c => c.id === conversation.companyId)
+      companyIds.includes(conversation.companyId)
     ) {
       return 'open';
     }
-    const { contact } = customer;
-    if (!contact) return null;
-    const row = (await store.participantRows(conversation.id)).find(
-      r => r.contactId === contact.id
+    const locked = rows.some(
+      r => r.contactId === contactId && isLocked(r) && r.email !== proven
     );
-    if (row && isLocked(row) && row.email !== provenAddress(customer)) {
-      return 'locked';
+    if (contactId && conversation.contactId === contactId && !locked) {
+      return 'open';
     }
-    if (conversation.contactId === contact.id) return 'open';
-    return row &&
-      (!customer.visitor?.confirmed ||
-        (await store.isOpenToCode(conversation.id)))
-      ? 'open'
-      : null;
+    const listed =
+      rows.some(
+        r =>
+          !r.removedAt &&
+          ((r.contactId === contactId && !locked) ||
+            (r.invitedAt !== null && r.email !== null && r.email === proven))
+      ) &&
+      (!byCode || (await store.isOpenToCode(conversation.id)));
+    return listed ? 'open' : locked ? 'locked' : null;
   }
 
   const canCustomerSee = async (
@@ -384,25 +434,23 @@ export function createHelpdesk(input: HelpdeskConfig) {
     conversation: Conversation
   ) => (await accessTo(customer, conversation)) === 'open';
 
-  const listVisible = (customer: Customer) =>
-    store.listCustomerConversations(
-      customer.contact?.id ?? null,
-      customer.companies.map(c => c.id),
-      {
-        byCode: customer.visitor?.confirmed,
-        proven: provenAddress(customer),
-      }
-    );
+  async function listVisible(customer: Customer) {
+    const { contactId, companyIds, ...access } = await accessOf(customer);
+    const list = () =>
+      store.listCustomerConversations(contactId, companyIds, access);
+    const conversations = await list();
+    return (await settleAll(conversations)) ? list() : conversations;
+  }
 
   /**
    * What a merge locked for the customer until they prove the address they
    * typed. Of what they opened themselves they may be told that it is there,
    * of anything else nothing.
    */
-  const listLocked = async (customer: Customer) =>
-    customer.contact
-      ? store.listLocked(customer.contact.id, provenAddress(customer))
-      : [];
+  async function listLocked(customer: Customer) {
+    const { contactId, proven } = await accessOf(customer);
+    return contactId ? store.listLocked(contactId, proven) : [];
+  }
 
   async function requireVisible(customer: Customer, id: string) {
     const conversation = UUID.test(id) ? await store.getConversation(id) : null;
@@ -422,7 +470,29 @@ export function createHelpdesk(input: HelpdeskConfig) {
         access === 'locked' ? access : undefined
       );
     }
-    return conversation;
+    return settle(conversation);
+  }
+
+  /** Where a conversation that was merged away goes on, if the customer may read it there. */
+  async function goesOnIn(customer: Customer, conversation: Conversation) {
+    if (!conversation.mergedIntoId) return null;
+    const target = await followMerges(conversation);
+    return target && (await canCustomerSee(customer, target))
+      ? target.id
+      : null;
+  }
+
+  // People on a conversation ----------------------------------------------------
+
+  /** The contacts of a conversation by person; see `samePerson`. */
+  function groupPeople(people: Person[]) {
+    const groups: Person[][] = [];
+    for (const person of people) {
+      const group = groups.find(g => g.some(p => samePerson(p, person)));
+      if (group) group.push(person);
+      else groups.push([person]);
+    }
+    return groups;
   }
 
   /**
@@ -432,6 +502,437 @@ export function createHelpdesk(input: HelpdeskConfig) {
    */
   const isLockedElsewhere = (p: Person) =>
     p.locked && p.email !== p.contact.email?.toLowerCase();
+
+  /** No reply may go to the customer by mail any more. */
+  const isCutOff = (people: Person[], customerId: string) =>
+    isOut(people, customerId) ||
+    people.some(p => p.contact.id === customerId && isLockedElsewhere(p));
+
+  /**
+   * Who a reply is mailed to: the customer alone. Once they are cut off it is
+   * everyone left, but never an address nobody vouched for, nor a visitor whom
+   * a code does not let in.
+   */
+  async function mailedReplies(
+    conversation: Conversation,
+    people: Person[],
+    customer: Contact
+  ) {
+    if (!isCutOff(people, customer.id)) {
+      // As `people` has them, which is what was just checked.
+      const own = people.find(p => p.contact.id === customer.id);
+      return [own?.contact ?? customer];
+    }
+    const byCode = await store.isOpenToCode(conversation.id);
+    return groupPeople(people).flatMap(group => {
+      const reader = group.find(
+        p =>
+          !p.contact.blocked &&
+          !p.locked &&
+          (p.invitedAt || (p.proven && (byCode || p.account || !p.reachable)))
+      );
+      return reader && !group.some(p => p.removedAt) ? [reader.contact] : [];
+    });
+  }
+
+  /** The conversation's people as agents see them: one entry a person, its own contact first. */
+  async function peopleOn(conversation: Conversation) {
+    const people = await store.listPeople(conversation);
+    const customer = people.find(p => p.main);
+    const mailed = customer
+      ? await mailedReplies(conversation, people, customer.contact)
+      : [];
+    return groupPeople(people).map(group => {
+      const [first] = group as [Person];
+      const removed = group.find(p => p.removedAt);
+      return {
+        id: first.contact.id,
+        name: group.find(p => p.contact.name)?.contact.name ?? null,
+        email: first.contact.email,
+        main: group.some(p => p.main),
+        /** Their address is only what they typed, or what a host never verified. */
+        unconfirmed: first.alone,
+        removedAt: removed?.removedAt ?? null,
+        /** A merge locked it for them until their address is proven. */
+        locked: group.every(p => p.locked),
+        /** Replies go to them by email, where the host sends any. */
+        mailed: group.some(p =>
+          mailed.some(c => c.id === p.contact.id && c.email && !c.blocked)
+        ),
+        /** Every contact behind the entry, for the ids the timeline names. */
+        contactIds: group.map(p => p.contact.id),
+      };
+    });
+  }
+
+  /** Whether the person behind a contact was removed, by whichever contact of theirs. */
+  const isOut = (people: Person[], contactId: string) =>
+    groupPeople(people).some(
+      group =>
+        group.some(p => p.contact.id === contactId) &&
+        group.some(p => p.removedAt)
+    );
+
+  const isRemoved = async (conversation: Conversation, contactId: string) =>
+    isOut(await store.listPeople(conversation), contactId);
+
+  /**
+   * Lets a contact, or whoever proves an address, read and write along. An
+   * address goes to a contact nobody but its holder can come in by: a visitor
+   * who merely typed it is never let in, or anyone could ask for a stranger's
+   * invitation.
+   */
+  async function addPerson(
+    conversation: Conversation,
+    input: { contactId: string } | { email: string; name?: string },
+    agentId: string
+  ) {
+    refuseMerged(conversation);
+    const byAddress = async (email: string, name?: string | null) =>
+      (await store.findContactForAddress(email)) ??
+      (await store.createContact(
+        { name: name || null, email },
+        { channel: 'email', externalId: email, verified: false }
+      ));
+    let contact: Contact;
+    if ('email' in input) {
+      contact = await byAddress(normalizeEmail(input.email), input.name);
+    } else {
+      const named = await store.getContact(input.contactId);
+      if (!named) throw new HelpdeskError(400, 'Unknown contact');
+      const known = (await store.listPeople(conversation)).some(
+        p => p.contact.id === named.id
+      );
+      const identities = await store.listIdentities(named.id);
+      const typed =
+        identities.some(i => i.channel === 'visitor') &&
+        !identities.some(i => i.verified);
+      contact =
+        !known && typed && named.email
+          ? await byAddress(normalizeEmail(named.email), named.name)
+          : named;
+    }
+    await refuseBlocked(contact);
+    const result = await store.invite(conversation.id, contact);
+    if (!result) return;
+    if (result === 'kept-out') {
+      throw new HelpdeskError(
+        409,
+        'The address they go by was removed',
+        undefined,
+        'removed'
+      );
+    }
+    await peopleChanged(conversation, 'participant.added', contact.id, agentId);
+    if (
+      result === 'added' &&
+      config.email &&
+      config.inboxes[conversation.inbox]?.widgetUrl
+    ) {
+      await store.enqueueJob('notify-added', {
+        conversationId: conversation.id,
+        contactId: contact.id,
+      });
+    }
+  }
+
+  async function removePerson(
+    conversation: Conversation,
+    contactId: string,
+    agentId: string
+  ) {
+    refuseMerged(conversation);
+    if (!(await store.getContact(contactId))) {
+      throw new HelpdeskError(404, 'Not found');
+    }
+    if (await store.removePerson(conversation.id, contactId)) {
+      await peopleChanged(
+        conversation,
+        'participant.removed',
+        contactId,
+        agentId
+      );
+    }
+  }
+
+  async function peopleChanged(
+    conversation: Conversation,
+    kind: 'participant.added' | 'participant.removed',
+    contactId: string,
+    agentId: string
+  ) {
+    await store.recordEvents([
+      {
+        conversationId: conversation.id,
+        agentId,
+        kind,
+        data: { contactId },
+      },
+    ]);
+    await publishChange(config.realtime, {
+      conversationId: conversation.id,
+      kind: 'conversation',
+    });
+  }
+
+  /** Whether a code sent to an address opens the conversation for someone invited by it. */
+  async function opensByCode(conversation: Conversation) {
+    return (
+      Boolean(config.inboxes[conversation.inbox]?.verifyEmail) &&
+      (await store.isOpenToCode(conversation.id))
+    );
+  }
+
+  const invitationSignature = (
+    secret: string,
+    conversationId: string,
+    email: string,
+    expires: number
+  ) =>
+    createHmac('sha256', secret)
+      .update(`invite:${conversationId}:${email}:${expires}`)
+      .digest('base64url');
+
+  /**
+   * Where someone an agent added reads the conversation. Its signature lets
+   * the page ask for a code to the address it was sent to, and nothing else.
+   */
+  async function invitationUrl(conversation: Conversation, person: Person) {
+    const page = config.inboxes[conversation.inbox]?.widgetUrl;
+    const { email } = person.contact;
+    if (!page || !email) return null;
+    const url = new URL(page);
+    url.searchParams.set('helpdesk', conversation.id);
+    if (!person.account && (await opensByCode(conversation))) {
+      const expires =
+        Math.floor(clock().getTime() / 1000) + INVITATION_DAYS * 86_400;
+      const signature = invitationSignature(
+        await ownSecret('invitation-secret'),
+        conversation.id,
+        normalizeEmail(email),
+        expires
+      );
+      url.searchParams.set('helpdesk-invite', `${expires}.${signature}`);
+    }
+    return url.toString();
+  }
+
+  /**
+   * Sends a code to the address an invitation was made for. The address itself
+   * is never named to the page: the link may have been passed on. Every reason
+   * to refuse reads as a conversation that is not there.
+   */
+  async function acceptInvitation(
+    request: Request,
+    conversationId: string,
+    invitation: string
+  ) {
+    await limitAnonymous(request);
+    const conversation = UUID.test(conversationId)
+      ? await followMerges(await store.getConversation(conversationId))
+      : null;
+    const [until = '', given = ''] = invitation.split('.');
+    const expires = Number(until);
+    if (
+      !conversation ||
+      !Number.isSafeInteger(expires) ||
+      expires < clock().getTime() / 1000 ||
+      !(await opensByCode(conversation))
+    ) {
+      throw new HelpdeskError(404, 'Not found');
+    }
+    const secret = await ownSecret('invitation-secret');
+    const email = groupPeople(await store.listPeople(conversation))
+      .filter(g => g.some(p => p.invitedAt) && !g.some(p => p.removedAt))
+      .flatMap(g => (g[0]?.contact.email ? [g[0].contact.email] : []))
+      .map(normalizeEmail)
+      .find(address =>
+        isSignature(
+          given,
+          invitationSignature(secret, conversationId, address, expires)
+        )
+      );
+    const customer = await resolveCustomer(request, { create: false });
+    if (!email || customer.identity || (await store.isEmailBlocked(email))) {
+      throw new HelpdeskError(404, 'Not found');
+    }
+    let { contact, visitor } = customer;
+    let visitorToken: string | undefined;
+    // Another address on the same browser is another person, as on the form.
+    if (!contact || !visitor || contact.email !== email) {
+      ({ contact, visitor, visitorToken } = await newVisitor({ email }));
+    }
+    if (!(await requestCode(visitor, contact, email))) {
+      throw new HelpdeskError(429, 'Too many requests');
+    }
+    return { visitorToken, inbox: conversation.inbox };
+  }
+
+  // Replies held for a least wait -----------------------------------------------
+
+  /** Delivers what is due, or with `through` that reply and those before it, and reports it as any reply is. */
+  async function deliver(conversationId: string, through?: string) {
+    const done = await store.deliverHeld(conversationId, through);
+    if (!done) return null;
+    const { before, updated, delivered, statusBy } = done;
+    for (const message of delivered) {
+      await emit(config, {
+        kind: 'message.created',
+        conversation: updated,
+        message,
+        internal: false,
+      });
+    }
+    // A status chosen meanwhile is a change of its own; the reply's is not. No
+    // reply resolves by itself, so without an agent's name host code chose that.
+    if (
+      statusBy ||
+      (updated.status === 'resolved' && before.status !== 'resolved')
+    ) {
+      await emitUpdated(
+        config,
+        before,
+        updated,
+        { status: updated.status, snoozedUntil: updated.snoozedUntil },
+        statusBy
+      );
+    }
+    return updated;
+  }
+
+  const isDue = ({ heldUntil }: Conversation) =>
+    heldUntil !== null && heldUntil <= clock();
+
+  /**
+   * The conversation with every due reply delivered. Whoever reads or changes
+   * one goes through here, so a late jobs run holds nothing back.
+   */
+  async function settle(conversation: Conversation): Promise<Conversation> {
+    if (!isDue(conversation)) return conversation;
+    try {
+      await deliver(conversation.id);
+    } catch (error) {
+      console.error(`[helpdesk] delivering ${conversation.id} failed`, error);
+      return conversation;
+    }
+    return (await store.getConversation(conversation.id)) ?? conversation;
+  }
+
+  /** True when a reply was due in any of them, so the list is read again. */
+  async function settleAll(conversations: Conversation[]) {
+    const due = conversations.filter(isDue);
+    for (const conversation of due) await settle(conversation);
+    return due.length > 0;
+  }
+
+  async function deliverDue(ids?: string[]) {
+    let delivered = 0;
+    const errors: unknown[] = [];
+    for (const id of await store.heldDue(ids)) {
+      try {
+        if (await deliver(id)) delivered++;
+      } catch (error) {
+        errors.push(error);
+        console.error(`[helpdesk] delivering ${id} failed`, error);
+      }
+    }
+    return { delivered, failed: errors.length > 0 };
+  }
+
+  /** What a resolved conversation ended on, which says whether the customer still waits; read for no other. */
+  const lastWord = async ({ id, status }: Conversation) =>
+    status === 'resolved'
+      ? (await store.lastMessages([id])).get(id)
+      : undefined;
+
+  /**
+   * When a reply written now would reach the customer; null for at once.
+   * `last` is the last public word of a person in it, and `lastHeld` when a
+   * reply that is held already goes out; the next one unless given.
+   */
+  function nextReplyAt(
+    conversation: Conversation,
+    last: Message | undefined,
+    lastHeld: Date | null = conversation.heldUntil
+  ) {
+    return deliveryTime({
+      waitingSince: waitsSince(conversation, last),
+      minimumMs: config.minimumWait(conversation),
+      lastHeld,
+      now: clock(),
+    });
+  }
+
+  const heldError = (reason: 'missing' | 'sent' | 'forbidden') =>
+    reason === 'missing'
+      ? new HelpdeskError(404, 'Not found')
+      : reason === 'forbidden'
+        ? new HelpdeskError(403, 'Only the author can change this')
+        : new HelpdeskError(409, 'Already sent');
+
+  /** Sends a held reply now, with any held before it, so they arrive in order. */
+  async function sendHeld(
+    conversation: Conversation,
+    messageId: string,
+    agentId: string
+  ) {
+    if (!(await deliver(conversation.id, messageId))) {
+      const message = await store.getMessage(messageId);
+      throw heldError(
+        message?.conversationId === conversation.id ? 'sent' : 'missing'
+      );
+    }
+    await store.recordEvents([
+      { conversationId: conversation.id, agentId, kind: 'reply.sent-now' },
+    ]);
+  }
+
+  async function editHeld(
+    conversation: Conversation,
+    messageId: string,
+    agentId: string,
+    body: string
+  ) {
+    const result = await store.editHeld(
+      conversation.id,
+      messageId,
+      agentId,
+      body
+    );
+    if (result !== 'edited') throw heldError(result);
+    await store.recordEvents([
+      { conversationId: conversation.id, agentId, kind: 'reply.edited' },
+    ]);
+    await heldChanged(conversation.id);
+  }
+
+  async function deleteHeld(
+    conversation: Conversation,
+    messageId: string,
+    agentId: string
+  ) {
+    const result = await store.deleteHeld(conversation.id, messageId);
+    if (typeof result === 'string') throw heldError(result);
+    await store.recordEvents([
+      { conversationId: conversation.id, agentId, kind: 'reply.deleted' },
+    ]);
+    await emitUpdated(
+      config,
+      result.before,
+      result.updated,
+      result.patch,
+      agentId
+    );
+    await heldChanged(conversation.id);
+  }
+
+  /** Tells the agents' streams alone about a held reply. */
+  const heldChanged = (conversationId: string) =>
+    publishChange(config.realtime, {
+      conversationId,
+      kind: 'message',
+      internal: true,
+    });
 
   async function namedOrgs(identity: Identity | null) {
     const orgs = identity?.orgs ?? [];
@@ -597,6 +1098,29 @@ export function createHelpdesk(input: HelpdeskConfig) {
     return changed;
   }
 
+  /** A contact for someone who typed `email`, and the token their browser keeps. */
+  async function newVisitor(values: Insert<'contact'> & { email: string }) {
+    const visitorToken = randomBytes(32).toString('base64url');
+    const contact = await store.createContact(
+      { ...values, lastSeenAt: clock() },
+      {
+        channel: 'visitor',
+        externalId: hashToken(visitorToken),
+        verified: false,
+      }
+    );
+    await store.addIdentity(contact.id, {
+      channel: 'email',
+      externalId: values.email,
+      verified: false,
+    });
+    const visitor: Visitor = {
+      token: hashToken(visitorToken),
+      confirmed: false,
+    };
+    return { contact, visitor, visitorToken };
+  }
+
   const priorityValue = z
     .string()
     .refine(p => config.priorities.includes(p), 'Unknown priority');
@@ -682,32 +1206,15 @@ export function createHelpdesk(input: HelpdeskConfig) {
       // Another address on the same browser is another person, never a way
       // to write into the first one's contact.
       if (customer.contact?.email !== normalizeEmail(data.email)) {
-        visitorToken = randomBytes(32).toString('base64url');
-        const contact = await store.createContact(
-          {
-            name: data.name ?? null,
-            email: normalizeEmail(data.email),
-            locale: data.context?.locale ?? null,
-            leadStage:
-              data.inbox === 'sales' ? (config.leadStages[0] ?? null) : null,
-            lastSeenAt: clock(),
-          },
-          {
-            channel: 'visitor',
-            externalId: hashToken(visitorToken),
-            verified: false,
-          }
-        );
-        await store.addIdentity(contact.id, {
-          channel: 'email',
-          externalId: normalizeEmail(data.email),
-          verified: false,
+        const started = await newVisitor({
+          name: data.name ?? null,
+          email: normalizeEmail(data.email),
+          locale: data.context?.locale ?? null,
+          leadStage:
+            data.inbox === 'sales' ? (config.leadStages[0] ?? null) : null,
         });
-        customer = {
-          ...customer,
-          contact,
-          visitor: { token: hashToken(visitorToken), confirmed: false },
-        };
+        visitorToken = started.visitorToken;
+        customer = { ...customer, ...started };
       }
     }
 
@@ -993,7 +1500,7 @@ export function createHelpdesk(input: HelpdeskConfig) {
       files.map(f => f.id),
       // The customer is mailed what they have not read in the widget by then.
       values.authorType !== 'contact' && !values.internal
-        ? { notifyAt: new Date(Date.now() + 2 * 60_000) }
+        ? { notifyAt: new Date(Date.now() + NOTIFY_DELAY) }
         : {}
     );
     if (!message) throw new HelpdeskError(400, 'Unknown attachment');
@@ -1078,7 +1585,7 @@ export function createHelpdesk(input: HelpdeskConfig) {
           conversationId: conversation.id,
           contactId: conversation.contactId,
         },
-        { runAt: new Date(Date.now() + 2 * 60_000) }
+        { runAt: new Date(Date.now() + NOTIFY_DELAY) }
       );
       await emit(config, {
         kind: 'conversation.created',
@@ -1157,7 +1664,9 @@ export function createHelpdesk(input: HelpdeskConfig) {
     notify: string[],
     claim: boolean
   ) {
-    const { internal } = message;
+    // A held reply is stored as an internal message until it is delivered.
+    const held = message.deliverAt !== null;
+    const internal = message.internal && !held;
     const claimed =
       claim && !internal && !conversation.assigneeId
         ? await store.updateConversation(conversation.id, {
@@ -1170,9 +1679,8 @@ export function createHelpdesk(input: HelpdeskConfig) {
       });
     }
     const team = notify.length > 0 ? await store.listAgents() : [];
-    const agentIds = team
-      .filter(a => a.id !== agentId && notify.includes(a.id))
-      .map(a => a.id);
+    const agents = team.filter(a => a.id !== agentId && notify.includes(a.id));
+    const agentIds = agents.map(a => a.id);
     if (agentIds.length > 0) {
       await store.recordEvents([
         {
@@ -1187,7 +1695,21 @@ export function createHelpdesk(input: HelpdeskConfig) {
         agentIds,
       });
     }
-    await messageCreated(message);
+    await (held ? heldChanged(conversation.id) : messageCreated(message));
+    if (agents.length > 0 && config.onEvent) {
+      const current = await store.getConversation(conversation.id);
+      const author =
+        team.find(a => a.id === agentId) ?? (await store.getAgent(agentId));
+      if (current && author) {
+        await emit(config, {
+          kind: 'agent.mentioned',
+          conversation: current,
+          message,
+          author,
+          agents,
+        });
+      }
+    }
     if (claimed) {
       await emitUpdated(
         config,
@@ -1200,10 +1722,13 @@ export function createHelpdesk(input: HelpdeskConfig) {
   }
 
   /**
-   * Shows the customer that an agent is writing. The composer repeats it
-   * while the agent types; a repeat inside half the window writes nothing.
+   * Shows the customer that an agent is writing, unless the reply would be
+   * held. The composer repeats it while the agent types; a repeat inside half
+   * the window writes nothing.
    */
   async function agentTyping(conversation: Conversation) {
+    const last = await lastWord(conversation);
+    if (nextReplyAt(conversation, last)) return;
     const now = clock().getTime();
     if (
       conversation.agentTypingUntil &&
@@ -1259,26 +1784,26 @@ export function createHelpdesk(input: HelpdeskConfig) {
   }
 
   /**
-   * One mail to each agent, on their own: an address that is refused costs the
+   * One mail to each, on their own: an address that is refused costs the
    * others neither their mail nor a second copy, since the retry leaves out
    * those who have it.
    */
-  async function mailAgents(
+  async function mailEach<T extends { id: string; email: string | null }>(
     payload: Record<string, unknown>,
     conversation: Conversation,
     kind: Parameters<typeof recordEmails>[1],
-    recipients: Agent[],
-    write: (to: string) => HelpdeskEmail
+    recipients: T[],
+    write: (to: string, recipient: T) => HelpdeskEmail | Promise<HelpdeskEmail>
   ) {
     const reached = [...((payload.reached as string[] | undefined) ?? [])];
     const sent: string[] = [];
     const errors: unknown[] = [];
-    for (const agent of recipients) {
-      if (!agent.email || reached.includes(agent.id)) continue;
+    for (const recipient of recipients) {
+      if (!recipient.email || reached.includes(recipient.id)) continue;
       try {
-        await sendEmail(write(agent.email));
-        reached.push(agent.id);
-        sent.push(agent.email);
+        await sendEmail(await write(recipient.email, recipient));
+        reached.push(recipient.id);
+        sent.push(recipient.email);
       } catch (error) {
         errors.push(error);
       }
@@ -1369,7 +1894,7 @@ export function createHelpdesk(input: HelpdeskConfig) {
         ? ((await store.getMessage(String(payload.messageId)))?.body ?? '')
         : text.last;
       const recipients = await agentRecipients(conversation);
-      await mailAgents(
+      await mailEach(
         payload,
         conversation,
         reopened ? 'agent-reopened' : 'agent-new',
@@ -1399,7 +1924,7 @@ export function createHelpdesk(input: HelpdeskConfig) {
       const team = await store.listAgents();
       const recipients = team.filter(a => a.email && ids.includes(a.id));
       const author = team.find(a => a.id === message.agentId);
-      await mailAgents(
+      await mailEach(
         payload,
         conversation,
         'agent-mention',
@@ -1422,7 +1947,7 @@ export function createHelpdesk(input: HelpdeskConfig) {
 
     async 'notify-customer'(payload) {
       const message = await store.getMessage(String(payload.messageId));
-      if (!message) return;
+      if (!message || message.internal) return;
       const conversation = await store.getConversation(message.conversationId);
       if (!conversation) return;
       // Whom the agent answered: a merge since then moved the message into
@@ -1430,20 +1955,21 @@ export function createHelpdesk(input: HelpdeskConfig) {
       const answered = payload.conversationId
         ? await store.getConversation(String(payload.conversationId))
         : conversation;
+      const customer = answered?.contactId ?? String(payload.contactId);
+      const people = await store.listPeople(conversation);
+      // As it was just checked: a visitor can change the address in between.
+      const contact =
+        people.find(p => p.contact.id === customer)?.contact ??
+        (await store.getContact(customer));
+      if (!contact) return;
+      const cutOff = isCutOff(people, contact.id);
       if (
+        !cutOff &&
         answered?.customerSeenAt &&
         answered.customerSeenAt >= message.createdAt
       ) {
         return;
       }
-      const customer = answered?.contactId ?? String(payload.contactId);
-      const person = (await store.listPeople(conversation)).find(
-        p => p.contact.id === customer
-      );
-      if (person && isLockedElsewhere(person)) return;
-      // As it was just checked: a visitor can change the address in between.
-      const contact = person?.contact ?? (await store.getContact(customer));
-      if (!contact?.email) return;
       const agent = message.agentId
         ? await store.getAgent(message.agentId)
         : null;
@@ -1456,7 +1982,6 @@ export function createHelpdesk(input: HelpdeskConfig) {
         answered?.id === conversation.id
           ? thread
           : thread.filter(m => m.contactId === contact.id);
-      const inbound = own.filter(m => m.emailMessageId).at(-1);
       const ref = reference(answered ?? conversation);
       // Anyone can type any address into a public form; only words their
       // author proved come back in a subject we sign. Proving the address
@@ -1473,19 +1998,72 @@ export function createHelpdesk(input: HelpdeskConfig) {
         opening?.authorType === 'agent' ||
         (opening?.verified ??
           (await store.listIdentities(contact.id)).some(i => i.verified));
+      await mailEach(
+        payload,
+        conversation,
+        'customer-reply',
+        await mailedReplies(conversation, people, contact),
+        async (to, recipient) => ({
+          kind: 'customer-reply',
+          to,
+          locale: toLocale(recipient.locale),
+          reference: ref,
+          // The customer's own words, so not for whoever is mailed in their place.
+          subject:
+            proven && !cutOff ? (answered?.subject ?? undefined) : undefined,
+          body: message.body,
+          agentName: agent?.name ?? '',
+          replyTo: config.replyToAddress?.(ref),
+          inReplyTo:
+            (cutOff ? thread.filter(m => m.contactId === recipient.id) : own)
+              .filter(m => m.emailMessageId)
+              .at(-1)?.emailMessageId ?? undefined,
+          // Whoever holds the link rates, and that is for the customer alone.
+          ratingLinks:
+            answered && !cutOff ? await ratingLinks(answered) : undefined,
+        })
+      );
+    },
+
+    /** Tells someone an agent added where to read the conversation. */
+    async 'notify-added'(payload) {
+      const conversation = await followMerges(
+        await store.getConversation(String(payload.conversationId))
+      );
+      if (!conversation) return;
+      const people = await store.listPeople(conversation);
+      const person = people.find(p => p.contact.id === payload.contactId);
+      const url = person && (await invitationUrl(conversation, person));
+      if (
+        !person?.contact.email ||
+        !url ||
+        person.removedAt ||
+        person.contact.blocked
+      ) {
+        return;
+      }
+      // Someone we know nothing about yet likely shares the customer's language.
+      const locale = toLocale(
+        person.contact.locale ?? people.find(p => p.main)?.contact.locale
+      );
+      const ref = reference(conversation);
       await sendEmail({
-        kind: 'customer-reply',
-        to: contact.email,
-        locale: toLocale(contact.locale),
+        kind: 'customer-added',
+        to: person.contact.email,
+        locale,
         reference: ref,
-        subject: proven ? (answered?.subject ?? undefined) : undefined,
-        body: message.body,
-        agentName: agent?.name ?? '',
+        teamName: config.teamName?.[locale],
+        url,
+        needsAccount: person.account || !(await opensByCode(conversation)),
         replyTo: config.replyToAddress?.(ref),
-        inReplyTo: inbound?.emailMessageId ?? undefined,
-        ratingLinks: answered ? await ratingLinks(answered) : undefined,
       });
-      await recordEmails(conversation, 'customer-reply', [contact.email]);
+      await recordEmails(conversation, 'customer-added', [
+        person.contact.email,
+      ]);
+    },
+
+    async 'delete-files'(payload) {
+      await deleteObjects(payload.keys as string[]);
     },
 
     /**
@@ -1521,7 +2099,8 @@ export function createHelpdesk(input: HelpdeskConfig) {
       );
       if (!conversation) return;
       const contact = await store.getContact(conversation.contactId);
-      if (!contact?.email) return;
+      if (!contact?.email || (await isRemoved(conversation, contact.id)))
+        return;
       const ref = reference(conversation);
       const agents = await store.recentAgents(2);
       const responder = agents.length === 1 ? agents[0] : undefined;
@@ -1562,7 +2141,7 @@ export function createHelpdesk(input: HelpdeskConfig) {
       const stage = payload.stage === 'breach' ? 'breach' : 'warning';
       const text = await customerText(conversation);
       const recipients = await slaRecipients(conversation);
-      await mailAgents(payload, conversation, 'agent-sla', recipients, to => ({
+      await mailEach(payload, conversation, 'agent-sla', recipients, to => ({
         kind: 'agent-sla',
         to,
         locale: 'en',
@@ -1587,13 +2166,14 @@ export function createHelpdesk(input: HelpdeskConfig) {
       if (
         !conversation?.waitingSince ||
         conversation.status === 'resolved' ||
-        conversation.snoozedUntil
+        conversation.snoozedUntil ||
+        (conversation.heldUntil && conversation.heldStatus !== 'open')
       ) {
         return;
       }
       const text = await customerText(conversation);
       const recipients = await agentRecipients(conversation);
-      await mailAgents(
+      await mailEach(
         payload,
         conversation,
         'agent-reminder',
@@ -1688,6 +2268,15 @@ export function createHelpdesk(input: HelpdeskConfig) {
         if (!by || !since || duration === null) continue;
         const hours = targetHours(duration, since, targets.hours);
         if (target === 'respond' && c.firstRespondedAt) continue;
+        // The held reply arrives in time to meet it. A customer who wrote again
+        // still waits for a resolution.
+        if (
+          c.heldUntil &&
+          c.heldUntil <= by &&
+          (target !== 'resolve' || c.heldStatus !== 'open')
+        ) {
+          continue;
+        }
         const notice = c[`${target}Notice`];
         const paused = target === 'resolve' ? c.slaPausedSeconds / 3600 : 0;
         const stage =
@@ -1766,9 +2355,20 @@ export function createHelpdesk(input: HelpdeskConfig) {
       }
     }
 
-    const author = conversation
-      ? await onConversation(conversation, from)
-      : undefined;
+    if (conversation) conversation = await settle(conversation);
+    const people = conversation ? await store.listPeople(conversation) : [];
+    // Someone an agent removed is a stranger to the conversation, whichever
+    // contact their address leads to.
+    const removed = people.some(p => p.removedAt && p.email === from);
+    const author = removed
+      ? undefined
+      : people.find(
+          p =>
+            !p.removedAt &&
+            !isLockedElsewhere(p) &&
+            p.contact.email &&
+            normalizeEmail(p.contact.email) === from
+        )?.contact;
 
     // Budgets per address and per domain, signed and unsigned apart. A
     // signed reply from someone on the thread spends only its own, so a flood
@@ -1798,7 +2398,7 @@ export function createHelpdesk(input: HelpdeskConfig) {
     // reference number alone is easy to guess, so it has to answer our mail
     // or come from someone on the thread.
     if (mail.automated) {
-      if (conversation && (threaded || author)) {
+      if (conversation && !removed && (threaded || author)) {
         await store.appendMessage({
           conversationId: conversation.id,
           authorType: 'system',
@@ -1810,17 +2410,18 @@ export function createHelpdesk(input: HelpdeskConfig) {
       return;
     }
 
-    if (conversation && mail.verified) {
-      if (author) {
-        const contact = await linkVerified(
-          author,
-          { channel: 'email', externalId: from },
-          { byHost: false, name: mail.from.name }
-        );
-        if (
-          contact.id !== author.id &&
-          (await store.addParticipant(conversation.id, contact.id))
-        ) {
+    if (conversation && author && mail.verified) {
+      const contact = await linkVerified(
+        author,
+        { channel: 'email', externalId: from },
+        { byHost: false, name: mail.from.name }
+      );
+      const added =
+        contact.id !== author.id &&
+        (await store.addParticipant(conversation.id, contact.id));
+      // The proof may have led to a contact an agent removed by another address.
+      if (!(await isRemoved(conversation, contact.id))) {
+        if (added) {
           await store.recordEvents([
             {
               conversationId: conversation.id,
@@ -1901,15 +2502,6 @@ export function createHelpdesk(input: HelpdeskConfig) {
       current = await store.getConversation(current.mergedIntoId);
     }
     return current;
-  }
-
-  async function onConversation(conversation: Conversation, email: string) {
-    return (await store.listPeople(conversation)).find(
-      p =>
-        p.contact.email &&
-        normalizeEmail(p.contact.email) === email &&
-        !isLockedElsewhere(p)
-    )?.contact;
   }
 
   /**
@@ -2095,7 +2687,7 @@ export function createHelpdesk(input: HelpdeskConfig) {
   function transcript(messages: Message[]) {
     return messages
       .map(
-        m => `${m.authorType === 'agent' ? 'Support' : 'Customer'}: ${m.body}`
+        m => `${m.authorType === 'contact' ? 'Customer' : 'Support'}: ${m.body}`
       )
       .join('\n\n')
       .slice(0, 12_000);
@@ -2418,13 +3010,8 @@ export function createHelpdesk(input: HelpdeskConfig) {
     ) {
       return null;
     }
-    const expected = Buffer.from(
-      ratingSignature(await ratingSecret(), id, rating, expires)
-    );
-    const given = Buffer.from(params.get('s') ?? '');
-    if (given.length !== expected.length || !timingSafeEqual(given, expected)) {
-      return null;
-    }
+    const expected = ratingSignature(await ratingSecret(), id, rating, expires);
+    if (!isSignature(params.get('s') ?? '', expected)) return null;
     return { conversationId: id, rating } as const;
   }
 
@@ -2443,6 +3030,7 @@ export function createHelpdesk(input: HelpdeskConfig) {
     const started = Date.now();
     await refreshTeamClosed();
     const report = {
+      delivered: 0,
       woken: 0,
       reminders: 0,
       sla: 0,
@@ -2461,6 +3049,11 @@ export function createHelpdesk(input: HelpdeskConfig) {
         return 0;
       }
     };
+    report.delivered = await step('deliver', async () => {
+      const { delivered, failed } = await deliverDue();
+      if (failed) errors.push('deliver');
+      return delivered;
+    });
     report.woken = await step('wake', wakeSnoozed);
     report.reminders = await step('reminders', sendReminders);
     report.sla = await step('sla', sendSlaNotices);
@@ -2685,22 +3278,33 @@ export function createHelpdesk(input: HelpdeskConfig) {
   }
 
   /**
-   * The row update an agent's change makes to `conversation` as it stands, with
-   * whether it resolves it. `last` is its newest public message, needed when
-   * a resolved conversation is reopened.
+   * The row update an agent's change makes to `conversation` as it stands.
+   * `last` is the last public word of a person in it, needed when a resolved conversation
+   * is reopened. While a reply is held, the customer must not learn from the
+   * status that someone answered, so the status waits and comes with the reply.
    */
   function changePatch(
     conversation: Conversation,
-    data: ChangeInput,
-    last: Message | undefined
+    { status: chosen, ...given }: ChangeInput,
+    last: Message | undefined,
+    agentId: string | null
   ) {
-    const { subject, ...rest } = data;
+    const waits =
+      conversation.heldUntil !== null && conversation.status !== 'resolved';
+    const data = { ...given, status: waits ? undefined : chosen };
+    const { subject, status: next, ...rest } = data;
     const patch: Partial<Conversation> = {
       ...rest,
+      ...(next && { status: next }),
       ...(subject !== undefined ? { title: subject } : {}),
+      ...(chosen &&
+        conversation.heldUntil && {
+          heldStatus: chosen,
+          heldStatusBy: agentId,
+        }),
     };
     // A snooze left on an open thread would hold back its reminders.
-    if (data.status && data.status !== 'pending') patch.snoozedUntil = null;
+    if (chosen && chosen !== 'pending') patch.snoozedUntil = null;
     // Sharing was granted to one organization; it does not follow a move.
     if (
       data.companyId !== undefined &&
@@ -2709,9 +3313,7 @@ export function createHelpdesk(input: HelpdeskConfig) {
       patch.sharedWithCompany = false;
     }
     const now = clock();
-    const resolving =
-      data.status === 'resolved' && conversation.status !== 'resolved';
-    if (resolving) {
+    if (data.status === 'resolved' && conversation.status !== 'resolved') {
       patch.resolvedAt = now;
       patch.waitingSince = null;
     } else if (data.status && data.status !== 'resolved') {
@@ -2745,7 +3347,7 @@ export function createHelpdesk(input: HelpdeskConfig) {
         )
       );
     }
-    return { patch, resolving };
+    return patch;
   }
 
   /** Applies a change as `PATCH agent/conversations/{id}` does; `agentId` is null for host code. */
@@ -2757,22 +3359,27 @@ export function createHelpdesk(input: HelpdeskConfig) {
     refuseMerged(conversation);
     const data = await checkChange(changeInput.parse(raw));
     const last =
-      conversation.status === 'resolved'
-        ? (await store.lastMessages([conversation.id])).get(conversation.id)
+      data.status && data.status !== 'resolved'
+        ? await lastWord(conversation)
         : undefined;
-    const { patch, resolving } = changePatch(conversation, data, last);
-    // A concurrent resolve that lands first keeps its resolvedAt and its timeline row.
-    const updated = await store.updateConversation(conversation.id, patch, {
-      unlessResolved: resolving,
-    });
-    await emitUpdated(config, conversation, updated, patch, agentId);
-    return updated ?? (await store.getConversation(conversation.id));
+    // Planned on the row as it is once locked: a resolve that landed first keeps
+    // its time and its timeline row, and a reply delivered meanwhile takes no
+    // status with it that was chosen after.
+    const { changes } = await store.updateConversations(
+      [conversation.id],
+      current => changePatch(current, data, last, agentId)
+    );
+    const [change] = changes;
+    if (!change) return null;
+    const { before, updated, patch } = change;
+    await emitUpdated(config, before, updated, patch, agentId);
+    return updated;
   }
 
   async function requireConversation(id: string) {
     const conversation = UUID.test(id) ? await store.getConversation(id) : null;
     if (!conversation) throw new HelpdeskError(404, 'Not found');
-    return conversation;
+    return settle(conversation);
   }
 
   async function agentByUserId(externalUserId: string | undefined) {
@@ -2932,6 +3539,19 @@ export function createHelpdesk(input: HelpdeskConfig) {
     listVisible,
     listLocked,
     requireVisible,
+    goesOnIn,
+    settle,
+    settleAll,
+    deliverDue,
+    nextReplyAt,
+    sendHeld,
+    editHeld,
+    deleteHeld,
+    peopleOn,
+    isRemoved,
+    addPerson,
+    removePerson,
+    acceptInvitation,
     requireAgent,
     teamAwayUntil,
     reopensAt,
