@@ -185,6 +185,15 @@ const openToCode = and(
   notInSelect('contactId', 'identity', 'contactId', eq('channel', 'host'))
 );
 
+/** The rows that lock a conversation for a contact who proved `proven`, or nothing. */
+const lockedFor = (contactId: string, proven: string | null) =>
+  and(
+    eq('contactId', contactId),
+    eq('invitedAt', null),
+    ne('email', null),
+    proven && ne('email', proven)
+  );
+
 const TAGS = {
   conversation: ['conversation_tag', 'conversationId'],
   contact: ['contact_tag', 'contactId'],
@@ -229,6 +238,54 @@ const rateKey = (name: string) =>
 
 function latest<T extends Date | null>(a: T, b: Date | null): T {
   return (b && (!a || b > a) ? b : a) as T;
+}
+
+/** Someone on a conversation, as `listPeople` gives them. */
+export type Person = {
+  contact: Contact;
+  /** The conversation is filed under them. */
+  main: boolean;
+  /** They were on it before, not only counted in for this look. */
+  listed: boolean;
+  /** Nobody proved their address: a visitor typed it, or the host does not vouch for it. */
+  alone: boolean;
+  /** They sign in through the host. */
+  account: boolean;
+  /** They sign in through the host or come from a browser of their own. */
+  reachable: boolean;
+  /** They proved the address they go by: by a code, by signed mail or by the host's word. */
+  proven: boolean;
+  invitedAt: Date | null;
+  email: string | null;
+  /** It opens to them only once they proved the address the row names. */
+  locked: boolean;
+};
+
+/**
+ * A merge joined the conversation with one that a visitor who only typed an
+ * address could not read. The row then lets in who proves that address, and
+ * outweighs that the conversation may be filed under them.
+ */
+export const isLocked = (
+  row: Pick<Row<'participant'>, 'invitedAt' | 'email'>
+) => row.email !== null && !row.invitedAt;
+
+/**
+ * How a contact comes in, by its own identities. An account is certain to be
+ * the host's user, not to hold its address, and another address of theirs
+ * proves nothing about the one they go by.
+ */
+function standingOf(contact: Contact, own: Row<'identity'>[]) {
+  const account = own.some(i => i.channel === 'host');
+  const reachable = account || own.some(i => i.channel === 'visitor');
+  const proven = own.some(
+    i =>
+      i.verified &&
+      (i.channel === 'visitor' ||
+        (i.channel === 'email' &&
+          i.externalId === contact.email?.toLowerCase()))
+  );
+  return { account, reachable, proven, alone: reachable && !proven };
 }
 
 export type HelpdeskStore = ReturnType<typeof createStore>;
@@ -523,6 +580,62 @@ export function createStore(
     return rows.map(r => r.id);
   }
 
+  /**
+   * Everyone on a conversation, its own contact first. `alone` is a visitor who
+   * only typed an address, or an account the host never verified it for: nobody
+   * else with that address is the same person. `also` counts one contact in who
+   * may not be on it.
+   */
+  async function peopleOf(
+    conversation: Pick<Conversation, 'id' | 'contactId'>,
+    db = adapter,
+    also?: string
+  ): Promise<Person[]> {
+    const rows = await db.findMany<Row<'participant'>>('participant', {
+      where: eq('conversationId', conversation.id),
+    });
+    const ids = [
+      ...new Set([
+        conversation.contactId,
+        ...rows.map(r => r.contactId),
+        ...(also ? [also] : []),
+      ]),
+    ];
+    // Before the contacts: an address confirmed in between then still counts as
+    // typed, where the other way round the one they had before would be proven.
+    const identities = await db.findMany<Row<'identity'>>('identity', {
+      where: oneOf('contactId', ids),
+    });
+    const contacts = await withTags(
+      'contact',
+      await db.findMany<Row<'contact'>>('contact', { where: oneOf('id', ids) }),
+      db
+    );
+    return ids.flatMap(id => {
+      const contact = contacts.find(c => c.id === id);
+      if (!contact) return [];
+      const row = rows.find(r => r.contactId === id);
+      const standing = standingOf(
+        contact,
+        identities.filter(i => i.contactId === id)
+      );
+      return [
+        {
+          contact,
+          main: id === conversation.contactId,
+          listed: Boolean(row) || id === conversation.contactId,
+          ...standing,
+          invitedAt: row?.invitedAt ?? null,
+          email: row?.email ?? null,
+          locked:
+            row !== undefined &&
+            isLocked(row) &&
+            !(standing.proven && row.email === contact.email?.toLowerCase()),
+        },
+      ];
+    });
+  }
+
   const store = {
     adapter,
     options,
@@ -812,6 +925,10 @@ export function createStore(
         });
         const source = locked.find(r => r.id === sourceId);
         const target = locked.find(r => r.id === targetId);
+        const [ofSource, ofTarget] = [
+          await idsOf('conversation', eq('contactId', sourceId), tx),
+          await idsOf('conversation', eq('contactId', targetId), tx),
+        ];
         for (const model of [
           'conversation',
           'message',
@@ -824,18 +941,39 @@ export function createStore(
         }
         const sourceIn = await tx.findMany<Row<'participant'>>('participant', {
           where: eq('contactId', sourceId),
+          forUpdate: true,
         });
-        for (const { conversationId } of sourceIn) {
-          const already = await tx.count(
-            'participant',
-            and(eq('conversationId', conversationId), eq('contactId', targetId))
+        for (const { contactId: _, ...given } of sourceIn) {
+          const both = and(
+            eq('conversationId', given.conversationId),
+            eq('contactId', targetId)
           );
-          if (!already) {
-            await tx.create('participant', {
-              conversationId,
-              contactId: targetId,
+          const own = await tx.findOne<Row<'participant'>>('participant', {
+            where: both,
+            forUpdate: true,
+          });
+          if (!own) {
+            // Whichever of the two could read it, the merged person can.
+            if (isLocked(given) && ofTarget.includes(given.conversationId)) {
+              continue;
+            }
+            await tx.create('participant', { ...given, contactId: targetId });
+          } else {
+            const [open, other] =
+              isLocked(own) && !isLocked(given) ? [given, own] : [own, given];
+            const rest = isLocked(other) && !isLocked(open) ? open : other;
+            await tx.updateMany('participant', both, {
+              invitedAt: open.invitedAt ?? rest.invitedAt,
+              email: open.email ?? rest.email,
             });
           }
+        }
+        const listed = new Set(sourceIn.map(p => p.conversationId));
+        for (const part of chunks(ofSource.filter(id => !listed.has(id)))) {
+          await tx.deleteMany(
+            'participant',
+            and(oneOf('conversationId', part), lockedFor(targetId, null))
+          );
         }
         for (const part of chunks(sourceIn.map(p => p.conversationId))) {
           const events = await tx.findMany<ConversationEvent>(
@@ -1460,13 +1598,22 @@ export function createStore(
     /**
      * Moves the source's messages and attachments onto the target, makes its
      * customer and participants participants of the target, and resolves the
-     * source as merged. False when either side was merged first.
+     * source as merged. A visitor who only typed an address, on either side,
+     * finds the target locked: what the other side holds may be a stranger's
+     * whose address they typed. An account that claims the address of someone
+     * on the other side is no better known, so it finds it locked as well.
+     *
+     * Nothing happens, and the answer says why, when either side was merged
+     * first, when a customer goes by another address than the agent has `seen`,
+     * or when what was written behind the host's sign-in would end up with
+     * someone a code is enough for.
      */
     async mergeConversation(
       sourceId: string,
       targetId: string,
       agentId: string,
-      references: { source: string; target: string }
+      references: { source: string; target: string },
+      seen?: { source: string | null; target: string | null }
     ) {
       return adapter.transaction(async tx => {
         const rows = await tx.findMany<Row<'conversation'>>('conversation', {
@@ -1477,7 +1624,26 @@ export function createStore(
         const source = rows.find(r => r.id === sourceId);
         const target = rows.find(r => r.id === targetId);
         if (!source || !target || source.mergedIntoId || target.mergedIntoId) {
-          return false;
+          return 'merged';
+        }
+        const [from, into] = [
+          await peopleOf(source, tx),
+          await peopleOf(target, tx),
+        ];
+        const addressOf = (side: Person[]) =>
+          side.find(p => p.main)?.contact.email?.toLowerCase() ?? null;
+        if (
+          seen &&
+          (addressOf(from) !== (seen.source?.toLowerCase() ?? null) ||
+            addressOf(into) !== (seen.target?.toLowerCase() ?? null))
+        ) {
+          return 'changed';
+        }
+        // Its own contact decides whether `openToCode` holds for the result.
+        const behindSignIn = (c: Row<'conversation'>, side: Person[]) =>
+          c.sharedWithCompany || side.some(p => p.main && p.account);
+        if (behindSignIn(source, from) && !behindSignIn(target, into)) {
+          return 'direction';
         }
         await tx.updateMany('message', eq('conversationId', sourceId), {
           conversationId: targetId,
@@ -1485,26 +1651,57 @@ export function createStore(
         await tx.updateMany('attachment', eq('conversationId', sourceId), {
           conversationId: targetId,
         });
-        const joining = new Set([
-          source.contactId,
-          ...(
-            await tx.findMany<Row<'participant'>>('participant', {
-              where: eq('conversationId', sourceId),
-            })
-          ).map(p => p.contactId),
-        ]);
-        joining.delete(target.contactId);
-        for (const contactId of joining) {
-          const already = await tx.count(
-            'participant',
-            and(eq('conversationId', targetId), eq('contactId', contactId))
+        for (const id of new Set([...from, ...into].map(p => p.contact.id))) {
+          const [a, b] = [from, into].map(side =>
+            side.find(p => p.contact.id === id)
           );
-          if (!already) {
-            await tx.create('participant', {
-              conversationId: targetId,
-              contactId,
-            });
-          }
+          const person = (b ?? a) as Person;
+          const address = person.contact.email?.toLowerCase();
+          const claimed =
+            address !== undefined &&
+            (a ? into : from).some(
+              o =>
+                o.contact.id !== id &&
+                o.contact.email?.toLowerCase() === address
+            );
+          // An agent let them in by an address they have since swapped, and
+          // proving the new one says nothing about the one that was trusted.
+          const swapped =
+            person.reachable &&
+            !person.account &&
+            person.email !== null &&
+            person.email !== address;
+          const lock =
+            a?.locked ||
+            b?.locked ||
+            ((!a || !b) &&
+              (swapped || (person.alone && (!person.account || claimed))));
+          if (b && !lock) continue;
+          const locks = [a, b].flatMap(p => (p?.locked ? [p.email ?? ''] : []));
+          await tx.deleteMany(
+            'participant',
+            and(eq('conversationId', targetId), eq('contactId', id))
+          );
+          await tx.create('participant', {
+            conversationId: targetId,
+            contactId: id,
+            ...(lock
+              ? {
+                  invitedAt: null,
+                  // What they went by when an agent last looked at them. No
+                  // one address proves two, so then only an agent opens it.
+                  email:
+                    locks.length > 0
+                      ? locks.every(email => email === locks[0])
+                        ? locks[0]
+                        : ''
+                      : person.email || (address ?? ''),
+                }
+              : {
+                  invitedAt: person.invitedAt,
+                  email: person.email,
+                }),
+          });
         }
         const now = clock();
         await tx.updateMany('conversation', eq('id', sourceId), {
@@ -1584,6 +1781,12 @@ export function createStore(
       );
     },
 
+    async participantRows(conversationId: string) {
+      return adapter.findMany<Row<'participant'>>('participant', {
+        where: eq('conversationId', conversationId),
+      });
+    },
+
     /** True when the contact was not a participant before. */
     async addParticipant(conversationId: string, contactId: string) {
       if (await store.isParticipant(conversationId, contactId)) return false;
@@ -1594,6 +1797,44 @@ export function createStore(
         if (await store.isParticipant(conversationId, contactId)) return false;
         throw error;
       }
+    },
+
+    /**
+     * An agent lets a contact in, or opens a conversation that is locked for
+     * them. A visitor who only typed an address is locked out when added, as
+     * after a merge, since the agent may have meant its holder. False when they
+     * can read it already.
+     */
+    async invite(conversationId: string, contactId: string) {
+      return adapter.transaction(async tx => {
+        const conversation = await tx.findOne<Row<'conversation'>>(
+          'conversation',
+          { where: eq('id', conversationId), forUpdate: true }
+        );
+        if (!conversation) return false;
+        const own = (await peopleOf(conversation, tx, contactId)).find(
+          p => p.contact.id === contactId
+        );
+        if (!own || (own.listed && !own.locked)) return false;
+        await tx.deleteMany(
+          'participant',
+          and(eq('conversationId', conversationId), eq('contactId', contactId))
+        );
+        const typed = own.alone && !own.account;
+        await tx.create('participant', {
+          conversationId,
+          contactId,
+          invitedAt: typed && !own.listed ? null : clock(),
+          // Whoever only typed an address can change it, so the row keeps the
+          // one the agent let in; the next merge locks it for that one.
+          email: own.locked
+            ? own.email
+            : typed
+              ? (own.contact.email?.toLowerCase() ?? '')
+              : null,
+        });
+        return true;
+      });
     },
 
     async recordEvents(values: Insert<'conversation_event'>[]) {
@@ -1629,36 +1870,42 @@ export function createStore(
       }));
     },
 
-    async listParticipants(conversationId: string) {
-      const rows = await adapter.findMany<Row<'participant'>>('participant', {
-        where: eq('conversationId', conversationId),
-      });
-      if (rows.length === 0) return [];
-      const contacts = await withTags(
-        'contact',
-        await adapter.findMany<Row<'contact'>>('contact', {
-          where: oneOf(
-            'id',
-            rows.map(r => r.contactId)
-          ),
-        })
-      );
-      return contacts.map(contact => ({ contact }));
+    /** Everyone on a conversation, its own contact first. */
+    async listPeople(conversation: Pick<Conversation, 'id' | 'contactId'>) {
+      return peopleOf(conversation);
     },
 
-    /** Conversations a customer may see: their own, ones they were added to, ones shared with their companies. */
+    /**
+     * Conversations a customer may see: their own, ones they were added to, ones
+     * shared with their companies; never by themselves one that is locked for them.
+     */
     async listCustomerConversations(
       contactId: string | null,
       companyIds: string[],
-      /** The contact is known by a code sent to its address; see `openToCode`. */
-      { byCode = false } = {}
+      {
+        byCode = false,
+        proven = null,
+      }: {
+        /** The contact is known by a code sent to its address; see `openToCode`. */
+        byCode?: boolean;
+        /** The address they proved, which opens what is locked for it. */
+        proven?: string | null;
+      } = {}
     ) {
       if (!contactId && companyIds.length === 0) return [];
+      const notLocked =
+        contactId &&
+        notInSelect(
+          'id',
+          'participant',
+          'conversationId',
+          lockedFor(contactId, proven)
+        );
       return withTags(
         'conversation',
         await adapter.findMany<Row<'conversation'>>('conversation', {
           where: or(
-            contactId && eq('contactId', contactId),
+            contactId && and(eq('contactId', contactId), notLocked),
             contactId &&
               and(
                 inSelect(
@@ -1667,12 +1914,30 @@ export function createStore(
                   'conversationId',
                   eq('contactId', contactId)
                 ),
+                notLocked,
                 byCode && openToCode
               ),
             companyIds.length > 0 &&
               and(eq('sharedWithCompany', true), oneOf('companyId', companyIds))
           ),
           orderBy: [{ field: 'lastMessageAt', direction: 'desc' }],
+          limit: 100,
+        })
+      );
+    },
+
+    /** What a contact opened and cannot read, since a merge locked it for them. */
+    async listLocked(contactId: string, proven: string | null) {
+      return withTags(
+        'conversation',
+        await adapter.findMany<Row<'conversation'>>('conversation', {
+          where: inSelect(
+            'id',
+            'participant',
+            'conversationId',
+            lockedFor(contactId, proven)
+          ),
+          orderBy: [{ field: 'createdAt', direction: 'desc' }],
           limit: 100,
         })
       );

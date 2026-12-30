@@ -45,6 +45,12 @@ or "a coding agent", never "an agent".
 - A **participant** is a contact on a conversation. A conversation belongs
   to its contact; `sharedWithCompany` lets other contacts of the same
   company see and join it.
+- A merge leaves the conversation **locked** for a visitor who only typed an
+  address and could read one side alone, and for an unverified account that
+  claims the address of someone on the other side (`isLocked`): a participant
+  row with an `email` and no `invitedAt`. So does adding such a visitor. It
+  opens once they prove that address, whatever they go by since, or when an
+  agent gives them access.
 
 ## Conversation
 

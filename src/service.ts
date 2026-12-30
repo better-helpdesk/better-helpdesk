@@ -24,14 +24,16 @@ import {
 } from './config';
 import { clock } from './db/adapter';
 import type { Channel, Insert } from './db/model';
-import type {
-  Agent,
-  Attachment,
-  Company,
-  Contact,
-  Conversation,
-  IdentityInput,
-  Message,
+import {
+  type Agent,
+  type Attachment,
+  type Company,
+  type Contact,
+  type Conversation,
+  type IdentityInput,
+  isLocked,
+  type Message,
+  type Person,
 } from './db/store';
 import { formatReference, referenceCode } from './domain';
 import { emit, emitUpdated } from './events';
@@ -72,7 +74,9 @@ export class HelpdeskError extends Error {
     readonly status: number,
     message: string,
     /** The conversations a bulk change failed on. */
-    readonly ids?: string[]
+    readonly ids?: string[],
+    /** Tells apart refusals that share a status. */
+    readonly code?: string
   ) {
     super(message);
   }
@@ -339,34 +343,95 @@ export function createHelpdesk(input: HelpdeskConfig) {
     return identity;
   }
 
-  async function canCustomerSee(
+  /** The address a customer proved, if any: by a code, or by the host's word. */
+  const provenAddress = ({ identity, contact, visitor }: Customer) =>
+    (visitor?.confirmed && contact?.email) ||
+    (identity?.user.emailVerified &&
+      identity.user.email &&
+      normalizeEmail(identity.user.email)) ||
+    null;
+
+  /** `locked` for one that opens to them once they prove the address they typed; null keeps it unsaid. */
+  async function accessTo(
     customer: Customer,
     conversation: Conversation
-  ) {
+  ): Promise<'open' | 'locked' | null> {
     if (
       conversation.sharedWithCompany &&
       conversation.companyId &&
       customer.companies.some(c => c.id === conversation.companyId)
     ) {
-      return true;
+      return 'open';
     }
     const { contact } = customer;
-    if (!contact) return false;
-    if (conversation.contactId === contact.id) return true;
-    return (
-      (await store.isParticipant(conversation.id, contact.id)) &&
+    if (!contact) return null;
+    const row = (await store.participantRows(conversation.id)).find(
+      r => r.contactId === contact.id
+    );
+    if (row && isLocked(row) && row.email !== provenAddress(customer)) {
+      return 'locked';
+    }
+    if (conversation.contactId === contact.id) return 'open';
+    return row &&
       (!customer.visitor?.confirmed ||
         (await store.isOpenToCode(conversation.id)))
-    );
+      ? 'open'
+      : null;
   }
+
+  const canCustomerSee = async (
+    customer: Customer,
+    conversation: Conversation
+  ) => (await accessTo(customer, conversation)) === 'open';
+
+  const listVisible = (customer: Customer) =>
+    store.listCustomerConversations(
+      customer.contact?.id ?? null,
+      customer.companies.map(c => c.id),
+      {
+        byCode: customer.visitor?.confirmed,
+        proven: provenAddress(customer),
+      }
+    );
+
+  /**
+   * What a merge locked for the customer until they prove the address they
+   * typed. Of what they opened themselves they may be told that it is there,
+   * of anything else nothing.
+   */
+  const listLocked = async (customer: Customer) =>
+    customer.contact
+      ? store.listLocked(customer.contact.id, provenAddress(customer))
+      : [];
 
   async function requireVisible(customer: Customer, id: string) {
     const conversation = UUID.test(id) ? await store.getConversation(id) : null;
-    if (!conversation || !(await canCustomerSee(customer, conversation))) {
-      throw new HelpdeskError(404, 'Not found');
+    let access = conversation && (await accessTo(customer, conversation));
+    // Its messages are in the other one now, so that one's answer counts.
+    if (conversation?.mergedIntoId && access === 'open') {
+      const target = await followMerges(conversation);
+      if (target && (await accessTo(customer, target)) === 'locked') {
+        access = 'locked';
+      }
+    }
+    if (!conversation || access !== 'open') {
+      throw new HelpdeskError(
+        404,
+        'Not found',
+        undefined,
+        access === 'locked' ? access : undefined
+      );
     }
     return conversation;
   }
+
+  /**
+   * A merge locked it for the address they went by then, and they go by
+   * another now: a visitor can change what they typed, so the new one says
+   * nothing about who they are.
+   */
+  const isLockedElsewhere = (p: Person) =>
+    p.locked && p.email !== p.contact.email?.toLowerCase();
 
   async function namedOrgs(identity: Identity | null) {
     const orgs = identity?.orgs ?? [];
@@ -1371,9 +1436,13 @@ export function createHelpdesk(input: HelpdeskConfig) {
       ) {
         return;
       }
-      const contact = await store.getContact(
-        answered?.contactId ?? String(payload.contactId)
+      const customer = answered?.contactId ?? String(payload.contactId);
+      const person = (await store.listPeople(conversation)).find(
+        p => p.contact.id === customer
       );
+      if (person && isLockedElsewhere(person)) return;
+      // As it was just checked: a visitor can change the address in between.
+      const contact = person?.contact ?? (await store.getContact(customer));
       if (!contact?.email) return;
       const agent = message.agentId
         ? await store.getAgent(message.agentId)
@@ -1392,7 +1461,14 @@ export function createHelpdesk(input: HelpdeskConfig) {
       // Anyone can type any address into a public form; only words their
       // author proved come back in a subject we sign. Proving the address
       // later does not vouch for what was written before.
-      const opening = own[0];
+      // A merge may have put older words before the ones that opened it.
+      const opening = thread.find(
+        m =>
+          (!answered || m.createdAt >= answered.createdAt) &&
+          (answered?.channel === 'agent'
+            ? m.authorType === 'agent'
+            : m.contactId === contact.id)
+      );
       const proven =
         opening?.authorType === 'agent' ||
         (opening?.verified ??
@@ -1828,12 +1904,12 @@ export function createHelpdesk(input: HelpdeskConfig) {
   }
 
   async function onConversation(conversation: Conversation, email: string) {
-    const owner = await store.getContact(conversation.contactId);
-    const participants = await store.listParticipants(conversation.id);
-    return [owner, ...participants.map(p => p.contact)].find(
-      (c): c is Contact =>
-        Boolean(c?.email && normalizeEmail(c.email) === email)
-    );
+    return (await store.listPeople(conversation)).find(
+      p =>
+        p.contact.email &&
+        normalizeEmail(p.contact.email) === email &&
+        !isLockedElsewhere(p)
+    )?.contact;
   }
 
   /**
@@ -2853,6 +2929,8 @@ export function createHelpdesk(input: HelpdeskConfig) {
     resolveCustomer,
     namedOrgs,
     canCustomerSee,
+    listVisible,
+    listLocked,
     requireVisible,
     requireAgent,
     teamAwayUntil,

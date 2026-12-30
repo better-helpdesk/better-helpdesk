@@ -38,7 +38,7 @@ Every kind has these fields:
     agentName: { type: 'string', required: true, description: <>The replying agent's name, or <code>''</code>.</> },
     subject: {
       type: 'string',
-      description: "What the customer called the conversation. Absent when the conversation's first customer message is unverified.",
+      description: "What the customer called the conversation. Absent when the message that opened the conversation is unverified.",
     },
     replyTo: { type: 'string', description: <><code>replyToAddress(reference)</code>, when configured.</> },
     inReplyTo: { type: 'string', description: 'The Message-ID of the latest inbound email in the conversation, for threading.' },

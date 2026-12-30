@@ -147,8 +147,10 @@ A row is written on an agent's first request, keyed by the host's user id. The p
 | --- | --- | --- | --- |
 | `conversation_id` | `uuid` | no | Deleted with the conversation. |
 | `contact_id` | `uuid` | no | Deleted with the contact. |
+| `invited_at` | `timestamptz` | yes | When an agent added them or gave them access; `null` for someone who joined another way, such as by a merge, and in rows from before the column arrived. |
+| `email` | `text` | yes | The address the row was written for, lower-cased. Without `invited_at`, the conversation is [closed](/docs/inbox/merge#merge-conversations-of-two-people) to this contact until they prove it. `null` when it holds for no address. Indexed. |
 
-The primary key is the pair.
+The primary key is the pair. The conversation's own contact needs no row; one with only an `email` closes it to them as well.
 
 ## message
 

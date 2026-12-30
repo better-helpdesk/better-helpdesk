@@ -224,6 +224,7 @@ export const adminCss = `
 .sa-pill[data-tone="late"] { color: var(--a-danger); }
 .sa-pill[data-tone="soon"] { color: var(--a-warn); }
 .sa-who { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.sa-who .sa-fine { display: block; }
 .sa-avatar { width: 28px; height: 28px; border-radius: 50%; flex: none; display: grid; place-items: center; font-size: 11px; font-weight: 700; background: var(--a-head); color: var(--a-fg); }
 .sa-avatar[data-agent="true"] { background: var(--a-accent); color: var(--a-accent-fg); }
 .sa-viewers { display: inline-flex; vertical-align: middle; margin-inline-start: 6px; }

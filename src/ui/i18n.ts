@@ -192,6 +192,13 @@ const en = {
   'thread.unavailable': 'This conversation is not available to this account.',
   'thread.unavailableHint':
     'Sign in as the person who wrote it, or ask them to share it with your organization.',
+  'locked.preview': 'Joined with another conversation',
+  'locked.title': 'Confirm your address to read on',
+  'locked.text':
+    'Before we show this conversation, we check that the address is yours.',
+  'locked.closed': 'This conversation no longer opens here.',
+  'locked.closedHint':
+    'We do not know for sure that it is yours. Write to us and we will help you.',
   'thread.seen': 'Seen',
   'thread.support': 'Support',
   'thread.shared': 'Shared with your organization',
@@ -594,6 +601,13 @@ const de: Record<MessageKey, string> = {
     'Diese Unterhaltung ist für dieses Konto nicht verfügbar.',
   'thread.unavailableHint':
     'Melden Sie sich mit dem Konto an, von dem sie stammt, oder lassen Sie sie mit Ihrer Organisation teilen.',
+  'locked.preview': 'Mit einer anderen Unterhaltung zusammengeführt',
+  'locked.title': 'Bestätigen Sie Ihre Adresse, um weiterzulesen',
+  'locked.text':
+    'Bevor wir diese Unterhaltung zeigen, prüfen wir, ob die Adresse Ihnen gehört.',
+  'locked.closed': 'Diese Unterhaltung lässt sich hier nicht mehr öffnen.',
+  'locked.closedHint':
+    'Wir wissen nicht sicher, ob sie Ihnen gehört. Schreiben Sie uns, wir helfen Ihnen weiter.',
   'thread.seen': 'Gesehen',
   'thread.support': 'Support',
   'thread.shared': 'Mit Ihrer Organisation geteilt',
@@ -988,6 +1002,13 @@ const fr: Record<MessageKey, string> = {
     'Cette conversation n’est pas accessible avec ce compte.',
   'thread.unavailableHint':
     'Connectez-vous avec le compte de son auteur ou demandez-lui de la partager avec votre organisation.',
+  'locked.preview': 'Réunie avec une autre conversation',
+  'locked.title': 'Confirmez votre adresse pour continuer à lire',
+  'locked.text':
+    'Avant d’afficher cette conversation, nous vérifions que l’adresse est bien la vôtre.',
+  'locked.closed': 'Cette conversation ne s’ouvre plus ici.',
+  'locked.closedHint':
+    'Nous ne savons pas avec certitude si elle vous appartient. Écrivez-nous, nous vous aiderons.',
   'thread.seen': 'Vu',
   'thread.support': 'Support',
   'thread.shared': 'Partagé avec votre organisation',
@@ -1380,6 +1401,13 @@ const it: Record<MessageKey, string> = {
     'Questa conversazione non è disponibile per questo account.',
   'thread.unavailableHint':
     'Acceda con l’account di chi l’ha scritta o chieda di condividerla con la Sua organizzazione.',
+  'locked.preview': 'Unita a un’altra conversazione',
+  'locked.title': 'Confermi il Suo indirizzo per continuare a leggere',
+  'locked.text':
+    'Prima di mostrare questa conversazione verifichiamo che l’indirizzo sia Suo.',
+  'locked.closed': 'Questa conversazione non si apre più qui.',
+  'locked.closedHint':
+    'Non sappiamo con certezza se è Sua. Ci scriva e La aiuteremo.',
   'thread.seen': 'Visto',
   'thread.support': 'Supporto',
   'thread.shared': 'Condivisa con la Sua organizzazione',

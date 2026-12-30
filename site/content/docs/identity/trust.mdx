@@ -97,6 +97,8 @@ Each organization in `orgs` corresponds to a **company** in the helpdesk, matche
 
 The author of a conversation may share it with their company. A shared conversation is visible to every customer whose identity lists that organization, and they can read it and reply. Agents can also add another contact to a conversation as a participant, who can then see it too.
 
+A [merge](/docs/inbox/merge#merge-conversations-of-two-people) brings the people of two conversations together. A visitor who only typed an address does not get to read what the other side wrote, not even in the conversation they opened, until they prove that address or an agent gives them access. What was written behind your login also stays there: such a conversation takes others in, but is not merged into one that a code opens.
+
 This is why `orgs` must list only the organizations a user is an active member of. Membership is not stored as a permission in the helpdesk; it is read from your identity on each request. If `orgs` lists an organization someone has left, they still see what its members share.
 
 ## What stays with your app

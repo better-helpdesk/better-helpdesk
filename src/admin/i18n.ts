@@ -183,8 +183,18 @@ const en = {
   'admin.confirmMergeConversation':
     'Merge this conversation into {reference}? Its messages move there and this one is resolved. This cannot be undone.',
   'admin.confirmMergeOtherContact':
-    '{reference} belongs to another customer. The customer of this conversation is added to it and sees all of its messages. Merge into {reference}? This cannot be undone.',
+    '{from} belongs to {mine}, {reference} to {theirs}. Both will see all messages of both conversations; someone marked Unverified may have to confirm their address first. Merge into {reference}? This cannot be undone.',
   'admin.mergeFailed': 'This conversation could not be merged.',
+  'admin.mergeChanged':
+    'A customer’s address changed since you opened this conversation. Pick the conversation again and check the address.',
+  'admin.mergeDirection':
+    'This conversation belongs to someone who signs in or to a company, the other one does not. Open the other one and merge it into this one.',
+  'admin.noAccess': 'No access yet',
+  'admin.giveAccess': 'Give access',
+  'admin.giveAccessLabel': 'Give access to {name}',
+  'admin.giveAccessConfirm':
+    'Nobody has confirmed that this address belongs to {person}. They will be able to read all messages in this conversation, but not the internal notes.',
+  'admin.personAdded': '{name} can now read this conversation',
   'admin.mergedInto': 'Merged into {reference}.',
   'event.resolvedByCustomer': 'The customer marked this resolved',
   'event.reopenedByRating': 'The customer’s bad rating reopened this',
@@ -667,9 +677,19 @@ const de: Record<AdminKey, string> = {
   'admin.confirmMergeConversation':
     'Diese Unterhaltung in {reference} zusammenführen? Ihre Nachrichten werden dorthin verschoben und diese wird als gelöst markiert. Das lässt sich nicht rückgängig machen.',
   'admin.confirmMergeOtherContact':
-    '{reference} gehört zu einer anderen Kundin oder einem anderen Kunden. Diese Person wird hinzugefügt und sieht die Nachrichten. In {reference} zusammenführen? Das lässt sich nicht rückgängig machen.',
+    '{from} gehört zu {mine}, {reference} zu {theirs}. Beide sehen danach alle Nachrichten beider Unterhaltungen; wer als «Nicht verifiziert» gekennzeichnet ist, muss eventuell zuerst die eigene Adresse bestätigen. In {reference} zusammenführen? Das lässt sich nicht rückgängig machen.',
   'admin.mergeFailed':
     'Diese Unterhaltung konnte nicht zusammengeführt werden.',
+  'admin.mergeChanged':
+    'Eine Adresse hat sich geändert, seit Sie diese Unterhaltung geöffnet haben. Wählen Sie die andere Unterhaltung erneut und prüfen Sie die Adresse.',
+  'admin.mergeDirection':
+    'Diese Unterhaltung gehört zu einem angemeldeten Konto oder einer Firma, die andere nicht. Öffnen Sie die andere und führen Sie sie in diese zusammen.',
+  'admin.noAccess': 'Noch kein Zugriff',
+  'admin.giveAccess': 'Zugriff geben',
+  'admin.giveAccessLabel': 'Zugriff geben: {name}',
+  'admin.giveAccessConfirm':
+    'Niemand hat bestätigt, dass diese Adresse zu {person} gehört. Die Person kann danach alle Nachrichten dieser Unterhaltung lesen, aber nicht die internen Notizen.',
+  'admin.personAdded': '{name} kann diese Unterhaltung jetzt lesen',
   'admin.mergedInto': 'In {reference} zusammengeführt.',
   'event.resolvedByCustomer': 'Die Kundschaft hat dies als gelöst markiert',
   'event.reopenedByRating':
@@ -1160,8 +1180,18 @@ const fr: Record<AdminKey, string> = {
   'admin.confirmMergeConversation':
     'Fusionner cette conversation dans {reference}? Ses messages y seront déplacés et celle-ci sera résolue. Cette action est irréversible.',
   'admin.confirmMergeOtherContact':
-    '{reference} appartient à un autre client. Le client de cette conversation y sera ajouté et verra tous ses messages. Fusionner dans {reference}? Cette action est irréversible.',
+    '{from} appartient à {mine}, {reference} à {theirs}. Les deux verront tous les messages des deux conversations; une personne marquée «Non vérifié» devra peut-être d’abord confirmer son adresse. Fusionner dans {reference}? Cette action est irréversible.',
   'admin.mergeFailed': 'Cette conversation n’a pas pu être fusionnée.',
+  'admin.mergeChanged':
+    'Une adresse a changé depuis que vous avez ouvert cette conversation. Choisissez à nouveau l’autre conversation et vérifiez l’adresse.',
+  'admin.mergeDirection':
+    'Cette conversation appartient à une personne qui se connecte ou à une entreprise, l’autre non. Ouvrez l’autre et fusionnez-la dans celle-ci.',
+  'admin.noAccess': 'Pas encore d’accès',
+  'admin.giveAccess': 'Donner l’accès',
+  'admin.giveAccessLabel': 'Donner l’accès à {name}',
+  'admin.giveAccessConfirm':
+    'Personne n’a confirmé que cette adresse appartient à {person}. Cette personne pourra lire tous les messages de cette conversation, mais pas les notes internes.',
+  'admin.personAdded': '{name} peut maintenant lire cette conversation',
   'admin.mergedInto': 'Fusionnée dans {reference}.',
   'event.resolvedByCustomer': 'Le client a marqué ceci comme résolu',
   'event.reopenedByRating': 'L’évaluation négative du client a rouvert ceci',
@@ -1646,8 +1676,18 @@ const it: Record<AdminKey, string> = {
   'admin.confirmMergeConversation':
     'Unire questa conversazione a {reference}? I suoi messaggi verranno spostati lì e questa verrà risolta. L’operazione è irreversibile.',
   'admin.confirmMergeOtherContact':
-    '{reference} appartiene a un altro cliente. Il cliente di questa conversazione vi verrà aggiunto e ne vedrà tutti i messaggi. Unire a {reference}? L’operazione è irreversibile.',
+    '{from} appartiene a {mine}, {reference} a {theirs}. Entrambi vedranno tutti i messaggi delle due conversazioni; chi è indicato come «Non verificato» potrebbe dover prima confermare il proprio indirizzo. Unire a {reference}? L’operazione è irreversibile.',
   'admin.mergeFailed': 'Impossibile unire questa conversazione.',
+  'admin.mergeChanged':
+    'Un indirizzo è cambiato da quando ha aperto questa conversazione. Scelga di nuovo l’altra conversazione e controlli l’indirizzo.',
+  'admin.mergeDirection':
+    'Questa conversazione appartiene a chi accede con un account o a un’azienda, l’altra no. Apra l’altra e la unisca a questa.',
+  'admin.noAccess': 'Ancora senza accesso',
+  'admin.giveAccess': 'Consenti accesso',
+  'admin.giveAccessLabel': 'Consenti accesso a {name}',
+  'admin.giveAccessConfirm':
+    'Nessuno ha confermato che questo indirizzo appartenga a {person}. Questa persona potrà leggere tutti i messaggi di questa conversazione, ma non le note interne.',
+  'admin.personAdded': '{name} ora può leggere questa conversazione',
   'admin.mergedInto': 'Unita a {reference}.',
   'event.resolvedByCustomer':
     'Il cliente ha segnato questa conversazione come risolta',

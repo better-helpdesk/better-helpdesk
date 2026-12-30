@@ -525,6 +525,10 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--s-focus); o
 .results .help-excerpt { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 .empty { flex: 1; display: grid; place-items: center; align-content: center; gap: 6px; text-align: center; padding: 24px 16px; }
 .empty > svg { width: 24px; height: 24px; color: var(--s-muted); }
+.empty > .secondary { margin-top: 10px; }
+:is(.empty, .locked) > strong:focus { outline: none; }
+.locked > strong { font-size: 16px; overflow-wrap: anywhere; }
+.locked > p { margin: 0; }
 .list-actions { display: flex; gap: 8px; padding: 12px 16px; border-top: 1px solid var(--s-border); }
 .list-actions button { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 40px; }
 .list-actions svg { width: 16px; height: 16px; }
