@@ -45,6 +45,8 @@ export type ExportedConversation = {
     author: 'contact' | 'agent' | 'system';
     name: string | null;
     email: string | null;
+    /** Which of `participants` wrote it, when one did; two can have the same address. */
+    participantIndex?: number;
     body: string;
     internal: boolean;
     createdAt: string;
@@ -95,6 +97,12 @@ export async function* exportConversations(
           contacts.set(m.message.contactId, author?.email ?? null);
         }
       }
+      // The conversation's own contact is among them only once removed from it.
+      const listed = people.filter(p => !p.main || p.removedAt);
+      const indexOf = (contactId: string | null) => {
+        const index = listed.findIndex(p => p.contact.id === contactId);
+        return index < 0 ? {} : { participantIndex: index };
+      };
       yield {
         reference: formatReference(prefix, c.code ?? c.number),
         inbox: c.inbox,
@@ -117,16 +125,13 @@ export async function* exportConversations(
         company: company
           ? { name: company.name, domain: company.domain }
           : null,
-        // The conversation's own contact is among them only once removed from it.
-        participants: people
-          .filter(p => !p.main || p.removedAt)
-          .map(p => ({
-            name: p.contact.name,
-            email: p.contact.email,
-            ...(p.invitedAt && { invited: true }),
-            ...(p.removedAt && { removed: true, removedAddress: p.email }),
-            ...(p.main && { opener: true }),
-          })),
+        participants: listed.map(p => ({
+          name: p.contact.name,
+          email: p.contact.email,
+          ...(p.invitedAt && { invited: true }),
+          ...(p.removedAt && { removed: true, removedAddress: p.email }),
+          ...(p.main && { opener: true }),
+        })),
         messages: messages.map(m => ({
           author: m.message.authorType,
           name: m.agentName ?? m.contactName,
@@ -136,6 +141,7 @@ export async function* exportConversations(
               m.message.contactId &&
               contacts.get(m.message.contactId)) ||
             null,
+          ...indexOf(m.message.contactId),
           body: m.message.body,
           internal: m.message.internal,
           createdAt: m.message.createdAt.toISOString(),
@@ -209,6 +215,7 @@ const line = z.object({
         author: z.enum(['contact', 'agent', 'system']),
         name: z.string().max(200).nullable().optional(),
         email: z.email().max(254).nullable().optional(),
+        participantIndex: z.number().int().min(0).optional(),
         body: z.string().min(1).max(20_000),
         internal: z.boolean().optional(),
         createdAt: dateString,
@@ -318,22 +325,15 @@ export async function importConversations(
     await store.adapter.transaction(async tx => {
       const db = createStore(tx, store.options);
       const participants = c.participants ?? [];
+      type Listed = (typeof participants)[number];
       // Nobody confirmed the address of someone removed for themselves alone. It
       // may be another's, so they become a contact that does not have it.
-      const apart = new Map<(typeof participants)[number], Contact>();
-      for (const p of participants) {
-        if (!p.removed || p.removedAddress !== null) continue;
+      const apart = (p: Listed) => {
+        if (!p.removed || p.removedAddress !== null) return undefined;
         const name =
           p.name && p.email ? `${p.name} (${p.email})` : (p.name ?? p.email);
-        apart.set(
-          p,
-          await db.createContact({ name: name?.slice(0, 200), email: null })
-        );
-      }
-      const opener = participants.find(p => p.opener);
-      const openerEmail = c.contact.email?.toLowerCase();
-      const contact =
-        (opener && apart.get(opener)) ?? (await contactFor(db, c.contact));
+        return db.createContact({ name: name?.slice(0, 200), email: null });
+      };
       const addressOnly = (address: string) => {
         const email = address.toLowerCase();
         return db.createContact(
@@ -341,12 +341,21 @@ export async function importConversations(
           { channel: 'email', externalId: email, verified: false }
         );
       };
-      const authorFor = async (m: { name?: string | null; email: string }) => {
-        for (const [p, separate] of apart) {
-          if (p.email?.toLowerCase() === m.email) return separate;
-        }
-        return contactFor(db, m);
-      };
+      const opener = participants.find(p => p.opener);
+      const contact =
+        (opener && (await apart(opener))) ?? (await contactFor(db, c.contact));
+      const contacts: Contact[] = [];
+      for (const p of participants) {
+        const found = p.opener
+          ? contact
+          : ((await apart(p)) ?? (await contactFor(db, p)));
+        contacts.push(
+          // Here their address may be the customer's too, whom nobody removed.
+          p.removed && !p.opener && found.id === contact.id && p.email
+            ? await addressOnly(p.email)
+            : found
+        );
+      }
       let companyId = contact.companyId;
       if (c.company) {
         const company =
@@ -424,7 +433,11 @@ export async function importConversations(
           emailMessageId: first.emailMessageId || undefined,
           ...(first.author === 'agent'
             ? { agentId: firstAgentId ?? undefined }
-            : { contactId: contact.id, verified: false }),
+            : {
+                contactId: (contacts[first.participantIndex ?? -1] ?? contact)
+                  .id,
+                verified: false,
+              }),
         },
         { sla: false }
       );
@@ -445,9 +458,10 @@ export async function importConversations(
         const email = m.email?.toLowerCase();
         const author =
           m.author === 'contact'
-            ? email && email !== openerEmail
-              ? await authorFor({ name: m.name, email })
-              : contact
+            ? (contacts[m.participantIndex ?? -1] ??
+              (email && email !== contact.email
+                ? await contactFor(db, { name: m.name, email })
+                : contact))
             : null;
         if (author && author.id !== contact.id) {
           await db.addParticipant(conversation.id, author.id);
@@ -468,18 +482,14 @@ export async function importConversations(
         });
       }
       // Removals last: they also hold for whoever wrote a message above.
-      for (const p of [
-        ...participants.filter(p => !p.removed),
-        ...participants.filter(p => p.removed),
+      const joined = participants.map((p, i) => ({
+        p,
+        participant: contacts[i] as Contact,
+      }));
+      for (const { p, participant } of [
+        ...joined.filter(({ p }) => !p.removed),
+        ...joined.filter(({ p }) => p.removed),
       ]) {
-        const found = p.opener
-          ? contact
-          : (apart.get(p) ?? (await contactFor(db, p)));
-        // Here their address may be the customer's too, whom nobody removed.
-        const participant =
-          p.removed && !p.opener && found.id === contact.id && p.email
-            ? await addressOnly(p.email)
-            : found;
         if (p.invited) await db.invite(conversation.id, participant);
         else if (participant.id !== contact.id) {
           await db.addParticipant(conversation.id, participant.id);

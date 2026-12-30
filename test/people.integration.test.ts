@@ -496,6 +496,28 @@ describe('removing someone', () => {
     }
   });
 
+  it('keeps the address of a removal when another contact of theirs is removed later', async () => {
+    const robert = { user: 'robert' };
+    const companyId = await companyOf(bob, robert);
+    const { id } = await open();
+    await h.update(
+      'conversation',
+      { id },
+      { companyId, sharedWithCompany: true }
+    );
+    const account = await contactOf((await open(robert)).id);
+    await add(id, { contactId: account });
+    const visitor = await confirmed('bob@example.test');
+    const contactId = await contactOf(visitor.id);
+    await add(id, { contactId });
+    await remove(id, contactId);
+    await moves(visitor.token, 'robert@example.test');
+    await remove(id, account);
+    expect(await reads(bob, id)).toBe(404);
+    expect(await reads(robert, id)).toBe(404);
+    expect(await reads({ user: 'cleo' }, id)).toBe(200);
+  });
+
   it('refuses it on a conversation that was merged away, or for a contact that does not exist', async () => {
     const [source, target] = [await open(), await open()];
     expect((await remove(target.id, target.id)).status).toBe(404);
@@ -772,6 +794,40 @@ describe('removal and merges', () => {
     expect(await reads(bob, copy)).toBe(200);
   });
 
+  it('gives each message back to its author where two of them name one address', async () => {
+    const typed = { inbox: 'sales', email: 'bob@example.test' };
+    const { id } = await open({}, typed);
+    await add(id, { email: 'bob@example.test' });
+    await h.call('POST', `widget/conversations/${id}/messages`, {
+      ...bob,
+      body: { body: 'I am in too' },
+    });
+    await remove(id, await contactOf(id));
+    const copy = await moveInstall();
+    const [opener, holder] = await people(copy);
+    const written = await h.find('message', { conversationId: copy });
+    expect(Object.fromEntries(written.map(m => [m.body, m.contactId]))).toEqual(
+      { Hello: opener?.id, 'I am in too': holder?.id }
+    );
+  });
+
+  it('gives the first message back to who wrote it, also after a merge put it first', async () => {
+    const source = await open(bob, { body: 'Before' });
+    const target = await open(ada, { body: 'After' });
+    await agent('POST', `conversations/${source.id}/merge`, {
+      targetId: target.id,
+    });
+    await h.support.store.deleteConversations([source.id]);
+    const copy = await moveInstall();
+    const written = await h.find('message', { conversationId: copy });
+    const byBob = (await people(copy)).find(
+      p => p.email === 'bob@example.test'
+    );
+    expect(Object.fromEntries(written.map(m => [m.body, m.contactId]))).toEqual(
+      { Before: byBob?.id, After: await contactOf(copy) }
+    );
+  });
+
   it('removes one contact on import where the customer gave no address', async () => {
     const { id } = await open();
     // An account whose host names no address.
@@ -900,6 +956,23 @@ describe('adding someone by address', () => {
     await add(quiet.id, { email: 'bob@example.test' });
     await h.runDueJobs();
     expect(sent('customer-added')).toHaveLength(1);
+  });
+
+  it('tells them although their contact was merged into another meanwhile', async () => {
+    const { id } = await open();
+    await add(id, { email: 'dan@example.test' });
+    const other = await h.support.store.createContact({
+      name: 'Dan',
+      email: 'daniel@example.test',
+    });
+    await h.support.store.mergeContacts(
+      other.id,
+      await personId(id, 'dan@example.test')
+    );
+    await h.runDueJobs();
+    expect(sent('customer-added').map(m => m.to)).toEqual([
+      'daniel@example.test',
+    ]);
   });
 
   it('refuses a blocked address or contact, and what is no address', async () => {
@@ -1097,6 +1170,15 @@ describe('replies once the customer was removed', () => {
     expect(
       replies.find(m => m.to.startsWith('dan'))?.inReplyTo
     ).toBeUndefined();
+  });
+
+  it('go to a blocked customer an agent writes to, as the agents see it', async () => {
+    const { id } = await open();
+    await agent('PATCH', `contacts/${await contactOf(id)}`, { blocked: true });
+    expect((await people(id)).map(p => p.mailed)).toEqual([true]);
+    await agent('POST', `conversations/${id}/messages`, { body: 'One moment' });
+    await h.runDueJobs();
+    expect(sent('customer-reply').map(m => m.to)).toEqual(['ada@example.test']);
   });
 
   it('still go to the customer alone while they are on it', async () => {

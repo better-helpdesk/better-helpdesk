@@ -607,7 +607,9 @@ export function Widget(props: WidgetProps) {
     const [from, to] = [`${reader}:${id}`, `${reader}:${mergedInto}`];
     const draft = drafts.get(from);
     drafts.delete(from);
-    if (draft && !drafts.get(to)) drafts.set(to, draft);
+    if (draft) {
+      drafts.set(to, [drafts.get(to), draft].filter(Boolean).join('\n\n'));
+    }
     setView(view =>
       view.name === 'thread' && view.id === id
         ? { name: 'thread', id: mergedInto }

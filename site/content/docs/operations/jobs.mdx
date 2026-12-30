@@ -97,7 +97,7 @@ export const helpdesk = buildHelpdesk({
 });
 ```
 
-Their messages and attachments go with them. Files are deleted from your storage first, so a storage failure leaves that conversation in place for the next run to try again, and the run goes on with the others. A conversation a customer reopens is no longer resolved, and its clock starts again when it is resolved next.
+Their messages and attachments go with them. Files are deleted from your storage first, so a storage failure leaves that conversation in place for the next run to try again, and the run goes on with the others. A conversation a customer reopens is no longer resolved, and its clock starts again when it is resolved next. One with a reply that is still to be delivered or mailed to the customer waits for that.
 
 To delete one person's or one organization's data on request, use `deleteContact` and `deleteCompany`, as in [Call the helpdesk from your own code](/docs/app/own-code#delete-a-customers-data).
 

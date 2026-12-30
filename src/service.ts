@@ -559,7 +559,7 @@ export function createHelpdesk(input: HelpdeskConfig) {
         locked: group.every(p => p.locked),
         /** Replies go to them by email, where the host sends any. */
         mailed: group.some(p =>
-          mailed.some(c => c.id === p.contact.id && c.email && !c.blocked)
+          mailed.some(c => c.id === p.contact.id && c.email)
         ),
         /** Every contact behind the entry, for the ids the timeline names. */
         contactIds: group.map(p => p.contact.id),

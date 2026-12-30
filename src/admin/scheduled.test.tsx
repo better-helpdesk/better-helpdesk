@@ -553,6 +553,21 @@ describe('a held reply in the thread', () => {
   });
 });
 
+describe('a deadline that a scheduled reply meets', () => {
+  it.each(['pending', 'resolved'])(
+    'no longer counts down beside the conversation, to be %s then',
+    async heldStatus => {
+      server.messages.push(held('m9', 'Glad to help.', 30));
+      Object.assign(server.conversation, { heldStatus, replyBy: at(60) });
+      settle();
+      await show();
+      const deadline = screen.getByText('Next reply by').parentElement;
+      expect(deadline?.textContent).toContain(clockTime(60));
+      expect(deadline?.textContent).not.toContain('Due in');
+    }
+  );
+});
+
 describe('the inbox', () => {
   const inbox = async () => {
     window.history.replaceState(null, '', '/support/conversations/');
@@ -835,6 +850,26 @@ describe('the people on a conversation', () => {
     expect(await confirm('Remove')).toContain(
       'Dan is the last person who can read this conversation.'
     );
+  });
+
+  it('takes a second click on Remove for the same one', async () => {
+    server.people.push(person('p2', 'Dan'));
+    let answer = () => {};
+    gate = new Promise(resolve => {
+      answer = resolve;
+    });
+    await show();
+    click('Remove Ada from this conversation');
+    gate = undefined;
+    server.refuses = 'p1';
+    click('Remove Ada from this conversation');
+    await act(() => new Promise(resolve => setTimeout(resolve, 20)));
+    expect(screen.queryByRole('alert')).toBeNull();
+    click('Remove Dan from this conversation');
+    expect(await confirm('Remove')).toContain(
+      'Dan is the last person who can read this conversation.'
+    );
+    await act(async () => answer());
   });
 
   it('does not count someone as gone whose removal failed', async () => {

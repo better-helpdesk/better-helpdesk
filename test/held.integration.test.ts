@@ -5,6 +5,7 @@ import {
   describe,
   expect,
   it,
+  onTestFinished,
   vi,
 } from 'vitest';
 
@@ -640,11 +641,40 @@ describe('the conversation while a reply is held', () => {
     // Another server of the same app, whose clock runs behind.
     go(9);
     await writes(id, 'And as PDF?');
+    // The agents' warning goes by the times.
+    const written = Object.fromEntries(
+      (await detail(id)).messages.map(
+        (m: { body: string; createdAt: string }) => [m.body, m.createdAt]
+      )
+    );
+    expect(Date.parse(written['And as PDF?'])).toBeGreaterThan(
+      Date.parse(written['Under Settings.'])
+    );
     go(60);
     await h.support.runJobs();
     const stored = await row(id);
     expect(stored.status).toBe('open');
     expect(stored.waitingSince).not.toBeNull();
+  });
+
+  it('answers a message that carries a later time than the reply written or rewritten after it', async () => {
+    const id = await open();
+    go(10);
+    await writes(id, 'And as PDF?');
+    go(9);
+    const { id: message } = await reply(id, 'Under Settings.');
+    go(12);
+    await writes(id, 'Anyone?');
+    go(11);
+    await agent('PATCH', `conversations/${id}/messages/${message}`, {
+      body: 'Under Settings, also as PDF.',
+    });
+    go(60);
+    await h.support.runJobs();
+    expect(await row(id)).toMatchObject({
+      status: 'pending',
+      waitingSince: null,
+    });
   });
 
   it('leaves the open queue for the Scheduled view, with a count, and comes back when the customer writes', async () => {
@@ -844,7 +874,7 @@ describe('the conversation while a reply is held', () => {
     ).toBe(200);
   });
 
-  it('is kept by retention until the reply is out', async () => {
+  it('is kept by retention until the reply is out and mailed', async () => {
     const id = await open();
     await reply(id, 'Under Settings.');
     await h.call('PATCH', `widget/conversations/${id}`, {
@@ -856,9 +886,31 @@ describe('the conversation while a reply is held', () => {
     );
     go(60);
     await h.support.runJobs();
-    expect(await h.support.store.resolvedConversationIdsBefore(at(90))).toEqual(
-      [id]
-    );
+    const expired = () => h.support.store.resolvedConversationIdsBefore(at(90));
+    expect(await expired()).toEqual([]);
+    go(63);
+    await h.support.runJobs();
+    expect(h.emails.filter(m => m.kind === 'customer-reply')).toHaveLength(1);
+    expect(await expired()).toEqual([id]);
+  });
+
+  it('is not kept by retention for a mail that was given up', async () => {
+    const id = await open();
+    await reply(id, 'Under Settings.');
+    await agent('PATCH', `conversations/${id}`, { status: 'resolved' });
+    go(60);
+    const refused = vi.spyOn(h.emails, 'push').mockImplementation(() => {
+      throw new Error('Refused');
+    });
+    onTestFinished(() => refused.mockRestore());
+    await h.support.runJobs();
+    for (let hours = 2; hours < 8; hours++) {
+      go(60 * hours);
+      await h.support.runJobs();
+    }
+    expect(
+      await h.support.store.resolvedConversationIdsBefore(at(900))
+    ).toEqual([id]);
   });
 });
 
