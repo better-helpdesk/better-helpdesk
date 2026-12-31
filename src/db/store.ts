@@ -718,41 +718,21 @@ export function createStore(
   }
 
   /**
-   * Runs `work` with the contacts locked, and before them the conversations
-   * they are on: whoever writes in one holds it while the message waits for
-   * its contact, so the other way round the two deadlock. They still can over
-   * a conversation opened in between; then one of them fails whole. `within`
-   * is the transaction of a `work` that is running already.
+   * Runs `work` in a transaction that holds the conversations matching `where`,
+   * before it locks anyone in them: whoever writes in a conversation holds it
+   * while the message waits for its author, so the other way round the two
+   * deadlock. They still can over a conversation that matches only since; then
+   * one of them fails whole.
    */
-  async function withLockedContacts<T>(
-    ids: string[],
-    work: (contacts: Row<'contact'>[], tx: DatabaseAdapter) => Promise<T>,
-    within?: DatabaseAdapter
+  async function holdingConversations<T>(
+    where: Where,
+    work: (tx: DatabaseAdapter) => Promise<T>
   ): Promise<T> {
-    const contacts = (tx: DatabaseAdapter) =>
-      tx.findMany<Row<'contact'>>('contact', {
-        where: oneOf('id', ids),
-        orderBy: [{ field: 'id' }],
-        forUpdate: true,
-      });
-    if (within) return work(await contacts(within), within);
     // Read before the transaction: MySQL would show the rest of it the
     // database as of this read, not as of the locks.
     const conversations = await adapter.findMany<{ id: string }>(
       'conversation',
-      {
-        where: or(
-          oneOf('contactId', ids),
-          inSelect(
-            'id',
-            'participant',
-            'conversationId',
-            oneOf('contactId', ids)
-          )
-        ),
-        orderBy: [{ field: 'id' }],
-        select: ['id'],
-      }
+      { where, orderBy: [{ field: 'id' }], select: ['id'] }
     );
     return adapter.transaction(async tx => {
       for (const part of chunks(conversations)) {
@@ -766,8 +746,34 @@ export function createStore(
           forUpdate: true,
         });
       }
-      return work(await contacts(tx), tx);
+      return work(tx);
     });
+  }
+
+  /**
+   * Runs `work` with the contacts locked, and before them the conversations
+   * they are on. `within` is the transaction of a `work` that is running
+   * already.
+   */
+  async function withLockedContacts<T>(
+    ids: string[],
+    work: (contacts: Row<'contact'>[], tx: DatabaseAdapter) => Promise<T>,
+    within?: DatabaseAdapter
+  ): Promise<T> {
+    const locked = async (tx: DatabaseAdapter) => {
+      const contacts = await tx.findMany<Row<'contact'>>('contact', {
+        where: oneOf('id', ids),
+        orderBy: [{ field: 'id' }],
+        forUpdate: true,
+      });
+      return work(contacts, tx);
+    };
+    if (within) return locked(within);
+    const theirs = oneOf('contactId', ids);
+    return holdingConversations(
+      or(theirs, inSelect('id', 'participant', 'conversationId', theirs)),
+      locked
+    );
   }
 
   /**
@@ -1720,7 +1726,13 @@ export function createStore(
 
     /** Deactivates the agent and hands their conversations back to the team. */
     async deactivateAgent(externalUserId: string) {
-      await adapter.transaction(async tx => {
+      const theirs = inSelect(
+        'assigneeId',
+        'agent',
+        'id',
+        eq('externalUserId', externalUserId)
+      );
+      await holdingConversations(theirs, async tx => {
         const agent = await tx.findOne<Agent>('agent', {
           where: and(
             eq('externalUserId', externalUserId),
@@ -1732,15 +1744,16 @@ export function createStore(
         await tx.updateMany('agent', eq('id', agent.id), {
           deactivatedAt: clock(),
         });
-        const assigned = await tx.findMany<{ id: string }>('conversation', {
-          where: eq('assigneeId', agent.id),
-          select: ['id'],
-          forUpdate: true,
-        });
-        for (const { id } of assigned) {
-          await tx.updateMany('conversation', eq('id', id), {
-            assigneeId: null,
-          });
+        // Read without a lock: SQL Server has no index to find them by and would
+        // lock every conversation it looks at.
+        const assigned = eq('assigneeId', agent.id);
+        for (const id of await idsOf('conversation', assigned, tx)) {
+          const handedBack = await tx.updateMany(
+            'conversation',
+            and(eq('id', id), assigned),
+            { assigneeId: null }
+          );
+          if (handedBack === 0) continue;
           await tx.create('conversation_event', {
             conversationId: id,
             kind: 'assigneeId',
