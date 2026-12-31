@@ -437,19 +437,29 @@ export const adminCss = `
 .sa-msg[data-author="agent"] > div { justify-items: end; }
 .sa-msg-body { max-width: min(100%, 65ch); }
 .sa-msg[data-internal="true"] .sa-msg-body { background: var(--a-note); border: 1px dashed var(--a-note-border); }
-/* After the team's own tint, which ties with it: not sent yet, so no fill, and a line that is not closed. */
+/* After the team's own tint, which ties with it. */
 .sa-msg[data-automated] .sa-msg-body { background: var(--a-bg); border-color: var(--a-border); }
-.sa-msg[data-held] .sa-msg-body { background: var(--a-bg); border: 1px dashed var(--a-muted); }
-.sa-msg[data-held] .rt-dialog { width: min(100%, 65ch); }
+/* One card, as wide while its text is being edited: not sent yet, so no tint, and a line that is not closed. */
+.sa-held-card { width: min(100%, 65ch); border: 1px dashed var(--a-muted); border-radius: var(--a-radius); background: var(--a-bg); overflow: hidden; }
+.sa-held-when { display: flex; flex-wrap: wrap; align-items: center; column-gap: 8px; min-height: 40px; padding: 4px 6px 4px 14px; border-bottom: 1px dashed var(--a-muted); background: var(--a-subtle); font-size: 13px; color: var(--a-muted); }
+.sa-held-when strong { color: var(--a-fg); font-weight: 600; }
+/* Too narrow for both, the button takes a line of its own. */
+.sa-held-when > p { flex: 1 1 200px; display: flex; gap: 8px; padding: 6px 0; line-height: 18px; }
+.sa-held-when > p > svg { flex: none; width: 16px; height: 16px; margin-top: 1px; }
+.sa-held-when > .sa-btn { flex: none; height: 32px; margin-inline-start: auto; color: var(--a-fg); }
+.sa-held-when > .sa-btn:hover { background: var(--a-bg); border-color: var(--a-border); }
+.sa-held-main { display: grid; gap: 10px; justify-items: start; padding: 14px; }
+.sa-msg[data-held] .sa-msg-body { max-width: 100%; padding: 0; border: 0; background: none; }
+.sa-held-main > .rt-dialog { width: 100%; }
+.sa-held-main > .sa-msg-files { margin-top: 0; }
 .sa-msg:focus { outline: none; }
 .sa-msg:focus-visible { outline: 2px solid var(--a-focus); outline-offset: 6px; border-radius: var(--a-r-inner); }
-.sa-held .sa-row-actions { margin-top: 6px; flex-wrap: wrap; }
-.sa-held .rt-dialog + .sa-fine { margin-top: 6px; }
+.sa-held-main > .sa-row-actions { justify-self: end; flex-wrap: wrap; }
 .sa-scheduled { gap: 5px; }
 .sa-scheduled svg, .sa-hold svg { flex: none; width: 14px; height: 14px; }
-.sa-held > p { text-align: end; }
-.sa-crossed { margin-top: 6px; font-size: 13px; color: var(--a-warn); }
-.sa-crossed:empty { margin: 0; }
+.sa-crossed { display: flex; gap: 6px; font-size: 13px; line-height: 18px; color: var(--a-warn); }
+.sa-crossed > svg { flex: none; width: 16px; height: 16px; margin-top: 1px; }
+.sa-crossed:empty { position: absolute; }
 .sa-times { display: grid; gap: 8px; }
 .sa-times .sa-btn { justify-content: space-between; }
 .sa-times .sa-muted { font-weight: 400; }

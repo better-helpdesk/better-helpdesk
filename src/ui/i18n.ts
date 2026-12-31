@@ -1701,9 +1701,9 @@ export function dateLocale(locale: Locale) {
 export function relativeTime(date: string | Date, locale: Locale) {
   const minutes = Math.round((Date.now() - new Date(date).getTime()) / 60_000);
   const format = new Intl.RelativeTimeFormat(locale, { numeric: 'auto' });
-  if (minutes < 60) return format.format(-minutes, 'minute');
+  if (Math.abs(minutes) < 60) return format.format(-minutes, 'minute');
   const hours = Math.round(minutes / 60);
-  if (hours < 48) return format.format(-hours, 'hour');
+  if (Math.abs(hours) < 48) return format.format(-hours, 'hour');
   return format.format(-Math.round(hours / 24), 'day');
 }
 

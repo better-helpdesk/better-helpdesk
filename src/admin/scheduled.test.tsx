@@ -487,6 +487,7 @@ describe('scheduling a reply for a chosen time', () => {
       )
     ).toBeTruthy();
     expect(screen.queryByRole('dialog')).toBeNull();
+    expect(article('Good morning.').textContent).toContain('in 23 hours');
     // The next one goes out at once, and the button does not say otherwise.
     expect(button('Send')).toBeTruthy();
     expect(screen.queryByText(/Will be scheduled/)).toBeNull();
@@ -503,6 +504,7 @@ describe('scheduling a reply for a chosen time', () => {
     fireEvent.click(within(dialog()).getByRole('button', { name: 'Schedule' }));
     await said(`Reply scheduled for ${day(thursday)}`);
     expect(posted()[0].deliverAt).toBe(thursday);
+    expect(article('On Thursday then.').textContent).toContain('in 2 days');
   });
 
   it('refuses a time that has passed while the dialog was open, and sends nothing', async () => {
