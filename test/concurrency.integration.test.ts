@@ -76,6 +76,29 @@ describe('tags', () => {
   });
 });
 
+/** A store that has `start` begin while it writes a message and holds the conversation. */
+function storeWriting(start: () => Promise<unknown>) {
+  return createStore(
+    {
+      ...h.adapter,
+      transaction: fn =>
+        h.adapter.transaction(tx =>
+          fn({
+            ...tx,
+            async create(model, values) {
+              if (model === 'message') {
+                start().catch(() => {});
+                await new Promise(resolve => setTimeout(resolve, 200));
+              }
+              return tx.create(model, values);
+            },
+          })
+        ),
+    },
+    h.support.store.options
+  );
+}
+
 describe('a contact that is merged while something is written to a conversation', () => {
   const EMAIL = 'ada@example.test';
   const { store } = h.support;
@@ -166,27 +189,10 @@ describe('a contact that is merged while something is written to a conversation'
         }
 
         let merged: Promise<unknown> | undefined;
-        // The merge starts while the write holds the conversation.
-        const writing = createStore(
-          {
-            ...h.adapter,
-            transaction: fn =>
-              h.adapter.transaction(tx =>
-                fn({
-                  ...tx,
-                  async create(model, values) {
-                    if (model === 'message') {
-                      merged = merge();
-                      merged.catch(() => {});
-                      await new Promise(resolve => setTimeout(resolve, 200));
-                    }
-                    return tx.create(model, values);
-                  },
-                })
-              ),
-          },
-          store.options
-        );
+        const writing = storeWriting(() => {
+          merged = merge();
+          return merged;
+        });
         const written =
           kind === 'message'
             ? await writing.appendMessage(reply(conversation.id, ada))
@@ -254,5 +260,60 @@ describe('a contact that is merged while something is written to a conversation'
       opened ? [opened] : []
     );
     expect((await h.findOne('contact', { id: ada })) === null).toBe(merged);
+  });
+});
+
+describe('an agent who is removed while their reply is written', () => {
+  it('has sent it, and their conversations go back to the team', async () => {
+    const { store } = h.support;
+    const contact = await store.createContact({ name: 'Ada' });
+    const agent = await h.insert('agent', {
+      externalUserId: 'grace',
+      name: 'Grace',
+    });
+    const open = async () => {
+      const { conversation } = await store.createConversation(
+        {
+          inbox: 'support',
+          type: 'question',
+          contactId: contact.id,
+          assigneeId: agent.id,
+        },
+        { body: 'Hello', contactId: contact.id, verified: true }
+      );
+      return conversation.id;
+    };
+    const [answered, other] = [await open(), await open()];
+
+    let removed: Promise<unknown> | undefined;
+    const writing = storeWriting(() => {
+      removed = h.support.removeAgent('grace');
+      return removed;
+    });
+    const reply = await writing.appendMessage({
+      conversationId: answered,
+      authorType: 'agent',
+      agentId: agent.id,
+      body: 'Hello Ada',
+    });
+    await removed;
+
+    expect(await h.findOne('message', { id: reply?.id ?? '' })).toMatchObject({
+      agentId: agent.id,
+      body: 'Hello Ada',
+    });
+    expect(
+      (await h.findOne('agent', { id: agent.id }))?.deactivatedAt
+    ).toBeInstanceOf(Date);
+    const conversations = await h.find('conversation');
+    expect(conversations.map(c => c.assigneeId)).toEqual([null, null]);
+    const events = await h.find('conversation_event', { kind: 'assigneeId' });
+    expect(events.map(e => e.conversationId).sort()).toEqual(
+      [answered, other].sort()
+    );
+    expect(events.map(e => e.data)).toEqual([
+      { from: agent.id, to: null },
+      { from: agent.id, to: null },
+    ]);
   });
 });
