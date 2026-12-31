@@ -7,7 +7,15 @@ import {
   screen,
   within,
 } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from 'vitest';
 
 import type { Prompt } from './prompt';
 import { Widget } from './widget';
@@ -289,21 +297,46 @@ describe('how often it shows', () => {
     }
   });
 
-  it('is once a page load where the browser stores nothing', async () => {
+  /** Leaves the page and comes back to it, without loading it again. */
+  const comeBack = async () => {
+    history.pushState(null, '', '/');
+    await wait(1);
+    history.pushState(null, '', '/pricing');
+    await wait(5);
+  };
+  const noStorage = () => {
     const full = vi
       .spyOn(Storage.prototype, 'setItem')
       .mockImplementation(key => {
         if (key.startsWith('helpdesk-prompts')) throw new Error('full');
       });
+    onTestFinished(() => full.mockRestore());
+  };
+
+  it('is once a page load where the browser stores nothing', async () => {
+    noStorage();
     await visit();
     await wait(3);
     fireEvent.click(button('Dismiss this message'));
-    history.pushState(null, '', '/');
-    await wait(1);
-    history.pushState(null, '', '/pricing');
-    await wait(5);
+    await comeBack();
     expect(card()).toBeNull();
-    full.mockRestore();
+  });
+
+  it.each([
+    ['', () => {}],
+    [' where the browser stores nothing', noStorage],
+  ])('comes back after its days on a page left open%s', async (_, setUp) => {
+    setUp();
+    session.prompts = [{ ...pricing, once: { days: 1 } }];
+    await visit();
+    await wait(3);
+    fireEvent.click(button('Dismiss this message'));
+    vi.setSystemTime(Date.now() + 23 * 3_600_000);
+    await comeBack();
+    expect(card()).toBeNull();
+    vi.setSystemTime(Date.now() + 3_600_000);
+    await comeBack();
+    expect(card()).not.toBeNull();
   });
 });
 
@@ -415,7 +448,15 @@ describe('an automated message in a conversation', () => {
         message('m1', 'What about 50 people?', 0),
         { ...message('m2', 'We answer within a day.', 1), ...automated },
       ],
-      attachments: [],
+      attachments: [
+        {
+          id: 'f1',
+          messageId: null,
+          filename: 'seats.pdf',
+          contentType: 'application/pdf',
+          size: 10,
+        },
+      ],
     };
     history.replaceState(null, '', '/?helpdesk=c1');
     await visit({ inline: true });
@@ -433,7 +474,7 @@ describe('an automated message in a conversation', () => {
         /^msg-row theirs: Questions about pricing\? Ask us\.Acme · Automated message · /
       ),
       expect.stringMatching(
-        /^msg-row mine: What about 50 people\?You · .* · Seen$/
+        /^msg-row mine: What about 50 people\?seats\.pdf.*You · .* · Seen$/
       ),
       expect.stringMatching(/^notice: /),
       expect.stringMatching(

@@ -319,6 +319,13 @@ describe('HelpdeskAdmin', () => {
     routes['agent/conversations/c1/'] = {
       ...base,
       messages: [
+        {
+          ...base.messages[0],
+          id: 'm0',
+          authorType: 'system',
+          automation: 'pricing-greeting',
+          body: 'Questions? Ask us.',
+        },
         base.messages[0],
         {
           ...base.messages[0],
@@ -368,6 +375,7 @@ describe('HelpdeskAdmin', () => {
           ? `<img ${image.alt}> ${image.getAttribute('src')}: ${a.getAttribute('href')}`
           : `${a.textContent}: ${a.getAttribute('href')}`;
       });
+    expect(files('Questions? Ask us.')).toEqual([]);
     expect(files('The CSV export fails')).toEqual([
       expect.stringMatching(
         /^export\.csv: .*\/agent\/conversations\/c1\/attachments\/a1\/$/

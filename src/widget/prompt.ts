@@ -71,12 +71,14 @@ function shownIn(prompt: Prompt, key: string): Record<string, unknown> {
   }
 }
 
-function wasShown(prompt: Prompt, key: string) {
+/** `seen` stands in where the browser stores nothing. */
+function wasShown(prompt: Prompt, key: string, seen: Map<string, number>) {
   const { id, once } = prompt;
-  const at = shownIn(prompt, key)[id];
-  return typeof once === 'object'
-    ? typeof at === 'number' && at > Date.now() - once.days * DAY
-    : at !== undefined;
+  return [shownIn(prompt, key)[id], seen.get(id)].some(at =>
+    typeof once === 'object'
+      ? typeof at === 'number' && at > Date.now() - once.days * DAY
+      : at !== undefined
+  );
 }
 
 function remember(prompt: Prompt, key: string) {
@@ -109,7 +111,7 @@ export function usePrompt({
 }) {
   const [shown, setShown] = useState<string | null>(null);
   const page = useRef({ path: location.pathname, seconds: 0, greeted: false });
-  const [seen] = useState(() => new Set<string>());
+  const [seen] = useState(() => new Map<string, number>());
   const key = `${SHOWN_KEY}:${api.replace(/\/$/, '')}`;
 
   useEffect(() => {
@@ -144,12 +146,11 @@ export function usePrompt({
           // One a page, or the next would follow as soon as the first is closed.
           ('event' in p.on ||
             (!greeted && seconds >= p.on.page.afterSeconds)) &&
-          !seen.has(p.id) &&
-          !wasShown(p, key)
+          !wasShown(p, key, seen)
       );
       if (!next) return;
       page.current.greeted = true;
-      seen.add(next.id);
+      seen.set(next.id, Date.now());
       remember(next, key);
       setShown(next.id);
     }, 1000);

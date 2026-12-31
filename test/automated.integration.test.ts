@@ -15,9 +15,12 @@ import {
   importConversations,
 } from '../src';
 import { resolveConfig } from '../src/config';
+import { createStore } from '../src/db/store';
 import { createHarness, DAY } from './harness';
 
 const events: HelpdeskEvent[] = [];
+/** What the host does with an event, where a test sets it. */
+let onEvent: ((event: HelpdeskEvent) => Promise<void>) | undefined;
 const asked: string[] = [];
 const transcripts: string[] = [];
 const GREETING = 'Questions about a plan? A person answers here.';
@@ -38,6 +41,7 @@ const h = createHarness({
   },
   async onEvent(event) {
     events.push(event);
+    await onEvent?.(event);
   },
   ai: {
     async generate({ prompt, schema }) {
@@ -84,6 +88,14 @@ const h = createHarness({
       text: { en: 'The status page has the latest.' },
       once: { days: 30 },
     },
+    {
+      id: 'sales-hours',
+      on: 'message',
+      who: ['signed-in'],
+      inboxes: ['sales'],
+      text: { en: 'Sales is here on weekdays.' },
+      once: 'conversation',
+    },
   ],
 });
 
@@ -93,6 +105,7 @@ const go = (ms: number) => vi.setSystemTime(START.getTime() + ms);
 beforeEach(async () => {
   await h.reset();
   events.length = 0;
+  onEvent = undefined;
   asked.length = 0;
   transcripts.length = 0;
   vi.useFakeTimers({ toFake: ['Date'] });
@@ -450,6 +463,98 @@ describe('a message that follows a customer message', () => {
     expect(await h.count('message', { automation: 'monthly-tip' })).toBe(1);
   });
 
+  it('goes by the inbox the host moved the conversation to', async () => {
+    const move = (inbox: string) => async (event: HelpdeskEvent) => {
+      if (event.kind !== 'conversation.created') return;
+      await h.support.store.updateConversation(event.conversation.id, {
+        inbox,
+      });
+    };
+    onEvent = move('sales');
+    const moved = await open('support', { user: 'fay' });
+    expect(await said(moved.conversation.id)).toEqual([
+      ['contact', 'How do I export?'],
+      ['sales-hours', 'Sales is here on weekdays.'],
+    ]);
+    onEvent = move('support');
+    const back = await open('sales', { user: 'fay' });
+    expect(await said(back.conversation.id)).toEqual([
+      ['contact', 'How do I export?'],
+    ]);
+  });
+
+  it('says nothing in a conversation that was merged since the message', async () => {
+    const { conversation: target } = await open('support', { user: 'fay' });
+    onEvent = async event => {
+      if (event.kind !== 'conversation.created') return;
+      const res = await h.call(
+        'POST',
+        `agent/conversations/${event.conversation.id}/merge`,
+        { user: 'agent', body: { targetId: target.id } }
+      );
+      expect(res.status).toBe(200);
+    };
+    const { conversation: source } = await open(
+      'sales',
+      { user: 'fay' },
+      'And for a team?'
+    );
+    expect(await said(source.id)).toEqual([]);
+    expect(await said(target.id)).toEqual([
+      ['contact', 'How do I export?'],
+      ['contact', 'And for a team?'],
+    ]);
+  });
+
+  it('lets the customer write on while it is added', async () => {
+    const { store } = h.support;
+    const { conversation } = await open('support', { user: 'ada' });
+    const { id } = conversation;
+    const contactId = (await h.findOne('conversation', { id }))?.contactId;
+    if (!contactId) throw new Error('No contact');
+    let added: Promise<unknown> | undefined;
+    // The follow-up starts once their next message holds the conversation.
+    const writing = createStore(
+      {
+        ...h.adapter,
+        transaction: fn =>
+          h.adapter.transaction(tx =>
+            fn({
+              ...tx,
+              async create(model, values) {
+                if (model === 'message') {
+                  added = store.addAutomated(id, {
+                    id: 'monthly-tip',
+                    text: 'The status page has the latest.',
+                    contactId,
+                    after: START,
+                    person: true,
+                    since: null,
+                  });
+                  await new Promise(resolve => setTimeout(resolve, 200));
+                }
+                return tx.create(model, values);
+              },
+            })
+          ),
+      },
+      store.options
+    );
+    await writing.appendMessage({
+      conversationId: id,
+      authorType: 'contact',
+      contactId,
+      body: 'It is the CSV one.',
+    });
+    await added;
+    const messages = await said(id);
+    expect(messages).toContainEqual(['contact', 'It is the CSV one.']);
+    expect(messages).toContainEqual([
+      'monthly-tip',
+      'The status page has the latest.',
+    ]);
+  });
+
   it('leaves the customer waiting when they reopen and nobody answered', async () => {
     const { conversation } = await open('support', { user: 'ada' });
     const { id } = conversation;
@@ -505,6 +610,58 @@ describe('a message that follows a customer message', () => {
     ]);
     // Imported, the customer still waits.
     expect(row?.waitingSince).not.toBeNull();
+  });
+
+  it('still counts for whom it was said to after an import', async () => {
+    const [prompt] = (await session('support', { user: 'ada' })).prompts;
+    const { conversation } = await open('support', { user: 'ada', prompt });
+    await h.call(
+      'POST',
+      `agent/conversations/${conversation.id}/participants`,
+      {
+        user: 'agent',
+        body: { email: 'sol@slow.test' },
+      }
+    );
+    const write = (id: string, user: string) =>
+      h.call('POST', `widget/conversations/${id}/messages`, {
+        user,
+        body: { body: 'One more thing.' },
+      });
+    await write(conversation.id, 'ada');
+    await write(conversation.id, 'sol');
+    go(60_000);
+    await write(conversation.id, 'sol');
+    const saidTo = async () => {
+      const contacts = new Map(
+        (await h.find('contact')).map(c => [c.id, c.email])
+      );
+      return (await h.find('message'))
+        .filter(m => m.automation)
+        .map(m => `${m.automation} to ${contacts.get(m.contactId ?? '')}`)
+        .sort();
+    };
+    const before = await saidTo();
+    expect(before).toEqual([
+      'faster-tier to ada@slow.test',
+      'monthly-tip to ada@slow.test',
+      'monthly-tip to sol@slow.test',
+      'slow-export to ada@slow.test',
+    ]);
+
+    const lines: string[] = [];
+    for await (const c of exportConversations(h.support.store, {
+      prefix: 'DG',
+    })) {
+      lines.push(JSON.stringify(c));
+    }
+    await h.support.store.deleteConversations([conversation.id]);
+    expect(await h.count('message')).toBe(0);
+    expect(await offered('support', { user: 'ada' })).toEqual(['slow-export']);
+    const report = await importConversations(h.support.store, lines);
+    expect(report).toMatchObject({ created: 1, skipped: 0 });
+    expect(await saidTo()).toEqual(before);
+    expect(await offered('support', { user: 'ada' })).toEqual([]);
   });
 
   it('stays above the message it was answered with, and is never a customer’s, after an import', async () => {
@@ -606,5 +763,10 @@ describe('the config', () => {
 
   it('takes one that is right', () => {
     expect(resolve(rule).automatedMessages).toEqual([rule]);
+  });
+
+  it('measures and sends a text without the space around it', () => {
+    const text = { en: `${' '.repeat(1000)}Hello\n` };
+    expect(resolve({ ...rule, text }).automatedMessages).toEqual([rule]);
   });
 });

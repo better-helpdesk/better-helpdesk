@@ -139,9 +139,7 @@ export async function* exportConversations(
           name: m.agentName ?? m.contactName,
           email:
             (m.message.agentId && agents.get(m.message.agentId)) ||
-            (m.message.authorType === 'contact' &&
-              m.message.contactId &&
-              contacts.get(m.message.contactId)) ||
+            (m.message.contactId && contacts.get(m.message.contactId)) ||
             null,
           ...indexOf(m.message.contactId),
           body: m.message.body,
@@ -396,6 +394,7 @@ export async function importConversations(
       const firstAgent = c.messages.find(
         m => m.author === 'agent' && !m.internal
       );
+      const firstContact = contacts[first.participantIndex ?? -1] ?? contact;
       const firstAgentId =
         first.author === 'agent'
           ? agentByEmail.get(first.email?.toLowerCase() ?? '')
@@ -444,8 +443,7 @@ export async function importConversations(
           ...(first.author === 'agent'
             ? { agentId: firstAgentId ?? undefined }
             : {
-                contactId: (contacts[first.participantIndex ?? -1] ?? contact)
-                  .id,
+                contactId: firstContact.id,
                 verified: false,
               }),
         },
@@ -459,7 +457,8 @@ export async function importConversations(
           {
             authorType: first.author,
             agentId: null,
-            contactId: null,
+            // Whom an automated message was said to, which its limit goes by.
+            contactId: first.automation ? firstContact.id : null,
             internal: first.internal ?? false,
             automation: first.automation || null,
             createdAt: new Date(first.createdAt),
@@ -469,7 +468,7 @@ export async function importConversations(
       for (const m of rest) {
         const email = m.email?.toLowerCase();
         const author =
-          m.author === 'contact'
+          m.author === 'contact' || m.automation
             ? (contacts[m.participantIndex ?? -1] ??
               (email && email !== contact.email
                 ? await contactFor(db, { name: m.name, email })

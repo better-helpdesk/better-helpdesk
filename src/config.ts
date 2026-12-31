@@ -717,7 +717,7 @@ export function resolveConfig(config: HelpdeskConfig): ResolvedConfig {
       ? 'normal'
       : (priorities[0] as string),
     tiers,
-    automatedMessages: config.automatedMessages ?? [],
+    automatedMessages: automated.data,
     ratingScale: config.ratingScale ?? 2,
     slaClock: () => null,
     minimumWait: minimumWaitFor(config),

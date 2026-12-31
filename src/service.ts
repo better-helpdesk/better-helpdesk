@@ -1481,17 +1481,20 @@ export function createHelpdesk(input: HelpdeskConfig) {
 
   /** Says what the rules have to say to the message a customer just wrote. It is in either way. */
   async function answerAutomatically(
-    { id, inbox }: Conversation,
+    { id }: Conversation,
     message: Message,
     customer: Customer
   ) {
     const { contact } = customer;
-    const rules = rulesFor('message', inbox, customer);
-    if (!contact || rules.length === 0) return;
+    if (!contact || !config.automatedMessages.some(r => r.on === 'message')) {
+      return;
+    }
     try {
-      // Read again: writing may have moved it to another tier.
+      // Read again: writing may have moved it to another tier, and the host's
+      // `onEvent` to another inbox.
       const conversation = await store.getConversation(id);
       if (!conversation) return;
+      const rules = rulesFor('message', conversation.inbox, customer);
       const count = rules.some(r => r.written)
         ? await store.countWritten(contact.id)
         : 0;

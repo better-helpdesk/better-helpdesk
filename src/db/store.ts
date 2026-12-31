@@ -1883,19 +1883,20 @@ export function createStore(
       }
     ): Promise<Message | null> {
       return adapter.transaction(async tx => {
-        // They may be writing in another conversation at this moment. Contacts
-        // before conversations, as a merge of contacts locks them.
+        const conversation = await tx.findOne<Row<'conversation'>>(
+          'conversation',
+          { where: eq('id', conversationId), forUpdate: true }
+        );
+        // Merged since, and the message it follows went along.
+        if (!conversation || conversation.mergedIntoId) return null;
+        // They may be writing in another conversation at this moment. After the
+        // conversation, as `appendMessage` takes them, or the two deadlock.
         if (person) {
           await tx.findOne('contact', {
             where: eq('id', contactId),
             forUpdate: true,
           });
         }
-        const conversation = await tx.findOne<Row<'conversation'>>(
-          'conversation',
-          { where: eq('id', conversationId), forUpdate: true }
-        );
-        if (!conversation) return null;
         const said = await tx.count(
           'message',
           and(
