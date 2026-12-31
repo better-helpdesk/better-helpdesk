@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 
+import { createStore } from '../src/db/store';
 import { createHarness } from './harness';
 
 const h = createHarness();
@@ -72,5 +73,185 @@ describe('tags', () => {
         ['a', 'c'],
       ]).toContainEqual(tags);
     }
+  });
+});
+
+describe('a contact that is merged while something is written to a conversation', () => {
+  const EMAIL = 'ada@example.test';
+  const { store } = h.support;
+  const email = { channel: 'email', externalId: EMAIL } as const;
+
+  /** Ada, who proved her address, joins the account that claims it. */
+  async function claimed() {
+    const ada = await store.createContact(
+      { name: 'Ada', email: EMAIL },
+      { ...email, verified: true }
+    );
+    const account = await store.createContact(
+      { name: 'Ada L.', email: EMAIL },
+      { channel: 'host', externalId: 'ada', verified: true }
+    );
+    return {
+      ada: ada.id,
+      into: account.id,
+      merge: () => store.claimAddress(account.id, EMAIL),
+    };
+  }
+
+  /** Ada, who typed her address, joins the contact that proved it before. */
+  async function confirmed() {
+    const before = await store.createContact(
+      { name: 'Ada L.', email: EMAIL },
+      { ...email, verified: true }
+    );
+    const ada = await store.createContact(
+      { name: 'Ada', email: EMAIL },
+      { channel: 'visitor', externalId: 'token', verified: false }
+    );
+    return {
+      ada: ada.id,
+      into: before.id,
+      merge: () => store.confirmVisitor(ada.id, 'token', EMAIL),
+    };
+  }
+
+  async function byAgent() {
+    const ada = await store.createContact({ name: 'Ada' });
+    const other = await store.createContact({ name: 'Ada L.' });
+    return {
+      ada: ada.id,
+      into: other.id,
+      merge: () => store.mergeContacts(other.id, ada.id),
+    };
+  }
+
+  const reply = (conversationId: string, contactId: string) => ({
+    conversationId,
+    authorType: 'contact' as const,
+    contactId,
+    body: 'One more thing',
+  });
+  const tip = (contactId: string) => ({
+    id: 'tip',
+    text: 'One more thing',
+    contactId,
+    after: new Date(),
+    person: true,
+    since: null,
+  });
+
+  it.each([
+    ['an agent merges them', 'opener', byAgent],
+    ['an agent merges them', 'participant', byAgent],
+    ['an account claims their address', 'opener', claimed],
+    ['an account claims their address', 'participant', claimed],
+    ['they confirm their address', 'opener', confirmed],
+    ['they confirm their address', 'participant', confirmed],
+  ] as const)(
+    'keeps both when %s and they are its %s',
+    async (_, role, setUp) => {
+      for (const kind of ['message', 'automated message'] as const) {
+        await h.reset();
+        const { ada, into, merge } = await setUp();
+        const opener =
+          role === 'opener'
+            ? ada
+            : (await store.createContact({ name: 'Grace' })).id;
+        const { conversation } = await store.createConversation(
+          { inbox: 'support', type: 'question', contactId: opener },
+          { body: 'Hello', contactId: opener, verified: true }
+        );
+        if (role === 'participant') {
+          await store.addParticipant(conversation.id, ada);
+        }
+
+        let merged: Promise<unknown> | undefined;
+        // The merge starts while the write holds the conversation.
+        const writing = createStore(
+          {
+            ...h.adapter,
+            transaction: fn =>
+              h.adapter.transaction(tx =>
+                fn({
+                  ...tx,
+                  async create(model, values) {
+                    if (model === 'message') {
+                      merged = merge();
+                      merged.catch(() => {});
+                      await new Promise(resolve => setTimeout(resolve, 200));
+                    }
+                    return tx.create(model, values);
+                  },
+                })
+              ),
+          },
+          store.options
+        );
+        const written =
+          kind === 'message'
+            ? await writing.appendMessage(reply(conversation.id, ada))
+            : await writing.addAutomated(conversation.id, tip(ada));
+        await merged;
+
+        expect(await h.findOne('contact', { id: ada })).toBeNull();
+        expect(
+          (await h.findOne('message', { id: written?.id ?? '' }))?.contactId
+        ).toBe(into);
+        const people = await store.listPeople(
+          await store.getConversation(conversation.id).then(c => {
+            if (!c) throw new Error('No conversation');
+            return c;
+          })
+        );
+        expect(people.map(p => p.contact.id)).toEqual(
+          role === 'opener' ? [into] : [opener, into]
+        );
+      }
+    }
+  );
+
+  it('never loses a conversation they open during the merge', async () => {
+    const { ada, into } = await byAgent();
+    let opening: Promise<string | null> | undefined;
+    const merging = createStore(
+      {
+        ...h.adapter,
+        transaction: fn =>
+          h.adapter.transaction(tx =>
+            fn({
+              ...tx,
+              async updateMany(model, where, patch) {
+                const count = await tx.updateMany(model, where, patch);
+                // Everything has moved, and the contact is about to go.
+                if (model === 'identity' && !opening) {
+                  opening = store
+                    .createConversation(
+                      { inbox: 'support', type: 'question', contactId: ada },
+                      { body: 'Hello', contactId: ada, verified: true }
+                    )
+                    .then(
+                      ({ conversation }) => conversation.id,
+                      () => null
+                    );
+                  await new Promise(resolve => setTimeout(resolve, 200));
+                }
+                return count;
+              },
+            })
+          ),
+      },
+      store.options
+    );
+    const merged = await merging.mergeContacts(into, ada).then(
+      () => true,
+      () => false
+    );
+    // Which of the two is refused, if any, is up to the database.
+    const opened = await opening;
+    expect(merged || opened !== null).toBe(true);
+    expect((await h.find('conversation')).map(c => c.id)).toEqual(
+      opened ? [opened] : []
+    );
+    expect((await h.findOne('contact', { id: ada })) === null).toBe(merged);
   });
 });
