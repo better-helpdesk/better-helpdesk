@@ -513,6 +513,8 @@ const en = {
   'admin.scheduleLate':
     'The {target} target is due {date}. A reply after that misses it.',
   'admin.schedulePast': 'Choose a time in the future.',
+  'admin.scheduleSkipped':
+    'This time does not exist on that day, because the clocks go forward. Choose another.',
   'admin.holdHint':
     'Will be scheduled for {date} because of the minimum response time.',
   'admin.holdHintNext':
@@ -1104,6 +1106,8 @@ const de: Record<AdminKey, string> = {
   'admin.scheduleLate':
     'Das Ziel für die {target} ist fällig: {date}. Eine spätere Antwort verfehlt es.',
   'admin.schedulePast': 'Wählen Sie einen Zeitpunkt in der Zukunft.',
+  'admin.scheduleSkipped':
+    'Diese Uhrzeit gibt es an dem Tag nicht, weil die Uhren vorgestellt werden. Wählen Sie eine andere.',
   'admin.holdHint': 'Wird wegen der Mindestantwortzeit für {date} geplant.',
   'admin.holdHintNext':
     'Wird für {date} geplant, direkt nach der Antwort oben.',
@@ -1686,6 +1690,8 @@ const fr: Record<AdminKey, string> = {
   'admin.scheduleLate':
     'L’objectif de {target} arrive à échéance : {date}. Une réponse plus tardive le manquera.',
   'admin.schedulePast': 'Choisissez un moment à venir.',
+  'admin.scheduleSkipped':
+    'Cette heure n’existe pas ce jour-là, car on passe à l’heure d’été. Choisissez-en une autre.',
   'admin.holdHint':
     'Sera programmée pour {date} en raison du délai de réponse minimal.',
   'admin.holdHintNext':
@@ -2274,6 +2280,8 @@ const it: Record<AdminKey, string> = {
   'admin.scheduleLate':
     'L’obiettivo di {target} scade: {date}. Una risposta successiva lo manca.',
   'admin.schedulePast': 'Scelga un momento futuro.',
+  'admin.scheduleSkipped':
+    'Quest’ora non esiste in quel giorno, perché si passa all’ora legale. Ne scelga un’altra.',
   'admin.holdHint':
     'Invio programmato: {date}, a causa del tempo minimo di risposta.',
   'admin.holdHintNext':

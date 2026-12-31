@@ -339,6 +339,7 @@ afterEach(() => {
   setQueueOn(false);
   vi.useRealTimers();
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
   Object.assign(HTMLDialogElement.prototype, { showModal, close });
 });
 
@@ -524,6 +525,23 @@ describe('scheduling a reply for a chosen time', () => {
     );
   });
 
+  it('refuses a time that the clocks skip, instead of sending it an hour later', async () => {
+    vi.stubEnv('TZ', 'America/New_York');
+    await show();
+    type('Reply', 'Good morning.');
+    schedule();
+    fireEvent.change(when(), { target: { value: '2027-03-14T02:30' } });
+    fireEvent.submit(when().form as HTMLFormElement);
+    expect(within(dialog()).getByRole('alert').textContent).toContain(
+      'clocks go forward'
+    );
+    expect(posted()).toEqual([]);
+    fireEvent.change(when(), { target: { value: '2027-03-14T03:30' } });
+    fireEvent.submit(when().form as HTMLFormElement);
+    await said('Reply scheduled for');
+    expect(posted()[0].deliverAt).toBe('2027-03-14T07:30:00.000Z');
+  });
+
   it('offers no time before the least wait is over, and says why', async () => {
     server.minimum = true;
     vi.setSystemTime(new Date(2026, 9, 20, 17, 45));
@@ -553,6 +571,24 @@ describe('scheduling a reply for a chosen time', () => {
     expect(dialog().textContent).toContain('The response target is due');
     fireEvent.submit(when().form as HTMLFormElement);
     await said('Reply scheduled for');
+  });
+
+  it('leaves the server alone while a reply waits longer than a timer can', async () => {
+    server.messages.push({
+      ...held('m2', 'See you in March.', 0),
+      deliverAt: new Date(2027, 2, 1, 9, 0).toISOString(),
+      timeChosen: true,
+    });
+    settle();
+    await show();
+    const loads = () =>
+      vi
+        .mocked(fetch)
+        .mock.calls.filter(([url]) => /conversations\/c1\/?$/.test(`${url}`))
+        .length;
+    const before = loads();
+    await act(() => vi.advanceTimersByTimeAsync(2000));
+    expect(loads()).toBe(before);
   });
 
   it('is there in a resolved conversation, for a reply only', async () => {

@@ -267,9 +267,10 @@ export function ConversationView({
     if (times.length === 0) return;
     const wait = Math.min(...times);
     // Past already by this clock but not by the server's: look again, unhurried.
+    // A timer set for more than 24 days fires at once, so a far one goes in steps.
     const timer = setTimeout(
       () => void refreshDetail(),
-      wait > 0 ? wait + 500 : 5000
+      wait > 0 ? Math.min(wait + 500, 86_400_000) : 5000
     );
     return () => clearTimeout(timer);
   }, [latestDetail, refreshDetail]);

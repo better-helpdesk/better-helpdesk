@@ -54,7 +54,7 @@ function Picker({
   const [picked, setPicked] = useState(
     current ? localInput(new Date(current)) : ''
   );
-  const [past, setPast] = useState(false);
+  const [refused, setRefused] = useState<'past' | 'skipped' | null>(null);
   const from = Math.max(Date.now(), soonest ? Date.parse(soonest) : 0);
   const presets = snoozePresets(new Date()).filter(
     ([, date]) => date.getTime() >= from
@@ -65,7 +65,7 @@ function Picker({
 
   const pick = (date: Date) => {
     // The dialog may have stood open past it.
-    if (date.getTime() <= Date.now()) setPast(true);
+    if (date.getTime() <= Date.now()) setRefused('past');
     else onPick(date.toISOString());
   };
 
@@ -73,7 +73,11 @@ function Picker({
     <form
       onSubmit={e => {
         e.preventDefault();
-        if (picked) pick(new Date(picked));
+        if (!picked) return;
+        const date = new Date(picked);
+        // In the hour the clocks skip, a Date moves on to the next one that exists.
+        if (localInput(date) !== picked) setRefused('skipped');
+        else pick(date);
       }}>
       <h2>{title}</h2>
       <div className="sa-times">
@@ -100,7 +104,7 @@ function Picker({
           value={picked}
           onChange={e => {
             setPicked(e.target.value);
-            setPast(false);
+            setRefused(null);
           }}
         />
       </label>
@@ -126,9 +130,11 @@ function Picker({
             date: formatSnooze(deadline.at, locale),
           })}
       </p>
-      {past && (
+      {refused && (
         <p className="sa-error" role="alert">
-          {t('admin.schedulePast')}
+          {t(
+            refused === 'past' ? 'admin.schedulePast' : 'admin.scheduleSkipped'
+          )}
         </p>
       )}
       <div className="sa-dialog-foot">
