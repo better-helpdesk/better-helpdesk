@@ -113,7 +113,7 @@ Both must be atomic per row. The store claims jobs with an `updateMany` whose `w
 
 `transaction(fn)` calls `fn` with an adapter whose every call is part of one transaction, and returns what `fn` returns. When `fn` throws, nothing it wrote stays, and the error reaches the caller. The store also calls `transaction` on the adapter it was handed inside a transaction; that call must run as part of the transaction already open, as it does in the in-memory example.
 
-A row read with `forUpdate` stays locked until its transaction ends. The store numbers conversations that way: it reads the reference counter for update, then writes the next value, and two conversations opened at once must not get the same number. It delivers a reply held for a [minimum response time](/docs/inbox/sla#set-a-minimum-response-time) the same way, with the conversation's row locked, so the customer gets it once however many requests find it due.
+A row read with `forUpdate` stays locked until its transaction ends. The store numbers conversations that way: it reads the reference counter for update, then writes the next value, and two conversations opened at once must not get the same number. It delivers a [scheduled reply](/docs/inbox/scheduled-replies) the same way, with the conversation's row locked, so the customer gets it once however many requests find it due.
 
 ## Create the tables
 

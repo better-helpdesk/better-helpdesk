@@ -142,21 +142,13 @@ sla: {
 
 The time counts from when the customer began to wait, around the clock and never from when the agent sent. With 60 minutes, a reply written 8 minutes after the question arrives 52 minutes later, and one written after two hours arrives at once. Internal notes are never held. Neither is a reply to someone who is not waiting, such as an afterthought to an answer they already have. Resolving a conversation nobody answered is no way around it: a reply after that is held as well, and the conversation stays resolved when it arrives.
 
-### What the customer sees
-
-Nothing, until the reply arrives. The widget shows no message, no preview, no unread mark, no file and no typing, the status stays as it was, and no email goes out. The reply then carries the time it arrived, and the usual email follows two minutes later unless they have read it by then.
-
 ### What agents see
 
-The composer says before sending when a reply written now would arrive, and its button reads **Send later**. Once sent, the reply stands in the conversation, marked **Scheduled** with the time it arrives:
+The composer says before sending when a reply written now would arrive, and its button reads **Send later**. Once sent, it is a [scheduled reply](/docs/inbox/scheduled-replies) like one whose time an agent chose: the customer learns nothing of it, and the team can send it now, change it or delete it.
 
-- **Send now** delivers it at once. With others scheduled before it, the button says how many go out, and they arrive in their order.
-- **Edit** is there for its author alone. Save before the reply arrives; after that, the customer has the earlier text.
-- **Delete** is there for every agent. When no other reply is scheduled, the conversation is back with your team.
+Two things differ. A second reply written while one is held arrives right after the first, never before it. And **Send now** takes those held before it along: the button says how many go out, and they arrive in their order. An agent may choose a later time than the minimum, and never an earlier one.
 
-Each of the three leaves a row on the timeline. A second reply written while one is scheduled arrives right after the first, never before it.
-
-A conversation with a scheduled reply counts as answered: it leaves the open conversations, gets no reminder, and no warning about a deadline the reply arrives in time to meet. **Scheduled** in the inbox lists such conversations, the next to arrive first. When the customer writes again before the reply arrives, the conversation is among the open ones as well, and the reply still arrives at its time. The thread then notes that the customer wrote again after the reply was written, in case it no longer fits. Once its author edits it, or another reply is scheduled, the customer counts as answered again. A status an agent sets meanwhile, as with **Send later and resolve**, takes effect with the last scheduled reply. A snooze set meanwhile takes the place of such a status, and a snooze that ends before the reply arrives waits for it.
+While the minimum runs, the widget does not show either that an agent is typing.
 
 A reply keeps its time when the tier changes. After an upgrade, use **Send now**.
 
@@ -175,12 +167,6 @@ resolveTier: async ({ orgId, email, inbox }) => {
 ```
 
 A visitor's address is only what they typed, and here that is enough. The slow tier opens nothing and tells nothing, so whoever types a stranger's address gets no more than a later answer. Do not hand out a faster tier for an address alone, since anyone can type one. An address you do not know falls under the `default` policy; give that policy the minimum too when a stranger should not be answered before a customer of the free plan.
-
-### What it asks of your jobs
-
-Nothing new. Whoever opens the conversation or a list with it in, the customer or an agent, gets a reply whose time has come, whether or not a run came first. The [jobs run](/docs/operations/jobs) delivers the replies nobody looked at, and sends the emails. A reply that a late run delivers still carries the time it was due.
-
-[`onEvent`](/docs/app/events#messagecreated) hears `message.created` when the reply arrives, not when it is written.
 
 ## Warnings and breaches
 

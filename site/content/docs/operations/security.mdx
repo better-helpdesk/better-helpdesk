@@ -82,7 +82,7 @@ The raw message may be up to 25 MiB, with headers up to 64 KiB. DNS lookups for 
 
 ## Replies the customer does not have yet
 
-A reply held for a [minimum response time](/docs/inbox/sla#set-a-minimum-response-time) must not be readable before its time, or the wait means nothing. It is stored as an internal message until it arrives, so everything that keeps notes from customers keeps it from them as well: the widget's routes, its event stream, file downloads and the text AI drafts are written from. The conversation's own row stays as it was, so neither its status nor its order in the customer's list gives away that someone answered. Your own code that reads the `message` table has to leave out `internal` rows in the same way before it shows anything to a customer.
+A [scheduled reply](/docs/inbox/scheduled-replies) must not be readable before its time. It is stored as an internal message until it arrives, so everything that keeps notes from customers keeps it from them as well: the widget's routes, its event stream, file downloads and the text AI drafts are written from. The conversation's own row stays as it was, so neither its status nor its order in the customer's list gives away that someone answered. Your own code that reads the `message` table has to leave out `internal` rows in the same way before it shows anything to a customer.
 
 ## Bounds on input
 

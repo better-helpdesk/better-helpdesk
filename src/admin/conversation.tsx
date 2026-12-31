@@ -23,6 +23,7 @@ import {
   People,
   type Person,
 } from './people';
+import { ScheduleDialog } from './schedule';
 import { meets, ScheduledReply, shownStatus } from './scheduled';
 import { formatDelivery, formatSnooze, SnoozeControl } from './snooze';
 import {
@@ -137,6 +138,8 @@ type Detail = {
     createdAt: string;
     /** When the customer gets it; null once they have, and for a note. */
     deliverAt?: string | null;
+    /** An agent chose that time; it holds back no other reply. */
+    timeChosen?: boolean | null;
     agentId?: string | null;
     agentName: string | null;
     contactName: string | null;
@@ -264,9 +267,10 @@ export function ConversationView({
     if (times.length === 0) return;
     const wait = Math.min(...times);
     // Past already by this clock but not by the server's: look again, unhurried.
+    // A timer set for more than 24 days fires at once, so a far one goes in steps.
     const timer = setTimeout(
       () => void refreshDetail(),
-      wait > 0 ? wait + 500 : 5000
+      wait > 0 ? Math.min(wait + 500, 86_400_000) : 5000
     );
     return () => clearTimeout(timer);
   }, [latestDetail, refreshDetail]);
@@ -316,6 +320,10 @@ export function ConversationView({
     null
   );
   const [changingHeld, setChangingHeld] = useState(false);
+  /** Whose time is being picked: a scheduled reply's, or that of the one in the composer. */
+  const [timing, setTiming] = useState<
+    { id: string; at: string } | 'new' | null
+  >(null);
   const canAttach = !readOnly && me.uploads;
   const files = useStagedFiles(api, `agent/conversations/${id}/attachments`);
   const { staged, uploading, attach, unstage } = files;
@@ -377,20 +385,22 @@ export function ConversationView({
   const changeHeld = async (
     messageId: string,
     init: { method?: string; body?: unknown },
-    path = ''
+    path = '',
+    gone = () => announce(t('admin.scheduledGone'))
   ) => {
-    if (changingHeld) return false;
+    if (changingHeld) return null;
     setChangingHeld(true);
     setError(null);
     try {
-      await api(`agent/conversations/${id}/messages/${messageId}${path}`, init);
-      return true;
+      return await api<{ deliverAt?: string }>(
+        `agent/conversations/${id}/messages/${messageId}${path}`,
+        init
+      );
     } catch (e) {
-      if ((e as ApiError).status === 409 || (e as ApiError).status === 404) {
-        // Its author's text is on its way to the reply box, which says so.
-        if (init.method !== 'PATCH') announce(t('admin.scheduledGone'));
-      } else setError('action');
-      return false;
+      if ((e as ApiError).status === 409 || (e as ApiError).status === 404)
+        gone();
+      else setError('action');
+      return null;
     } finally {
       setChangingHeld(false);
     }
@@ -401,14 +411,31 @@ export function ConversationView({
   };
   const saveHeld = async () => {
     if (!editing) return;
-    const saved = await changeHeld(editing.id, {
-      method: 'PATCH',
-      body: { body: editing.text },
-    });
+    const saved = await changeHeld(
+      editing.id,
+      { method: 'PATCH', body: { body: editing.text } },
+      '',
+      // Its author's text is on its way to the reply box, which says so.
+      () => {}
+    );
     // What was typed while it was on its way is yet to be saved.
     if (saved)
       setEditing(now =>
         now?.id === editing.id && now.text === editing.text ? null : now
+      );
+    await detail.refresh();
+  };
+  const retime = async (messageId: string, deliverAt: string) => {
+    const now = await changeHeld(messageId, {
+      method: 'PATCH',
+      body: { deliverAt },
+    });
+    if (now)
+      announce(
+        t('admin.scheduledToast', {
+          date: formatDelivery(now.deliverAt ?? deliverAt, locale),
+        }),
+        TOAST_LONG
       );
     await detail.refresh();
   };
@@ -482,7 +509,7 @@ export function ConversationView({
     !data.people.some(p => isReached(p, me.email)) &&
     !(c.sharedWithCompany && c.companyId);
 
-  const send = async (resolve: boolean) => {
+  const send = async (resolve: boolean, sendAt?: string) => {
     if (!body.trim() || busy || uploading) return;
     setBusy('send');
     setError(null);
@@ -499,6 +526,7 @@ export function ConversationView({
             internal,
             ...(notify.length > 0 && { notify }),
             ...(staged.length > 0 && { attachments: staged.map(f => f.id) }),
+            ...(sendAt && { deliverAt: sendAt }),
           },
         }
       );
@@ -741,6 +769,11 @@ export function ConversationView({
         return t('event.replySentNow', { name });
       case 'reply.edited':
         return t('event.replyEdited', { name });
+      case 'reply.rescheduled':
+        return t('event.replyRescheduled', {
+          name,
+          date: formatSnooze(String(to), locale),
+        });
       case 'reply.deleted':
         return t('event.replyDeleted', { name });
       case 'mentioned':
@@ -763,6 +796,8 @@ export function ConversationView({
   ].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
   // Said on the last one, beside the reply box; one written since answers them.
   const held = data.messages.filter(m => m.deliverAt);
+  /** Those held for the least wait, which keep their order. */
+  const queued = held.filter(m => !m.timeChosen);
   const crossed = data.messages.some(
     o =>
       o.authorType === 'contact' && held.every(m => o.createdAt > m.createdAt)
@@ -1043,9 +1078,11 @@ export function ConversationView({
                       name={name}
                       at={m.deliverAt}
                       together={
-                        data.messages.filter(
-                          o => o.deliverAt && o.deliverAt <= (m.deliverAt ?? '')
-                        ).length
+                        m.timeChosen
+                          ? 1
+                          : queued.filter(
+                              o => (o.deliverAt ?? '') <= (m.deliverAt ?? '')
+                            ).length
                       }
                       crossed={m.id === crossed?.id}
                       mine={m.agentId === me.agent.id}
@@ -1055,6 +1092,9 @@ export function ConversationView({
                       files={listed}
                       busy={changingHeld}
                       onSend={() => void sendHeld(m.id)}
+                      onTime={() =>
+                        setTiming({ id: m.id, at: m.deliverAt ?? '' })
+                      }
                       onDelete={() => void deleteHeld(m.id)}
                       onEdit={text =>
                         setEditing(text === null ? null : { id: m.id, text })
@@ -1314,9 +1354,12 @@ export function ConversationView({
                 <>
                   <Svg d={paths.clock} />
                   <span>
-                    {t(c.heldUntil ? 'admin.holdHintNext' : 'admin.holdHint', {
-                      date: formatDelivery(later, locale),
-                    })}
+                    {t(
+                      queued.length > 0
+                        ? 'admin.holdHintNext'
+                        : 'admin.holdHint',
+                      { date: formatDelivery(later, locale) }
+                    )}
                   </span>
                 </>
               )}
@@ -1419,7 +1462,7 @@ export function ConversationView({
                     : t(later ? 'admin.sendLater' : 'admin.send')}
                 </button>
                 {/* Live while Send is not: resolving needs no reply. */}
-                {status !== 'resolved' && (
+                {(status !== 'resolved' || !internal) && (
                   <Menu
                     label={t('admin.sendOptions')}
                     className="sa-btn sa-primary sa-send-more"
@@ -1427,7 +1470,7 @@ export function ConversationView({
                     above>
                     {close => (
                       <>
-                        {!internal && (
+                        {!internal && status !== 'resolved' && (
                           <button
                             type="button"
                             className="sa-btn sa-ghost"
@@ -1456,24 +1499,41 @@ export function ConversationView({
                             </span>
                           </button>
                         )}
-                        <button
-                          type="button"
-                          className="sa-btn sa-ghost"
-                          aria-keyshortcuts={keysOn ? 'E' : undefined}
-                          disabled={busy !== null}
-                          onClick={() => {
-                            close();
-                            resolve();
-                          }}>
-                          {t('admin.resolveOnly')}
-                          {keysOn && (
-                            <span
-                              className="sa-kbd sa-menu-key"
-                              aria-hidden="true">
-                              <kbd>e</kbd>
-                            </span>
-                          )}
-                        </button>
+                        {!internal && (
+                          <button
+                            type="button"
+                            className="sa-btn sa-ghost"
+                            aria-haspopup="dialog"
+                            disabled={
+                              busy !== null || !body.trim() || uploading
+                            }
+                            onClick={() => {
+                              close();
+                              setTiming('new');
+                            }}>
+                            {t('admin.scheduleSend')}
+                          </button>
+                        )}
+                        {status !== 'resolved' && (
+                          <button
+                            type="button"
+                            className="sa-btn sa-ghost"
+                            aria-keyshortcuts={keysOn ? 'E' : undefined}
+                            disabled={busy !== null}
+                            onClick={() => {
+                              close();
+                              resolve();
+                            }}>
+                            {t('admin.resolveOnly')}
+                            {keysOn && (
+                              <span
+                                className="sa-kbd sa-menu-key"
+                                aria-hidden="true">
+                                <kbd>e</kbd>
+                              </span>
+                            )}
+                          </button>
+                        )}
                       </>
                     )}
                   </Menu>
@@ -1873,6 +1933,29 @@ export function ConversationView({
       />
       {detail.error && <StaleNotice t={t} />}
       {confirm.node}
+      <ScheduleDialog
+        open={timing !== null}
+        title={t(
+          timing === null || timing === 'new'
+            ? 'admin.scheduleTitle'
+            : 'admin.changeTime'
+        )}
+        current={timing === null || timing === 'new' ? undefined : timing.at}
+        soonest={c.nextReplyAt ?? null}
+        deadline={
+          c.replyBy
+            ? { target: 'reply', at: c.replyBy }
+            : c.respondBy && !c.firstRespondedAt
+              ? { target: 'response', at: c.respondBy }
+              : null
+        }
+        onPick={deliverAt => {
+          setTiming(null);
+          if (timing === 'new') void send(false, deliverAt);
+          else if (timing) void retime(timing.id, deliverAt);
+        }}
+        onClose={() => setTiming(null)}
+      />
     </div>
   );
 }

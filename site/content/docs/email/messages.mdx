@@ -7,7 +7,7 @@ The `email.send(message)` adapter receives a `HelpdeskEmail`, a union of eight k
 
 | `kind` | To | Sent when |
 | --- | --- | --- |
-| `customer-reply` | The customer, or [everyone left](#who-gets-the-replies) once an agent removed them | An agent posts a reply that is not internal; when a [minimum response time](/docs/inbox/sla#set-a-minimum-response-time) holds it, once it arrives |
+| `customer-reply` | The customer, or [everyone left](#who-gets-the-replies) once an agent removed them | An agent posts a reply that is not internal; when it is [scheduled](/docs/inbox/scheduled-replies), once it arrives |
 | `customer-receipt` | The customer | A conversation opens in an inbox with `receipt: true`; with `verifyEmail`, once the visitor has confirmed their address |
 | `customer-code` | Whoever's address a visitor typed | A visitor gives an address in an inbox with `verifyEmail: true`, or asks for another code |
 | `customer-added` | Someone an agent added to a conversation | An agent adds them, in an inbox with `widgetUrl` |
@@ -50,7 +50,7 @@ Every kind has these fields:
   }}
 />
 
-The email leaves two minutes after the reply and is skipped when the customer has seen the reply in the widget by then, or the contact has no email address. For a reply held for a [minimum response time](/docs/inbox/sla#set-a-minimum-response-time), the two minutes start when it reaches the customer.
+The email leaves two minutes after the reply and is skipped when the customer has seen the reply in the widget by then, or the contact has no email address. For a [scheduled reply](/docs/inbox/scheduled-replies), the two minutes start when it reaches the customer.
 
 ### Who gets the replies
 
@@ -131,7 +131,7 @@ Both kinds share one shape.
 
 Recipients are the agents who have an email address, have not been removed and have opened the agent UI in the last 30 days. When the conversation's assignee is one of them, only the assignee. Notices of new conversations are capped at 200 an hour, counted apart for the host's signed-in users and for everyone else.
 
-An `agent-reminder` goes once per wait, from `runJobs`, and not for a conversation that is resolved, snoozed, from a blocked contact or answered by a [scheduled reply](/docs/inbox/sla#set-a-minimum-response-time).
+An `agent-reminder` goes once per wait, from `runJobs`, and not for a conversation that is resolved, snoozed, from a blocked contact or answered by a [scheduled reply](/docs/inbox/scheduled-replies).
 
 ## agent-mention
 

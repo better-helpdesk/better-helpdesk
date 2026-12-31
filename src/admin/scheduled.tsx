@@ -32,13 +32,10 @@ export const meets = (c: Held, dueAt: string) => {
 };
 
 /** When a reply arrives that the customer cannot see yet. */
-export function ScheduledPill({ id, at }: { id?: string; at: string }) {
+export function ScheduledPill({ at }: { at: string }) {
   const { t, locale } = useAdmin();
   return (
-    <span
-      id={id}
-      className="sa-pill sa-scheduled"
-      title={formatSnooze(at, locale)}>
+    <span className="sa-pill sa-scheduled" title={formatSnooze(at, locale)}>
       <Svg d={paths.clock} />
       {t('admin.scheduledFor', { date: formatDelivery(at, locale) })}
     </span>
@@ -58,13 +55,14 @@ export function ScheduledReply({
   files,
   busy,
   onSend,
+  onTime,
   onDelete,
   onEdit,
   onSave,
 }: {
   name: string;
   at: string;
-  /** How many go out with "Send now": this one and those before it. */
+  /** How many go out with "Send now": this one, and those it must not overtake. */
   together: number;
   /** The customer wrote again after it was written. */
   crossed: boolean;
@@ -77,6 +75,8 @@ export function ScheduledReply({
   files: ReactNode;
   busy: boolean;
   onSend: () => void;
+  /** Asks for another time. */
+  onTime: () => void;
   onDelete: () => void;
   /** Changes what is typed; null leaves the editor. */
   onEdit: (text: string | null) => void;
@@ -105,101 +105,128 @@ export function ScheduledReply({
         el.closest<HTMLElement>('.sa-msg')?.focus();
     };
   }, []);
-  const minutes = (Date.parse(at) - Date.now()) / 60_000;
   const changed = editing && text.trim() !== '' && text !== body;
 
   return (
     <div ref={root} className="sa-held">
       <header>
-        <strong>{name}</strong> <ScheduledPill id={when} at={at} />
-        {minutes > 0 && minutes < 60 && (
-          <span className="sa-nowrap"> · {relativeTime(at, locale)}</span>
-        )}
+        <strong>{name}</strong>
       </header>
-      {editing ? (
-        <>
-          <RichEditor
-            ref={editor}
-            className="rt-dialog"
-            t={t}
-            label={`${t('admin.edit')}: ${t('admin.reply')}`}
-            value={text}
-            onChange={onEdit}
-            onKeyDown={e => {
-              if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
-                e.preventDefault();
-                if (changed && !busy) onSave();
-              }
-              // Always taken: the thread around it would move focus to the list.
-              if (e.key === 'Escape') {
-                e.preventDefault();
-                if (text === body) onEdit(null);
-              }
-            }}
-          />
-          <p className="sa-fine">
-            {t('admin.scheduledSaveBefore', {
-              date: formatDelivery(at, locale),
-            })}
-          </p>
-        </>
-      ) : (
-        bubble
-      )}
-      {files}
-      <p className="sa-crossed" role="status">
-        {crossed && t('admin.scheduledCrossed')}
-      </p>
-      {!readOnly && (
-        <div className="sa-row-actions">
-          {editing ? (
-            <>
-              <button
-                type="button"
-                className="sa-btn"
-                onClick={() => onEdit(null)}>
-                {t('admin.cancel')}
-              </button>
-              <button
-                type="button"
-                className="sa-btn sa-primary"
-                disabled={!changed || busy}
-                onClick={onSave}>
-                {t('admin.save')}
-              </button>
-            </>
-          ) : (
-            <>
-              <button
-                type="button"
-                className="sa-btn"
-                aria-describedby={when}
-                onClick={onSend}>
-                {together > 1
-                  ? t('admin.sendCountNow', { count: String(together) })
-                  : t('admin.sendNow')}
-              </button>
-              {mine && (
-                <button
-                  ref={editButton}
-                  type="button"
-                  className="sa-btn sa-ghost"
-                  aria-describedby={when}
-                  onClick={() => onEdit(body)}>
-                  {t('admin.edit')}
-                </button>
+      <div className="sa-held-card">
+        <div className="sa-held-when">
+          <p>
+            <Svg d={paths.clock} />
+            <span>
+              <strong id={when} title={formatSnooze(at, locale)}>
+                {t('admin.scheduledFor', { date: formatDelivery(at, locale) })}
+              </strong>
+              {Date.parse(at) > Date.now() && (
+                <span className="sa-nowrap"> · {relativeTime(at, locale)}</span>
               )}
-              <button
-                type="button"
-                className="sa-btn sa-ghost sa-quiet"
-                aria-describedby={when}
-                onClick={onDelete}>
-                {t('admin.delete')}
-              </button>
-            </>
+            </span>
+          </p>
+          {!readOnly && !editing && (
+            <button
+              type="button"
+              className="sa-btn sa-ghost"
+              aria-describedby={when}
+              onClick={onTime}>
+              {t('admin.changeTime')}
+            </button>
           )}
         </div>
-      )}
+        <div className="sa-held-main">
+          {editing ? (
+            <>
+              <RichEditor
+                ref={editor}
+                className="rt-dialog"
+                t={t}
+                label={`${t('admin.edit')}: ${t('admin.reply')}`}
+                value={text}
+                onChange={onEdit}
+                onKeyDown={e => {
+                  if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+                    e.preventDefault();
+                    if (changed && !busy) onSave();
+                  }
+                  // Always taken: the thread around it would move focus to the list.
+                  if (e.key === 'Escape') {
+                    e.preventDefault();
+                    if (text === body) onEdit(null);
+                  }
+                }}
+              />
+              <p className="sa-fine">
+                {t('admin.scheduledSaveBefore', {
+                  date: formatDelivery(at, locale),
+                })}
+              </p>
+            </>
+          ) : (
+            bubble
+          )}
+          {files}
+          <p className="sa-crossed" role="status">
+            {crossed && (
+              <>
+                <Svg d={paths.high} />
+                <span>{t('admin.scheduledCrossed')}</span>
+              </>
+            )}
+          </p>
+          {!readOnly && (
+            <div className="sa-row-actions">
+              {editing ? (
+                <>
+                  <button
+                    type="button"
+                    className="sa-btn sa-ghost"
+                    onClick={() => onEdit(null)}>
+                    {t('admin.cancel')}
+                  </button>
+                  <button
+                    type="button"
+                    className="sa-btn sa-primary"
+                    disabled={!changed || busy}
+                    onClick={onSave}>
+                    {t('admin.save')}
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    className="sa-btn sa-ghost sa-quiet"
+                    aria-describedby={when}
+                    onClick={onDelete}>
+                    {t('admin.delete')}
+                  </button>
+                  {mine && (
+                    <button
+                      ref={editButton}
+                      type="button"
+                      className="sa-btn sa-ghost"
+                      aria-describedby={when}
+                      onClick={() => onEdit(body)}>
+                      {t('admin.edit')}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="sa-btn"
+                    aria-describedby={when}
+                    onClick={onSend}>
+                    {together > 1
+                      ? t('admin.sendCountNow', { count: String(together) })
+                      : t('admin.sendNow')}
+                  </button>
+                </>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
     </div>
   );
 }

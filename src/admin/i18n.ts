@@ -502,6 +502,19 @@ const en = {
     'The customer wrote again after this reply was written.',
   'admin.scheduledSent': 'Scheduled reply sent',
   'admin.scheduledGone': 'This reply has already been sent or deleted.',
+  'admin.changeTime': 'Change time',
+  'admin.scheduleSend': 'Schedule send…',
+  'admin.scheduleTitle': 'Schedule send',
+  'admin.scheduleTime': 'Date and time',
+  'admin.scheduleAction': 'Schedule',
+  'admin.scheduleZone': 'Your time zone: {zone}',
+  'admin.scheduleSoonest':
+    'Not before {date}, because of the minimum response time.',
+  'admin.scheduleLate':
+    'The {target} target is due {date}. A reply after that misses it.',
+  'admin.schedulePast': 'Choose a time in the future.',
+  'admin.scheduleSkipped':
+    'This time does not exist on that day, because the clocks go forward. Choose another.',
   'admin.holdHint':
     'Will be scheduled for {date} because of the minimum response time.',
   'admin.holdHintNext':
@@ -517,7 +530,7 @@ const en = {
     'Scheduled because of the minimum response time: {held} of {count}.',
   'admin.bulkSent': 'Replies sent: {sent}. Scheduled: {held}.',
   'admin.emptyScheduled':
-    'No scheduled replies. A reply written before the minimum response time is over waits here.',
+    'No scheduled replies. Choose “Schedule send” beside Send to add one. Replies held by the minimum response time wait here too.',
   'admin.mergeScheduled':
     'One of these conversations has a scheduled reply. Send or delete it first, then merge.',
   'admin.mergeRemoved':
@@ -549,13 +562,14 @@ const en = {
     '{person} will be able to read all messages in this conversation, but not the internal notes. An email tells them about it.',
   'event.replySentNow': '{name} sent the scheduled reply early',
   'event.replyEdited': '{name} edited the scheduled reply',
+  'event.replyRescheduled': '{name} scheduled the reply for {date}',
   'event.replyDeleted': '{name} deleted a scheduled reply',
   'event.participantRemoved': '{name} removed {contact}',
   'event.email.customer-added': 'Invitation emailed to {to}',
   'audit.POST conversations/:id/messages/:messageId/send':
     'Sent a scheduled reply early',
   'audit.PATCH conversations/:id/messages/:messageId':
-    'Edited a scheduled reply',
+    'Changed a scheduled reply',
   'audit.DELETE conversations/:id/messages/:messageId':
     'Deleted a scheduled reply',
   'audit.DELETE conversations/:id/participants/:contactId':
@@ -1082,6 +1096,18 @@ const de: Record<AdminKey, string> = {
     'Die Kundschaft hat nach dieser Antwort nochmals geschrieben.',
   'admin.scheduledSent': 'Geplante Antwort gesendet',
   'admin.scheduledGone': 'Diese Antwort wurde bereits gesendet oder gelöscht.',
+  'admin.changeTime': 'Zeitpunkt ändern',
+  'admin.scheduleSend': 'Senden planen…',
+  'admin.scheduleTitle': 'Senden planen',
+  'admin.scheduleTime': 'Datum und Uhrzeit',
+  'admin.scheduleAction': 'Planen',
+  'admin.scheduleZone': 'Ihre Zeitzone: {zone}',
+  'admin.scheduleSoonest': 'Nicht vor {date}, wegen der Mindestantwortzeit.',
+  'admin.scheduleLate':
+    'Das Ziel für die {target} ist fällig: {date}. Eine spätere Antwort verfehlt es.',
+  'admin.schedulePast': 'Wählen Sie einen Zeitpunkt in der Zukunft.',
+  'admin.scheduleSkipped':
+    'Diese Uhrzeit gibt es an dem Tag nicht, weil die Uhren vorgestellt werden. Wählen Sie eine andere.',
   'admin.holdHint': 'Wird wegen der Mindestantwortzeit für {date} geplant.',
   'admin.holdHintNext':
     'Wird für {date} geplant, direkt nach der Antwort oben.',
@@ -1096,7 +1122,7 @@ const de: Record<AdminKey, string> = {
   'admin.bulkHeld': 'Wegen der Mindestantwortzeit geplant: {held} von {count}.',
   'admin.bulkSent': 'Gesendete Antworten: {sent}. Geplant: {held}.',
   'admin.emptyScheduled':
-    'Keine geplanten Antworten. Eine Antwort, die vor Ablauf der Mindestantwortzeit geschrieben wird, wartet hier.',
+    'Keine geplanten Antworten. Mit «Senden planen» neben «Senden» fügen Sie eine hinzu. Auch Antworten, die wegen der Mindestantwortzeit warten, stehen hier.',
   'admin.mergeScheduled':
     'Eine dieser Unterhaltungen hat eine geplante Antwort. Senden oder löschen Sie diese zuerst, dann können Sie zusammenführen.',
   'admin.mergeRemoved':
@@ -1130,13 +1156,14 @@ const de: Record<AdminKey, string> = {
     '{person} kann danach alle Nachrichten dieser Unterhaltung lesen, aber nicht die internen Notizen. Eine E-Mail informiert darüber.',
   'event.replySentNow': '{name} hat die geplante Antwort vorzeitig gesendet',
   'event.replyEdited': '{name} hat die geplante Antwort bearbeitet',
+  'event.replyRescheduled': '{name} hat die Antwort für {date} geplant',
   'event.replyDeleted': '{name} hat eine geplante Antwort gelöscht',
   'event.participantRemoved': '{name} hat {contact} entfernt',
   'event.email.customer-added': 'Einladung per E-Mail an {to} gesendet',
   'audit.POST conversations/:id/messages/:messageId/send':
     'Hat eine geplante Antwort vorzeitig gesendet',
   'audit.PATCH conversations/:id/messages/:messageId':
-    'Hat eine geplante Antwort bearbeitet',
+    'Hat eine geplante Antwort geändert',
   'audit.DELETE conversations/:id/messages/:messageId':
     'Hat eine geplante Antwort gelöscht',
   'audit.DELETE conversations/:id/participants/:contactId':
@@ -1652,6 +1679,19 @@ const fr: Record<AdminKey, string> = {
     'Le client a écrit à nouveau après la rédaction de cette réponse.',
   'admin.scheduledSent': 'Réponse programmée envoyée',
   'admin.scheduledGone': 'Cette réponse a déjà été envoyée ou supprimée.',
+  'admin.changeTime': 'Changer l’heure',
+  'admin.scheduleSend': 'Programmer l’envoi…',
+  'admin.scheduleTitle': 'Programmer l’envoi',
+  'admin.scheduleTime': 'Date et heure',
+  'admin.scheduleAction': 'Programmer',
+  'admin.scheduleZone': 'Votre fuseau horaire : {zone}',
+  'admin.scheduleSoonest':
+    'Pas avant {date}, en raison du délai de réponse minimal.',
+  'admin.scheduleLate':
+    'L’objectif de {target} arrive à échéance : {date}. Une réponse plus tardive le manquera.',
+  'admin.schedulePast': 'Choisissez un moment à venir.',
+  'admin.scheduleSkipped':
+    'Cette heure n’existe pas ce jour-là, car on passe à l’heure d’été. Choisissez-en une autre.',
   'admin.holdHint':
     'Sera programmée pour {date} en raison du délai de réponse minimal.',
   'admin.holdHintNext':
@@ -1667,7 +1707,7 @@ const fr: Record<AdminKey, string> = {
     'Programmées en raison du délai de réponse minimal : {held} sur {count}.',
   'admin.bulkSent': 'Réponses envoyées : {sent}. Programmées : {held}.',
   'admin.emptyScheduled':
-    'Aucune réponse programmée. Une réponse rédigée avant la fin du délai minimal attend ici.',
+    'Aucune réponse programmée. Pour en ajouter une, choisissez « Programmer l’envoi » à côté d’« Envoyer ». Les réponses retenues par le délai de réponse minimal attendent aussi ici.',
   'admin.mergeScheduled':
     'L’une de ces conversations a une réponse programmée. Envoyez-la ou supprimez-la, puis fusionnez.',
   'admin.mergeRemoved':
@@ -1702,6 +1742,7 @@ const fr: Record<AdminKey, string> = {
     '{person} pourra lire tous les messages de cette conversation, mais pas les notes internes. Un e-mail l’en informera.',
   'event.replySentNow': '{name} a envoyé la réponse programmée en avance',
   'event.replyEdited': '{name} a modifié la réponse programmée',
+  'event.replyRescheduled': '{name} a programmé la réponse pour {date}',
   'event.replyDeleted': '{name} a supprimé une réponse programmée',
   'event.participantRemoved': '{name} a retiré {contact}',
   'event.email.customer-added': 'Invitation envoyée par e-mail à {to}',
@@ -2228,6 +2269,19 @@ const it: Record<AdminKey, string> = {
     'Il cliente ha scritto di nuovo dopo la stesura di questa risposta.',
   'admin.scheduledSent': 'Risposta programmata inviata',
   'admin.scheduledGone': 'Questa risposta è già stata inviata o eliminata.',
+  'admin.changeTime': 'Cambia orario',
+  'admin.scheduleSend': 'Programma invio…',
+  'admin.scheduleTitle': 'Programma invio',
+  'admin.scheduleTime': 'Data e ora',
+  'admin.scheduleAction': 'Programma',
+  'admin.scheduleZone': 'Il Suo fuso orario: {zone}',
+  'admin.scheduleSoonest':
+    'Non prima di {date}, a causa del tempo minimo di risposta.',
+  'admin.scheduleLate':
+    'L’obiettivo di {target} scade: {date}. Una risposta successiva lo manca.',
+  'admin.schedulePast': 'Scelga un momento futuro.',
+  'admin.scheduleSkipped':
+    'Quest’ora non esiste in quel giorno, perché si passa all’ora legale. Ne scelga un’altra.',
   'admin.holdHint':
     'Invio programmato: {date}, a causa del tempo minimo di risposta.',
   'admin.holdHintNext':
@@ -2243,7 +2297,7 @@ const it: Record<AdminKey, string> = {
     'Programmate a causa del tempo minimo di risposta: {held} su {count}.',
   'admin.bulkSent': 'Risposte inviate: {sent}. Programmate: {held}.',
   'admin.emptyScheduled':
-    'Nessuna risposta programmata. Una risposta scritta prima della fine del tempo minimo attende qui.',
+    'Nessuna risposta programmata. Per aggiungerne una, scelga «Programma invio» accanto a «Invia». Anche le risposte trattenute dal tempo minimo di risposta attendono qui.',
   'admin.mergeScheduled':
     'Una di queste conversazioni ha una risposta programmata. La invii o la elimini, poi unisca.',
   'admin.mergeRemoved':
@@ -2277,6 +2331,7 @@ const it: Record<AdminKey, string> = {
     '{person} potrà leggere tutti i messaggi di questa conversazione, ma non le note interne. Sarà avvisata via e-mail.',
   'event.replySentNow': '{name} ha inviato in anticipo la risposta programmata',
   'event.replyEdited': '{name} ha modificato la risposta programmata',
+  'event.replyRescheduled': '{name} ha programmato la risposta: {date}',
   'event.replyDeleted': '{name} ha eliminato una risposta programmata',
   'event.participantRemoved': '{name} ha rimosso {contact}',
   'event.email.customer-added': 'Invito inviato via e-mail a {to}',

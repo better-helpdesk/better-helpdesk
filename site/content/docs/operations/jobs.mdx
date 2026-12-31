@@ -84,7 +84,7 @@ The route runs with the default budget of 20 seconds, so give the scheduler a ti
 { "delivered": 0, "woken": 0, "reminders": 1, "sla": 0, "retention": 0, "jobs": 4, "failed": 0, "errors": [] }
 ```
 
-`delivered` counts the conversations whose [scheduled replies](/docs/inbox/sla#set-a-minimum-response-time) this run delivered; those a reader found first are not in it. `errors` names a step that threw (`deliver`, `wake`, `reminders`, `sla` or `retention`); the error itself is logged, and the run goes on with the next step. [Jobs](/docs/reference/routes#jobs) in the routes reference describes every field.
+`delivered` counts the conversations whose [scheduled replies](/docs/inbox/scheduled-replies) this run delivered; those a reader found first are not in it. `errors` names a step that threw (`deliver`, `wake`, `reminders`, `sla` or `retention`); the error itself is logged, and the run goes on with the next step. [Jobs](/docs/reference/routes#jobs) in the routes reference describes every field.
 
 ## Delete resolved conversations after a while
 

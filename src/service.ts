@@ -774,9 +774,9 @@ export function createHelpdesk(input: HelpdeskConfig) {
     return { visitorToken, inbox: conversation.inbox };
   }
 
-  // Replies held for a least wait -----------------------------------------------
+  // Replies held for a least wait or until a chosen time ----------------------
 
-  /** Delivers what is due, or with `through` that reply and those before it, and reports it as any reply is. */
+  /** Delivers what is due, or with `through` what sending that reply now takes along, and reports it as any reply is. */
   async function deliver(conversationId: string, through?: string) {
     const done = await store.deliverHeld(conversationId, through);
     if (!done) return null;
@@ -849,21 +849,27 @@ export function createHelpdesk(input: HelpdeskConfig) {
 
   /**
    * When a reply written now would reach the customer; null for at once.
-   * `last` is the last public word of a person in it, and `lastHeld` when a
-   * reply that is held already goes out; the next one unless given.
+   * `last` is the last public word of a person in it, and `lastHeld` when the
+   * last reply held for the least wait goes out.
    */
   function nextReplyAt(
     conversation: Conversation,
     last: Message | undefined,
-    lastHeld: Date | null = conversation.heldUntil
+    lastHeld: Date | null | undefined
   ) {
     return deliveryTime({
       waitingSince: waitsSince(conversation, last),
       minimumMs: config.minimumWait(conversation),
-      lastHeld,
+      lastHeld: lastHeld ?? null,
       now: clock(),
     });
   }
+
+  /** `lastHeld` of `nextReplyAt` for each of these that has one. */
+  const lastWaits = async (conversations: Conversation[]) => {
+    const ids = conversations.filter(c => c.heldUntil).map(c => c.id);
+    return ids.length > 0 ? store.lastWaits(ids) : new Map<string, Date>();
+  };
 
   const heldError = (reason: 'missing' | 'sent' | 'forbidden') =>
     reason === 'missing'
@@ -872,7 +878,7 @@ export function createHelpdesk(input: HelpdeskConfig) {
         ? new HelpdeskError(403, 'Only the author can change this')
         : new HelpdeskError(409, 'Already sent');
 
-  /** Sends a held reply now, with any held before it, so they arrive in order. */
+  /** Sends a held reply now; those held for the least wait before it go along, so they arrive in order. */
   async function sendHeld(
     conversation: Conversation,
     messageId: string,
@@ -889,23 +895,35 @@ export function createHelpdesk(input: HelpdeskConfig) {
     ]);
   }
 
+  /** Its author alone rewrites it; any agent sets another time. Returns when it goes out now. */
   async function editHeld(
     conversation: Conversation,
     messageId: string,
     agentId: string,
-    body: string
+    change: { body?: string; sendAt?: Date }
   ) {
     const result = await store.editHeld(
       conversation.id,
       messageId,
       agentId,
-      body
+      change
     );
-    if (result !== 'edited') throw heldError(result);
+    if (typeof result === 'string') throw heldError(result);
+    const row = { conversationId: conversation.id, agentId };
     await store.recordEvents([
-      { conversationId: conversation.id, agentId, kind: 'reply.edited' },
+      ...(change.body === undefined ? [] : [{ ...row, kind: 'reply.edited' }]),
+      ...(change.sendAt
+        ? [
+            {
+              ...row,
+              kind: 'reply.rescheduled',
+              data: { to: result.deliverAt.toISOString() },
+            },
+          ]
+        : []),
     ]);
     await heldChanged(conversation.id);
+    return result;
   }
 
   async function deleteHeld(
@@ -1706,13 +1724,17 @@ export function createHelpdesk(input: HelpdeskConfig) {
     }
   }
 
-  async function append(values: Insert<'message'>, files: Attachment[] = []) {
+  async function append(
+    values: Insert<'message'>,
+    files: Attachment[] = [],
+    sendAt?: Date
+  ) {
     const message = await store.appendMessage(
       values,
       files.map(f => f.id),
       // The customer is mailed what they have not read in the widget by then.
       values.authorType !== 'contact' && !values.internal
-        ? { notifyAt: new Date(Date.now() + NOTIFY_DELAY) }
+        ? { notifyAt: new Date(Date.now() + NOTIFY_DELAY), sendAt }
         : {}
     );
     if (!message) throw new HelpdeskError(400, 'Unknown attachment');
@@ -1846,8 +1868,17 @@ export function createHelpdesk(input: HelpdeskConfig) {
     body: string,
     internal: boolean,
     notify: string[] = [],
-    /** `claim: false` leaves an unassigned conversation so, for a bulk change that set the assignee itself. */
-    { claim = true, files = [] }: { claim?: boolean; files?: Attachment[] } = {}
+    {
+      claim = true,
+      files = [],
+      sendAt,
+    }: {
+      /** False leaves an unassigned conversation so, for a bulk change that set the assignee itself. */
+      claim?: boolean;
+      files?: Attachment[];
+      /** When the agent wants a reply to reach the customer. */
+      sendAt?: Date;
+    } = {}
   ) {
     refuseMerged(conversation);
     const message = await append(
@@ -1858,7 +1889,8 @@ export function createHelpdesk(input: HelpdeskConfig) {
         body,
         internal,
       },
-      files
+      files,
+      sendAt
     );
     // The message is written and its email queued. A failure from here on must
     // not read as unsent, or the agent writes to the customer twice.
@@ -1940,8 +1972,11 @@ export function createHelpdesk(input: HelpdeskConfig) {
    * the window writes nothing.
    */
   async function agentTyping(conversation: Conversation) {
-    const last = await lastWord(conversation);
-    if (nextReplyAt(conversation, last)) return;
+    const [last, waits] = await Promise.all([
+      lastWord(conversation),
+      lastWaits([conversation]),
+    ]);
+    if (nextReplyAt(conversation, last, waits.get(conversation.id))) return;
     const now = clock().getTime();
     if (
       conversation.agentTypingUntil &&
@@ -3766,6 +3801,7 @@ export function createHelpdesk(input: HelpdeskConfig) {
     settleAll,
     deliverDue,
     nextReplyAt,
+    lastWaits,
     sendHeld,
     editHeld,
     deleteHeld,

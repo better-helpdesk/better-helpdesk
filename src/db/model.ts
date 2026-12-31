@@ -301,6 +301,11 @@ export const helpdeskModel = {
        * whatever reads only public messages cannot show it early; null once delivered.
        */
       deliverAt: f.date().orNull(),
+      /**
+       * An agent chose `deliverAt`; null when the reply waits for the least wait
+       * alone, and once delivered. A chosen time holds back no other reply.
+       */
+      timeChosen: f.boolean().orNull(),
       /** The id of the rule that sent it, for a message nobody typed. */
       automation: f.string().orNull(),
       createdAt: f.createdAt(),

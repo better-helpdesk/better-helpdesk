@@ -41,7 +41,7 @@ Raised by:
 
 - An agent's reply or internal note, `POST agent/conversations/{id}/messages`, and each reply or note of `POST agent/conversations/bulk`
 - `helpdesk.addNote()` from host code
-- A reply held for a [minimum response time](/docs/inbox/sla#set-a-minimum-response-time), once it reaches the customer
+- A [scheduled reply](/docs/inbox/scheduled-replies), once it reaches the customer
 - A customer's message on an existing conversation, `POST widget/conversations/{id}/messages`
 - An inbound email that threads into an existing conversation
 
@@ -111,7 +111,7 @@ Raised by:
 | The customer resolving it, `PATCH widget/conversations/{id}` | `null` |
 | The customer rating it, in the widget or from an email link | `null` |
 | `runJobs` waking a snoozed conversation | `null` |
-| The arrival of a [scheduled reply](/docs/inbox/sla#set-a-minimum-response-time), when an agent set a status while it waited | That agent |
+| The arrival of a [scheduled reply](/docs/inbox/scheduled-replies), when an agent set a status while it waited | That agent |
 | Deleting a scheduled reply, when that changes the status or ends a snooze | The agent |
 
 An [automated message](/docs/widget/automated-messages) that follows a customer's raises `message.created` with `message.automation` set to the rule's `id` and the author type `system`, so a handler can tell it from an agent's reply. One that a conversation starts with raises none of its own: `conversation.created` carries what the customer wrote.

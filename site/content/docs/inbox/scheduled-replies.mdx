@@ -1,0 +1,48 @@
+---
+title: Schedule replies
+description: Write a reply now and choose when it reaches the customer, then change its time, its text or your mind until it does.
+---
+
+A reply written on Sunday evening can wait for Monday morning. Every agent can schedule one, and there is nothing to set up.
+
+1. Write the reply, open the menu beside **Send** and choose **Schedule send…**.
+2. Pick **Later today**, **Tomorrow** or **Next Monday**, or enter a date and time and confirm with **Schedule**.
+
+The times are in your own time zone, which the dialog names. A reply can be scheduled up to a year ahead. An internal note cannot: your team has it at once.
+
+When the time is after the date your [service levels](/docs/inbox/sla) ask for, the dialog says so and lets you schedule it anyway. When the customer has a [minimum response time](/docs/inbox/sla#set-a-minimum-response-time) left to wait, no earlier time is on offer.
+
+## Change it while it waits
+
+The reply stands in the conversation as a card of its own, headed by the time it arrives:
+
+- **Change time**, beside the time, is there for every agent and opens the same dialog.
+- **Edit** is there for its author alone. Save before the reply arrives; after that, the customer has the earlier text.
+- **Send now** delivers it at once.
+- **Delete** is there for every agent. When no other reply is scheduled and the customer is waiting, the conversation is back with your team.
+
+Each of the four leaves a row on the timeline. **Scheduled** in the inbox lists the conversations with such a reply, the next to arrive first.
+
+A reply whose time you chose holds back no other. Write another one meanwhile, and it goes out as if nothing were scheduled.
+
+## What the customer sees
+
+Nothing, until the reply arrives. The widget shows no message, no preview, no unread mark and no file, the status stays as it was, and no email goes out. The reply then carries the time it arrived, and the usual email follows two minutes later unless they have read it by then.
+
+## When the customer writes first
+
+The reply still arrives at its time. Until then the conversation is among the open ones again, and the thread notes that the customer wrote after the reply was written, in case it no longer fits. Once its author edits it, or another reply is sent or scheduled, the customer counts as answered again.
+
+## Status, reminders and deadlines
+
+A conversation with a scheduled reply counts as answered: it leaves the open conversations, gets no [reminder](/docs/email/messages#agent-new-and-agent-reminder), and no warning about a deadline the reply arrives in time to meet. A deadline it would miss is warned about as usual.
+
+A status an agent sets meanwhile takes effect with the last scheduled reply. A snooze set meanwhile takes the place of such a status, and a snooze that ends before the reply arrives waits for it. A conversation with a scheduled reply cannot be [merged](/docs/inbox/merge).
+
+A scheduled reply still goes out when its author leaves the team or somebody else takes the conversation over. Look through **Scheduled** when a colleague leaves.
+
+## What it asks of your jobs
+
+Nothing new. Whoever opens the conversation or a list with it in, the customer or an agent, gets a reply whose time has come, whether or not a run came first. The [jobs run](/docs/operations/jobs) delivers the replies nobody looked at, and sends the emails. A reply that a late run delivers still carries the time it was due.
+
+[`onEvent`](/docs/app/events#messagecreated) hears `message.created` when the reply arrives, not when it is written.

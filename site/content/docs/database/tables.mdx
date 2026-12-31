@@ -116,7 +116,7 @@ A row is written on an agent's first request, keyed by the host's user id. The p
 | `waiting_since` | `timestamptz` | yes | | Set while the customer has the last word. |
 | `reminded_at` | `timestamptz` | yes | | When the last reminder was queued. |
 | `snoozed_until` | `timestamptz` | yes | | On a `pending` conversation, when `runJobs` reopens it. |
-| `held_until` | `timestamptz` | yes | | When the next reply held for a [minimum response time](/docs/inbox/sla#set-a-minimum-response-time) reaches the customer. `null` when none is held. Indexed. |
+| `held_until` | `timestamptz` | yes | | When the next [scheduled reply](/docs/inbox/scheduled-replies) reaches the customer. `null` when none is held. Indexed. |
 | `held_status` | `text` | yes | | The `status` that comes with the last held reply: `pending`, or what an agent or the customer set meanwhile. `open` once the customer wrote again. |
 | `held_status_by` | `uuid` | yes | | The `agent.id` that chose `held_status`; `null` when no agent did. |
 | `customer_seen_at` | `timestamptz` | yes | | When the customer last read it in the widget. |
@@ -169,7 +169,8 @@ The primary key is the pair. The conversation's own contact needs no row; one wi
 | `internal` | `boolean` | no | `false` | A note only agents see, or a reply the customer does not have yet; see `deliver_at`. |
 | `verified` | `boolean` | yes | | A customer message whose author proved who they are: a host user with a verified email, or mail their domain signed. `null` on messages stored before the column existed. |
 | `email_message_id` | `text` | yes | | Message-ID of the email it came from. Unique. |
-| `deliver_at` | `timestamptz` | yes | | Set on a reply held for a [minimum response time](/docs/inbox/sla#set-a-minimum-response-time): when it reaches the customer. On delivery `internal` becomes `false`, `created_at` becomes the time it arrived, and this `null`. |
+| `deliver_at` | `timestamptz` | yes | | Set on a [scheduled reply](/docs/inbox/scheduled-replies): when it reaches the customer. On delivery `internal` becomes `false`, `created_at` becomes the time it arrived, and this `null`. |
+| `time_chosen` | `boolean` | yes | | `true` on a scheduled reply whose time an agent chose, until it is delivered; `null` on one held for a [minimum response time](/docs/inbox/sla#set-a-minimum-response-time) and on every other message. |
 | `automation` | `text` | yes | | The `id` of the [automated message](/docs/widget/automated-messages) it is; its `author_type` is `system`. |
 | `created_at` | `timestamptz` | no | `now()` | |
 | `search` | `tsvector` | | generated | From `body`, with the `simple` configuration. |
@@ -194,6 +195,7 @@ The primary key is the pair. The conversation's own contact needs no row; one wi
 | `mentioned` | `{ agentIds }` |
 | `participant.added`, `participant.removed` | `{ contactId }` |
 | `reply.sent-now`, `reply.edited`, `reply.deleted` | none; an agent sent a held reply early, rewrote or deleted it |
+| `reply.rescheduled` | `{ to }`: the new time of a held reply, as an ISO timestamp |
 | `merged.into`, `merged.from` | `{ conversationId, reference }` |
 | `suggestion.accepted`, `suggestion.dismissed` | none |
 

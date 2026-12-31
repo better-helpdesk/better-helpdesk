@@ -131,7 +131,7 @@ GROUP BY 1
 ORDER BY resolved DESC;
 ```
 
-A reply held for a [minimum response time](/docs/inbox/sla#set-a-minimum-response-time) is stored with `internal` set until it reaches the customer, and only then as a reply, under the time it arrived. So the queries above count it once the customer has it. Its conversation keeps the status it had meanwhile, usually `open`; add `AND (held_until IS NULL OR held_status = 'open')` to count only those your team still has to answer.
+A [scheduled reply](/docs/inbox/scheduled-replies) is stored with `internal` set until it reaches the customer, and only then as a reply, under the time it arrived. So the queries above count it once the customer has it. Its conversation keeps the status it had meanwhile, usually `open`; add `AND (held_until IS NULL OR held_status = 'open')` to count only those your team still has to answer.
 
 Every table and column is described in [Database](/docs/database/tables). With [`retentionDays`](/docs/operations/jobs#delete-resolved-conversations-after-a-while) set, deleted conversations leave the reports too, so keep any history you need in a table of your own.
 

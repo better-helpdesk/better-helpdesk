@@ -29,6 +29,7 @@ type Message = {
   internal: boolean;
   createdAt: string;
   deliverAt: string | null;
+  timeChosen?: true | null;
   agentName: string | null;
   contactName: string | null;
 };
@@ -90,6 +91,7 @@ let server: {
   refuses: string | null;
 };
 
+let minimumAt = at(30);
 let written = 0;
 /** Holds back the answer to every change, which the server has made by then. */
 let gate: Promise<void> | undefined;
@@ -110,14 +112,15 @@ const release = (through = '9') => {
 const settle = () => {
   const last = server.messages.filter(m => m.deliverAt).at(-1);
   const c = server.conversation;
-  c.heldUntil = last?.deliverAt ?? null;
+  c.heldUntil =
+    server.messages.flatMap(m => m.deliverAt ?? []).sort()[0] ?? null;
   if (!last && c.heldStatus) Object.assign(c, { status: c.heldStatus });
   c.heldStatus = last ? (c.heldStatus ?? 'pending') : null;
 };
 
 const row = () => ({
   ...server.conversation,
-  nextReplyAt: server.minimum ? at(30) : null,
+  nextReplyAt: server.minimum ? minimumAt : null,
 });
 function answer(method: string, path: string, body: Record<string, unknown>) {
   const [, id] = /messages\/(\w+)/.exec(path) ?? [];
@@ -129,18 +132,25 @@ function answer(method: string, path: string, body: Record<string, unknown>) {
     };
   if (path.startsWith('conversations/c1/messages')) {
     if (method === 'POST' && !id) {
-      const later = !body.internal && server.minimum;
-      const sent = {
+      const chosen = body.deliverAt as string | undefined;
+      const later = !body.internal && (server.minimum || Boolean(chosen));
+      const sent: Message = {
         ...held(`new${++written}`, String(body.body), 30),
         createdAt: new Date().toISOString(),
         internal: Boolean(body.internal) || later,
         ...(!later && { deliverAt: null }),
+        ...(chosen && { deliverAt: chosen, timeChosen: true }),
       };
       server.messages.push(sent);
       settle();
       return { id: sent.id, deliverAt: sent.deliverAt };
     }
     if (!message?.deliverAt) return 409;
+    if (method === 'PATCH' && body.deliverAt) {
+      Object.assign(message, { deliverAt: body.deliverAt, timeChosen: true });
+      settle();
+      return { ok: true, deliverAt: body.deliverAt };
+    }
     if (method === 'PATCH') message.body = String(body.body);
     else if (method === 'DELETE') {
       server.messages = server.messages.filter(m => m !== message);
@@ -239,6 +249,7 @@ beforeEach(() => {
     this.open = false;
     this.dispatchEvent(new Event('close'));
   };
+  minimumAt = at(30);
   written = 0;
   gate = undefined;
   down = false;
@@ -328,6 +339,7 @@ afterEach(() => {
   setQueueOn(false);
   vi.useRealTimers();
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
   Object.assign(HTMLDialogElement.prototype, { showModal, close });
 });
 
@@ -413,6 +425,251 @@ describe('writing a reply that will be held', () => {
       screen.getByText('Applies when the scheduled reply is sent.')
     ).toBeTruthy();
     expect(button('Reopen')).toBeTruthy();
+  });
+});
+
+describe('scheduling a reply for a chosen time', () => {
+  const tomorrow = new Date(2026, 9, 21, 9, 0).toISOString();
+  const thursday = new Date(2026, 9, 22, 14, 30).toISOString();
+  const day = (date: string) => formatDelivery(date, 'en');
+  const dialog = () => screen.getByRole('dialog');
+  const when = () => screen.getByLabelText<HTMLInputElement>('Date and time');
+  // jsdom has no popover: the menu is opened the way a browser does on its button, by hand.
+  const openMenu = () => {
+    const options = button('Send options');
+    const pop = document.getElementById(
+      options.getAttribute('popovertarget') as string
+    ) as HTMLElement;
+    pop.style.display = 'grid';
+    fireEvent(pop, Object.assign(new Event('toggle'), { newState: 'open' }));
+  };
+  const schedule = () => {
+    openMenu();
+    click('Schedule send…');
+  };
+  const posted = () =>
+    vi
+      .mocked(fetch)
+      .mock.calls.filter(
+        ([url, init]) =>
+          init?.method === 'POST' && /messages\/?$/.test(`${url}`)
+      )
+      .map(([, init]) => JSON.parse(String(init?.body)));
+  beforeEach(() => {
+    server.minimum = false;
+    server.me.minResponse = false;
+  });
+
+  it('takes one of three times with a click, from the menu beside Send', async () => {
+    await show();
+    openMenu();
+    expect((button('Schedule send…') as HTMLButtonElement).disabled).toBe(true);
+    type('Reply', 'Good morning.');
+    schedule();
+    expect(
+      within(dialog())
+        .getAllByRole('button')
+        .map(b => b.textContent)
+    ).toEqual([
+      expect.stringMatching(/^Later today.*18:00/),
+      expect.stringMatching(/^Tomorrow.*09:00/),
+      expect.stringMatching(/^Next Monday.*09:00/),
+      'Cancel',
+      'Schedule',
+    ]);
+    fireEvent.click(within(dialog()).getByRole('button', { name: /Tomorrow/ }));
+    await said(`Reply scheduled for ${day(tomorrow)}`);
+    expect(posted()).toEqual([
+      { body: 'Good morning.', internal: false, deliverAt: tomorrow },
+    ]);
+    expect(
+      within(article('Good morning.')).getByText(
+        `Scheduled for ${day(tomorrow)}`
+      )
+    ).toBeTruthy();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(article('Good morning.').textContent).toContain('in 23 hours');
+    // The next one goes out at once, and the button does not say otherwise.
+    expect(button('Send')).toBeTruthy();
+    expect(screen.queryByText(/Will be scheduled/)).toBeNull();
+  });
+
+  it('takes any other date and time, in the zone it names', async () => {
+    await show();
+    type('Reply', 'On Thursday then.');
+    schedule();
+    expect(dialog().textContent).toContain(
+      `Your time zone: ${Intl.DateTimeFormat().resolvedOptions().timeZone}`
+    );
+    fireEvent.change(when(), { target: { value: '2026-10-22T14:30' } });
+    fireEvent.click(within(dialog()).getByRole('button', { name: 'Schedule' }));
+    await said(`Reply scheduled for ${day(thursday)}`);
+    expect(posted()[0].deliverAt).toBe(thursday);
+    expect(article('On Thursday then.').textContent).toContain('in 2 days');
+  });
+
+  it('refuses a time that has passed while the dialog was open, and sends nothing', async () => {
+    await show();
+    type('Reply', 'Soon.');
+    schedule();
+    fireEvent.change(when(), { target: { value: '2026-10-20T10:05' } });
+    vi.setSystemTime(new Date(2026, 9, 20, 10, 6));
+    fireEvent.submit(when().form as HTMLFormElement);
+    expect(within(dialog()).getByRole('alert').textContent).toBe(
+      'Choose a time in the future.'
+    );
+    fireEvent.click(within(dialog()).getByRole('button', { name: 'Cancel' }));
+    expect(posted()).toEqual([]);
+    expect(screen.getByRole('textbox', { name: 'Reply' }).textContent).toBe(
+      'Soon.'
+    );
+  });
+
+  it('refuses a time that the clocks skip, instead of sending it an hour later', async () => {
+    vi.stubEnv('TZ', 'America/New_York');
+    await show();
+    type('Reply', 'Good morning.');
+    schedule();
+    fireEvent.change(when(), { target: { value: '2027-03-14T02:30' } });
+    fireEvent.submit(when().form as HTMLFormElement);
+    expect(within(dialog()).getByRole('alert').textContent).toContain(
+      'clocks go forward'
+    );
+    expect(posted()).toEqual([]);
+    fireEvent.change(when(), { target: { value: '2027-03-14T03:30' } });
+    fireEvent.submit(when().form as HTMLFormElement);
+    await said('Reply scheduled for');
+    expect(posted()[0].deliverAt).toBe('2027-03-14T07:30:00.000Z');
+  });
+
+  it('offers no time before the least wait is over, and says why', async () => {
+    server.minimum = true;
+    vi.setSystemTime(new Date(2026, 9, 20, 17, 45));
+    minimumAt = new Date(2026, 9, 20, 18, 15).toISOString();
+    await show();
+    type('Reply', 'Under Settings.');
+    schedule();
+    expect(dialog().textContent).toContain(
+      'because of the minimum response time'
+    );
+    expect(
+      within(dialog()).queryByRole('button', { name: /Later today/ })
+    ).toBeNull();
+    expect(
+      within(dialog()).getByRole('button', { name: /^Tomorrow.*21/ })
+    ).toBeTruthy();
+    expect(when().min).toBe('2026-10-20T18:15');
+  });
+
+  it('warns when the time is past the deadline, and takes it all the same', async () => {
+    server.conversation.respondBy = new Date(2026, 9, 27).toISOString();
+    await show();
+    type('Reply', 'Under Settings.');
+    schedule();
+    expect(dialog().textContent).not.toContain('misses it');
+    fireEvent.change(when(), { target: { value: '2026-10-28T09:00' } });
+    expect(dialog().textContent).toContain('The response target is due');
+    fireEvent.submit(when().form as HTMLFormElement);
+    await said('Reply scheduled for');
+  });
+
+  it('leaves the server alone while a reply waits longer than a timer can', async () => {
+    server.messages.push({
+      ...held('m2', 'See you in March.', 0),
+      deliverAt: new Date(2027, 2, 1, 9, 0).toISOString(),
+      timeChosen: true,
+    });
+    settle();
+    await show();
+    const loads = () =>
+      vi
+        .mocked(fetch)
+        .mock.calls.filter(([url]) => /conversations\/c1\/?$/.test(`${url}`))
+        .length;
+    const before = loads();
+    await act(() => vi.advanceTimersByTimeAsync(2000));
+    expect(loads()).toBe(before);
+  });
+
+  it('is there in a resolved conversation, for a reply only', async () => {
+    server.conversation.status = 'resolved';
+    await show();
+    openMenu();
+    expect(button('Schedule send…')).toBeTruthy();
+    expect(
+      screen.queryByRole('button', { name: /Send and resolve/ })
+    ).toBeNull();
+    click('Internal note');
+    expect(screen.queryByRole('button', { name: 'Schedule send…' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Send options' })).toBeNull();
+  });
+
+  it('keeps the text when it cannot be scheduled', async () => {
+    await show();
+    type('Reply', 'Good morning.');
+    schedule();
+    vi.mocked(fetch).mockImplementationOnce(async () =>
+      Response.json({ error: 'No' }, { status: 500 })
+    );
+    fireEvent.click(within(dialog()).getByRole('button', { name: /Tomorrow/ }));
+    await screen.findByRole('alert');
+    expect(screen.getByRole('textbox', { name: 'Reply' }).textContent).toBe(
+      'Good morning.'
+    );
+  });
+
+  it('can be moved to another time by a colleague of its author', async () => {
+    server.messages.push({
+      ...held('m2', 'Good morning.', 30, 'a2'),
+      deliverAt: tomorrow,
+      timeChosen: true,
+    });
+    settle();
+    await show();
+    const scheduled = article('Good morning.');
+    fireEvent.click(
+      within(scheduled).getByRole('button', { name: 'Change time' })
+    );
+    expect(when().value).toBe('2026-10-21T09:00');
+    fireEvent.change(when(), { target: { value: '2026-10-22T14:30' } });
+    fireEvent.submit(when().form as HTMLFormElement);
+    await said(`Reply scheduled for ${day(thursday)}`);
+    expect(
+      within(article('Good morning.')).getByText(
+        `Scheduled for ${day(thursday)}`
+      )
+    ).toBeTruthy();
+  });
+
+  it('says so when the reply went out before its new time was saved', async () => {
+    server.messages.push({
+      ...held('m2', 'Good morning.', 30, 'a2'),
+      timeChosen: true,
+    });
+    settle();
+    await show();
+    click('Change time');
+    release();
+    fireEvent.click(within(dialog()).getByRole('button', { name: /Tomorrow/ }));
+    await said('This reply has already been sent or deleted.');
+  });
+
+  it('goes out alone with Send now, and holds back no other', async () => {
+    server.minimum = true;
+    server.messages.push(held('m2', 'First', 30), held('m3', 'Second', 31), {
+      ...held('m4', 'Tomorrow', 0),
+      deliverAt: tomorrow,
+      timeChosen: true,
+    });
+    settle();
+    await show();
+    const send = (text: string) =>
+      within(article(text)).getByRole('button', { name: /now$/ }).textContent;
+    expect([send('First'), send('Second'), send('Tomorrow')]).toEqual([
+      'Send now',
+      'Send 2 now',
+      'Send now',
+    ]);
   });
 });
 
@@ -616,6 +873,15 @@ describe('the inbox', () => {
     await inbox();
     expect(screen.queryByRole('button', { name: /^Scheduled/ })).toBeNull();
     expect(screen.queryByRole('option', { name: 'Scheduled' })).toBeNull();
+  });
+
+  it('offers it there too once a reply has a chosen time', async () => {
+    server.me.minResponse = false;
+    server.minimum = false;
+    server.messages.push({ ...held('m2', 'Later.', 30), timeChosen: true });
+    settle();
+    await inbox();
+    expect(button(/^Scheduled/)).toBeTruthy();
   });
 
   it('says how many replies of several will be scheduled, and how many were', async () => {
