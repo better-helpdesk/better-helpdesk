@@ -100,6 +100,15 @@ const json = (data: unknown, status = 200, headers?: HeadersInit) =>
   });
 
 const uuid = z.uuid();
+/** When an agent wants a reply to go out. The limit catches a year typed wrong. */
+const sendTime = z.iso
+  .datetime({ offset: true })
+  .transform(v => new Date(v))
+  .refine(d => d.getTime() > Date.now(), 'Must be in the future')
+  .refine(
+    d => d.getTime() < Date.now() + 366 * 86_400_000,
+    'Must be within a year'
+  );
 const previewOf = (body: string | undefined, length: number) =>
   body
     ? clip(plainText(body.slice(0, 2000)).replace(/\s+/g, ' '), length)
@@ -1228,8 +1237,9 @@ export function createHandler(support: Helpdesk) {
     }
     const counts = { all, mine, unassigned };
     const ids = rows.map(r => r.conversation.id);
-    const [last, viewers] = await Promise.all([
+    const [last, waits, viewers] = await Promise.all([
       store.lastMessages(ids),
+      support.lastWaits(rows.map(r => r.conversation)),
       store.viewers(ids, agent.id),
     ]);
     return json({
@@ -1239,7 +1249,8 @@ export function createHandler(support: Helpdesk) {
         /** When a reply written now would arrive; null for at once. */
         nextReplyAt: support.nextReplyAt(
           r.conversation,
-          last.get(r.conversation.id)
+          last.get(r.conversation.id),
+          waits.get(r.conversation.id)
         ),
         preview: previewOf(last.get(r.conversation.id)?.body, 160),
         viewers: viewers.get(r.conversation.id) ?? [],
@@ -1469,7 +1480,9 @@ export function createHandler(support: Helpdesk) {
           messages
             .filter(m => !m.message.internal && !m.message.automation)
             .at(-1)?.message,
-          messages.filter(m => m.message.deliverAt).at(-1)?.message.deliverAt
+          messages
+            .filter(m => m.message.deliverAt && !m.message.timeChosen)
+            .at(-1)?.message.deliverAt
         ),
         aiSuggestion: await support.allowedSuggestion(
           conversation.aiSuggestion
@@ -1630,6 +1643,11 @@ export function createHandler(support: Helpdesk) {
           internal: z.boolean().default(false),
           notify: z.array(uuid).max(20).default([]),
           attachments: z.array(uuid).max(MAX_ATTACHMENTS).default([]),
+          deliverAt: sendTime.optional(),
+        })
+        .refine(d => !(d.internal && d.deliverAt), {
+          message: 'A note cannot be scheduled',
+          path: ['deliverAt'],
         })
         .parse(await body());
       const message = await support.addAgentMessage(
@@ -1638,13 +1656,16 @@ export function createHandler(support: Helpdesk) {
         data.body,
         data.internal,
         data.notify,
-        { files: await stagedUploads(conversation, data.attachments) }
+        {
+          files: await stagedUploads(conversation, data.attachments),
+          sendAt: data.deliverAt,
+        }
       );
       return json({ id: message.id, deliverAt: message.deliverAt }, 201);
     }
   );
 
-  // A reply that is held, by the least wait of its tier, until its `deliverAt`.
+  // A reply that is held until its `deliverAt`.
   const heldRoute = (
     method: string,
     path: string,
@@ -1653,7 +1674,7 @@ export function createHandler(support: Helpdesk) {
       messageId: string,
       agentId: string,
       body: () => Promise<unknown>
-    ) => Promise<void>
+    ) => Promise<unknown>
   ) =>
     agentRoute(
       method,
@@ -1663,8 +1684,8 @@ export function createHandler(support: Helpdesk) {
         if (!uuid.safeParse(params.messageId).success) {
           throw new HelpdeskError(404, 'Not found');
         }
-        await run(conversation, params.messageId, agent.id, body);
-        return json({ ok: true });
+        const now = await run(conversation, params.messageId, agent.id, body);
+        return json({ ok: true, ...(now as object | undefined) });
       }
     );
 
@@ -1672,9 +1693,16 @@ export function createHandler(support: Helpdesk) {
   heldRoute('DELETE', '', support.deleteHeld);
   heldRoute('PATCH', '', async (conversation, messageId, agentId, body) => {
     const data = z
-      .object({ body: z.string().trim().min(1).max(20_000) })
+      .object({
+        body: z.string().trim().min(1).max(20_000).optional(),
+        deliverAt: sendTime.optional(),
+      })
+      .refine(d => d.body !== undefined || d.deliverAt, 'Nothing to change')
       .parse(await body());
-    await support.editHeld(conversation, messageId, agentId, data.body);
+    return support.editHeld(conversation, messageId, agentId, {
+      body: data.body,
+      sendAt: data.deliverAt,
+    });
   });
 
   agentRoute(

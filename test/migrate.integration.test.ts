@@ -68,6 +68,7 @@ describe.skipIf(testFamily !== 'postgres')(
         '0012_held_until',
         '0013_participant_removed',
         '0014_automation',
+        '0015_time_chosen',
       ]);
       const { rows } = await pool.query(
         'SELECT count(*)::int AS n FROM helpdesk.__migrations'

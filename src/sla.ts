@@ -84,8 +84,8 @@ export const waitsSince = (
 
 /**
  * When a reply written at `now` reaches the customer, or null for at once: not
- * before the least wait since they began to wait, nor before a reply that is
- * still held.
+ * before the least wait since they began to wait, nor before `lastHeld`, when
+ * the last reply held for that wait goes out.
  */
 export function deliveryTime({
   waitingSince,

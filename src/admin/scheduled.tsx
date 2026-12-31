@@ -58,13 +58,14 @@ export function ScheduledReply({
   files,
   busy,
   onSend,
+  onTime,
   onDelete,
   onEdit,
   onSave,
 }: {
   name: string;
   at: string;
-  /** How many go out with "Send now": this one and those before it. */
+  /** How many go out with "Send now": this one, and those it must not overtake. */
   together: number;
   /** The customer wrote again after it was written. */
   crossed: boolean;
@@ -77,6 +78,8 @@ export function ScheduledReply({
   files: ReactNode;
   busy: boolean;
   onSend: () => void;
+  /** Asks for another time. */
+  onTime: () => void;
   onDelete: () => void;
   /** Changes what is typed; null leaves the editor. */
   onEdit: (text: string | null) => void;
@@ -189,6 +192,13 @@ export function ScheduledReply({
                   {t('admin.edit')}
                 </button>
               )}
+              <button
+                type="button"
+                className="sa-btn sa-ghost"
+                aria-describedby={when}
+                onClick={onTime}>
+                {t('admin.changeTime')}
+              </button>
               <button
                 type="button"
                 className="sa-btn sa-ghost sa-quiet"

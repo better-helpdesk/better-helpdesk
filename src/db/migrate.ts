@@ -631,6 +631,30 @@ const automation: Record<Family, Migration> = {
   },
 };
 
+// Held replies an agent chose the time of, which hold back no other.
+const TIME_CHOSEN = '0015_time_chosen';
+
+const timeChosen: Record<Family, Migration> = {
+  postgres: {
+    up: db =>
+      run(db, ['ALTER TABLE helpdesk.message ADD COLUMN time_chosen boolean']),
+  },
+  mysql: {
+    up: db =>
+      run(db, [
+        'ALTER TABLE helpdesk_message ADD COLUMN time_chosen boolean NULL',
+      ]),
+  },
+  sqlite: {
+    up: db =>
+      run(db, ['ALTER TABLE helpdesk_message ADD COLUMN time_chosen integer']),
+  },
+  mssql: {
+    up: db =>
+      run(db, ['ALTER TABLE helpdesk.message ADD time_chosen bit NULL']),
+  },
+};
+
 export const migrations: Record<Family, Record<string, Migration>> = {
   postgres: {
     ...postgres,
@@ -653,6 +677,7 @@ export const migrations: Record<Family, Record<string, Migration>> = {
     [HELD_UNTIL]: heldUntil.postgres,
     [PARTICIPANT_REMOVED]: participantRemoved.postgres,
     [AUTOMATION]: automation.postgres,
+    [TIME_CHOSEN]: timeChosen.postgres,
   },
   mysql: {
     '0000_baseline': { up: (db: Db) => createBaseline(db, 'mysql') },
@@ -675,6 +700,7 @@ export const migrations: Record<Family, Record<string, Migration>> = {
     [HELD_UNTIL]: heldUntil.mysql,
     [PARTICIPANT_REMOVED]: participantRemoved.mysql,
     [AUTOMATION]: automation.mysql,
+    [TIME_CHOSEN]: timeChosen.mysql,
   },
   sqlite: {
     '0000_baseline': { up: (db: Db) => createBaseline(db, 'sqlite') },
@@ -700,6 +726,7 @@ export const migrations: Record<Family, Record<string, Migration>> = {
     [HELD_UNTIL]: heldUntil.sqlite,
     [PARTICIPANT_REMOVED]: participantRemoved.sqlite,
     [AUTOMATION]: automation.sqlite,
+    [TIME_CHOSEN]: timeChosen.sqlite,
   },
   mssql: {
     '0000_baseline': { up: (db: Db) => createBaseline(db, 'mssql') },
@@ -723,6 +750,7 @@ export const migrations: Record<Family, Record<string, Migration>> = {
     [HELD_UNTIL]: heldUntil.mssql,
     [PARTICIPANT_REMOVED]: participantRemoved.mssql,
     [AUTOMATION]: automation.mssql,
+    [TIME_CHOSEN]: timeChosen.mssql,
   },
 };
 

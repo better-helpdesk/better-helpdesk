@@ -63,7 +63,7 @@ A **rating** is the customer's verdict on a resolved conversation, `good` or `ba
 
 ## Scheduled replies
 
-A **scheduled reply** is an agent's reply that waits for its customer's **minimum response time**, the `minResponseMinutes` of an SLA policy. Agents see it at once with the time it arrives; the customer learns nothing of it until then. The code and the columns call it **held** (`heldUntil`, `heldStatus`, `deliverAt`), and what happens when its time comes **delivery**. Nobody picks the time: it follows from when the customer began to wait.
+A **scheduled reply** is an agent's reply that the customer gets later: at a time the agent chose, or once the customer's **minimum response time** is over, the `minResponseMinutes` of an SLA policy. Agents see it at once with the time it arrives; the customer learns nothing of it until then. The code and the columns call it **held** (`heldUntil`, `heldStatus`, `deliverAt`), and what happens when its time comes **delivery**. A chosen time sets `timeChosen` on the message; the minimum counts from when the customer began to wait.
 
 ## Automated messages
 

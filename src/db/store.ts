@@ -31,6 +31,8 @@ export type Company = Row<'company'> & { tags: string[] };
 export type Conversation = Row<'conversation'> & { tags: string[] };
 export type Agent = Row<'agent'>;
 export type Message = Row<'message'>;
+/** A reply the customer does not have yet. */
+type Held = Message & { deliverAt: Date };
 export type Attachment = Row<'attachment'>;
 export type Deal = Row<'deal'>;
 export type Activity = Row<'activity'>;
@@ -854,11 +856,48 @@ export function createStore(
 
   /** The replies of a conversation still held, in the order they go out. */
   async function heldIn(conversationId: string, db = adapter) {
-    return db.findMany<Message & { deliverAt: Date }>('message', {
+    return db.findMany<Held>('message', {
       where: and(eq('conversationId', conversationId), ne('deliverAt', null)),
       orderBy: [{ field: 'deliverAt' }],
     });
   }
+
+  /**
+   * When a reply reaches the customer: at the time an agent chose, but no
+   * sooner than one sent without it would. A null `deliverAt` is at once.
+   */
+  async function arrival(
+    conversation: Row<'conversation'>,
+    held: Held[],
+    chosen: Date | undefined,
+    tx: DatabaseAdapter
+  ) {
+    const now = clock();
+    const soonest = deliveryTime({
+      waitingSince: waitsSince(
+        conversation,
+        conversation.status === 'resolved'
+          ? await lastWord(conversation.id, tx)
+          : null
+      ),
+      minimumMs: minimumWait(conversation),
+      lastHeld: held.filter(m => !m.timeChosen).at(-1)?.deliverAt ?? null,
+      now,
+    });
+    return chosen && chosen > (soonest ?? now)
+      ? { deliverAt: chosen, timeChosen: true }
+      : { deliverAt: soonest, timeChosen: null };
+  }
+
+  /** What an agent's reply makes of the status that waits for the last held one: it answers the customer. */
+  const heldAnswered = ({ status, heldStatus }: Row<'conversation'>) =>
+    // A reply to a resolved conversation leaves it resolved.
+    heldStatus === 'resolved'
+      ? {}
+      : {
+          heldStatus: status === 'resolved' ? 'resolved' : 'pending',
+          heldStatusBy: null,
+        };
 
   /** The last public word of a person in it, which is no automated message. */
   async function lastWord(conversationId: string, db = adapter) {
@@ -907,7 +946,7 @@ export function createStore(
     if (!row || !message) return 'missing';
     // Due counts as sent: a reader may be showing it already.
     if (!message.deliverAt || message.deliverAt <= clock()) return 'sent';
-    return { row, message };
+    return { row, message: message as Held };
   }
 
   const store = {
@@ -3174,14 +3213,14 @@ export function createStore(
      * when another message took one first. With `notifyAt`, the job that mails
      * it to the customer is written along with it.
      *
-     * A reply sooner than the policy's least wait is held: it is stored as an
-     * internal message with a `deliverAt`, and what it does to the conversation
-     * happens in `deliverHeld`.
+     * A reply sooner than the policy's least wait, or with a `sendAt` an agent
+     * chose, is held: it is stored as an internal message with a `deliverAt`,
+     * and what it does to the conversation happens in `deliverHeld`.
      */
     async appendMessage(
       values: Insert<'message'>,
       fileIds: string[] = [],
-      { notifyAt }: { notifyAt?: Date } = {}
+      { notifyAt, sendAt }: { notifyAt?: Date; sendAt?: Date } = {}
     ): Promise<Message | null> {
       return adapter.transaction(async tx => {
         const conversation = await tx.findOne<Row<'conversation'>>(
@@ -3201,26 +3240,18 @@ export function createStore(
           return null;
         }
         const reply = values.authorType === 'agent' && !values.internal;
-        const deliverAt =
+        const { deliverAt, timeChosen } =
           reply && conversation
-            ? deliveryTime({
-                waitingSince: waitsSince(
-                  conversation,
-                  conversation.status === 'resolved'
-                    ? await lastWord(conversation.id, tx)
-                    : null
-                ),
-                minimumMs: minimumWait(conversation),
-                lastHeld: conversation.heldUntil
-                  ? ((await heldIn(conversation.id, tx)).at(-1)?.deliverAt ??
-                    null)
-                  : null,
-                now: clock(),
-              })
-            : null;
+            ? await arrival(
+                conversation,
+                conversation.heldUntil ? await heldIn(conversation.id, tx) : [],
+                sendAt,
+                tx
+              )
+            : { deliverAt: null, timeChosen: null };
         const message = await tx.create<Message>('message', {
           ...values,
-          ...(deliverAt && { internal: true, deliverAt }),
+          ...(deliverAt && { internal: true, deliverAt, timeChosen }),
           ...((deliverAt || conversation?.heldUntil) && {
             createdAt: await afterAll(values.conversationId, tx),
           }),
@@ -3233,13 +3264,11 @@ export function createStore(
         }
         if (conversation && deliverAt) {
           await tx.updateMany('conversation', eq('id', conversation.id), {
-            heldUntil: conversation.heldUntil ?? deliverAt,
-            // A reply to a resolved conversation leaves it resolved.
-            ...(conversation.heldStatus !== 'resolved' && {
-              heldStatus:
-                conversation.status === 'resolved' ? 'resolved' : 'pending',
-              heldStatusBy: null,
-            }),
+            heldUntil:
+              conversation.heldUntil && conversation.heldUntil < deliverAt
+                ? conversation.heldUntil
+                : deliverAt,
+            ...heldAnswered(conversation),
           });
           return message;
         }
@@ -3265,6 +3294,9 @@ export function createStore(
           patch.remindedAt = null;
           if (conversation?.status !== 'resolved') patch.status = 'pending';
           if (!conversation?.firstRespondedAt) patch.firstRespondedAt = now;
+          // Another reply still waits for the time an agent chose.
+          if (conversation?.heldUntil)
+            Object.assign(patch, heldAnswered(conversation));
         }
         if (conversation && (patch.status || patch.firstRespondedAt)) {
           Object.assign(
@@ -3314,9 +3346,10 @@ export function createStore(
 
     /**
      * Delivers the held replies whose time has come; with `through`, that one
-     * and those before it, whatever their time. Each becomes a public message,
-     * its mail is queued, and the conversation changes as a reply sent at that
-     * time would have changed it. Null when there was nothing to deliver.
+     * whatever its time, and when it waits for the least wait, those before it
+     * that do too. Each becomes a public message, its mail is queued, and the
+     * conversation changes as a reply sent at that time would have changed it.
+     * Null when there was nothing to deliver.
      */
     async deliverHeld(id: string, through?: string) {
       return adapter.transaction(async tx => {
@@ -3327,11 +3360,17 @@ export function createStore(
         if (!row?.heldUntil) return null;
         const now = clock();
         const held = await heldIn(id, tx);
-        const count = through
-          ? held.findIndex(m => m.id === through) + 1
-          : held.filter(m => m.deliverAt <= now).length;
-        const going = held.slice(0, count);
-        const [next] = held.slice(count);
+        const asked = held.find(m => m.id === through);
+        const going = held.filter(m =>
+          through
+            ? m === asked ||
+              (asked &&
+                !asked.timeChosen &&
+                !m.timeChosen &&
+                m.deliverAt <= asked.deliverAt)
+            : m.deliverAt <= now
+        );
+        const next = held.find(m => !going.includes(m));
         const last = going.at(-1);
         if (!last) return null;
         const delivered: Message[] = [];
@@ -3343,7 +3382,12 @@ export function createStore(
               now.getTime() - (going.length - 1 - i)
             )
           );
-          const values = { internal: false, deliverAt: null, createdAt };
+          const values = {
+            internal: false,
+            deliverAt: null,
+            timeChosen: null,
+            createdAt,
+          };
           await tx.updateMany('message', eq('id', message.id), values);
           await tx.create('job', {
             kind: 'notify-customer',
@@ -3434,35 +3478,75 @@ export function createStore(
       });
     },
 
-    /** Rewrites a held reply, for its author alone; says why when it cannot. */
+    /**
+     * Rewrites a held reply, for its author alone, or has it sent at another
+     * time. Returns when it goes out now, or why it cannot be changed.
+     */
     async editHeld(
       conversationId: string,
       messageId: string,
       agentId: string,
-      body: string
-    ): Promise<'edited' | 'missing' | 'sent' | 'forbidden'> {
+      { body, sendAt }: { body?: string; sendAt?: Date }
+    ): Promise<{ deliverAt: Date } | 'missing' | 'sent' | 'forbidden'> {
       return adapter.transaction(async tx => {
         const found = await lockHeld(conversationId, messageId, tx);
         if (typeof found === 'string') return found;
-        if (found.message.agentId !== agentId) return 'forbidden';
-        // Rewritten now, it answers what the customer wrote before now.
-        await tx.updateMany('message', eq('id', messageId), {
-          body,
-          createdAt: await afterAll(conversationId, tx),
-        });
-        if (found.row.heldStatus === 'open' && !found.row.heldStatusBy) {
-          await tx.updateMany('conversation', eq('id', conversationId), {
-            heldStatus: 'pending',
+        const { row, message } = found;
+        const patch: Partial<Row<'conversation'>> = {};
+        let { deliverAt } = message;
+        if (body !== undefined) {
+          if (message.agentId !== agentId) return 'forbidden';
+          // Rewritten now, it answers what the customer wrote before now.
+          await tx.updateMany('message', eq('id', messageId), {
+            body,
+            createdAt: await afterAll(conversationId, tx),
           });
+          if (row.heldStatus === 'open' && !row.heldStatusBy)
+            patch.heldStatus = 'pending';
         }
-        return 'edited';
+        if (sendAt) {
+          const others = (await heldIn(conversationId, tx)).filter(
+            m => m.id !== messageId
+          );
+          const next = await arrival(
+            row,
+            others.filter(m => m.deliverAt < message.deliverAt),
+            sendAt,
+            tx
+          );
+          deliverAt = next.deliverAt ?? clock();
+          await tx.updateMany('message', eq('id', messageId), {
+            deliverAt,
+            timeChosen: next.timeChosen,
+          });
+          patch.heldUntil = new Date(
+            Math.min(...[...others, { deliverAt }].map(m => +m.deliverAt))
+          );
+        }
+        if (Object.keys(patch).length > 0)
+          await tx.updateMany('conversation', eq('id', conversationId), patch);
+        return { deliverAt };
       });
+    },
+
+    /** When the last reply held for the least wait goes out, by conversation; none for those without one. */
+    async lastWaits(conversationIds: string[]) {
+      const held = await adapter.findMany<Held>('message', {
+        where: and(
+          oneOf('conversationId', conversationIds),
+          ne('deliverAt', null),
+          eq('timeChosen', null)
+        ),
+        orderBy: [{ field: 'deliverAt' }],
+      });
+      return new Map(held.map(m => [m.conversationId, m.deliverAt]));
     },
 
     /**
      * Deletes a held reply; the customer never learns of it. What no reply
-     * left answers waits on the team again. Its files leave the storage in a
-     * job, so a failure there is tried again.
+     * left answers waits on the team again. With nobody waiting, a conversation
+     * that was to be resolved with it is resolved now. Its files leave the
+     * storage in a job, so a failure there is tried again.
      */
     async deleteHeld(conversationId: string, messageId: string) {
       return adapter.transaction(async tx => {
@@ -3493,16 +3577,22 @@ export function createStore(
               gt('createdAt', writtenAt(left))
             )
           )) > 0;
+        const status = row.waitingSince
+          ? 'open'
+          : row.heldStatus === 'resolved' && row.status !== 'resolved'
+            ? 'resolved'
+            : null;
         const patch: Partial<Row<'conversation'>> = {
           heldUntil: left[0]?.deliverAt ?? null,
           ...(unanswered && { heldStatus: 'open', heldStatusBy: null }),
           ...(!last && {
             heldStatus: null,
             heldStatusBy: null,
-            ...(row.waitingSince && {
-              status: 'open',
+            ...(status && {
+              status,
               snoozedUntil: null,
-              ...slaPatch(slaClock(row), row, { status: 'open' }, clock()),
+              ...(status === 'resolved' && { resolvedAt: clock() }),
+              ...slaPatch(slaClock(row), row, { status }, clock()),
             }),
           }),
         };

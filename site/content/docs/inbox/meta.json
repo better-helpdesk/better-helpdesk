@@ -4,6 +4,7 @@
   "pages": [
     "setup",
     "sla",
+    "scheduled-replies",
     "people",
     "team",
     "merge",

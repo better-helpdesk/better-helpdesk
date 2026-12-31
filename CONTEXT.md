@@ -104,14 +104,17 @@ says **conversation**. Each has:
 - **Messages** by a `contact`, an `agent` or the `system`. An **internal**
   message is a note only agents see. **Attachments** go to the storage
   adapter; the package stores keys and metadata.
-- A **held** reply: an agent's reply that waits for the customer's **minimum
-  response time** (`minResponseMinutes` of the SLA policy, counted from
-  `waitingSince`). It is stored `internal` with a `deliverAt`, so whatever
-  keeps notes from a customer keeps it from them too. The interface calls it
-  **scheduled**; an agent never picks the time. **Delivery** makes it a
-  public message with the time it arrived, by `runJobs` or by the first
-  request that reads the conversation. Until then the row's `status` is what
-  the customer sees and `heldStatus` what the agents go by.
+- A **held** reply: an agent's reply that reaches the customer later. Either
+  the agent chose the time (`timeChosen`), or it waits for the customer's
+  **minimum response time** (`minResponseMinutes` of the SLA policy, counted
+  from `waitingSince`), which a chosen time never undercuts. Replies held for
+  the minimum keep their order; a chosen time holds back no other reply. It
+  is stored `internal` with a `deliverAt`, so whatever keeps notes from a
+  customer keeps it from them too. The interface calls it **scheduled**.
+  **Delivery** makes it a public message with the time it arrived, by
+  `runJobs` or by the first request that reads the conversation. Until then
+  the row's `status` is what the customer sees and `heldStatus` what the
+  agents go by.
 - An **automated** message: a text from `automatedMessages` in the config,
   written by the `system` with the rule's id in `automation`. After a
   customer's message it changes nothing on the conversation: it is no reply,

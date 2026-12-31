@@ -450,6 +450,11 @@ export const adminCss = `
 .sa-held > p { text-align: end; }
 .sa-crossed { margin-top: 6px; font-size: 13px; color: var(--a-warn); }
 .sa-crossed:empty { margin: 0; }
+.sa-times { display: grid; gap: 8px; }
+.sa-times .sa-btn { justify-content: space-between; }
+.sa-times .sa-muted { font-weight: 400; }
+.sa-late { color: var(--a-warn); font-size: 13px; }
+.sa-late:empty { position: absolute; }
 .sa-hold { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--a-muted); }
 .sa-hold:empty { position: absolute; }
 .sa-msg header { font-size: 12px; color: var(--a-muted); margin-bottom: 6px; white-space: normal; }
