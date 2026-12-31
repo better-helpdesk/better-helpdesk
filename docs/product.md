@@ -48,7 +48,8 @@ package.
   standalone script, with chats in the same inbox as email, typing shown
   both ways, "Seen" receipts and real-time delivery. Cross-origin capable,
   with one qualifying question, a privacy link, a booking link, receipts for
-  anonymous visitors and a dark theme.
+  anonymous visitors, a dark theme, and messages the team wrote once in the
+  config, shown on a page or sent after a customer writes.
 - Email: outbound through your own sender, inbound through a webhook from
   any relay with DKIM verification, replies threaded back into the
   conversation.

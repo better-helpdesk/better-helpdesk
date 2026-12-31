@@ -1,0 +1,113 @@
+---
+title: Write first
+description: Show a message beside the launcher when someone opens a page or something happens on it, or answer what they write at once, with texts your team keeps in the config.
+---
+
+An automated message is a text your team wrote once and the helpdesk shows or sends when something happens. It does one of two things:
+
+- **It opens a conversation.** On a page, it shows beside the closed launcher. Someone who answers it starts a conversation with that text on top; someone who does not leaves no trace, and your agents never hear of it.
+- **It follows a message.** After a customer wrote in the widget, it is added to their conversation.
+
+Both carry your `teamName` and the words "Automated message", so nobody takes them for a person. The rules are values in your config, reviewed in a pull request like the SLA policy. There is no editor for them in the agent UI.
+
+## Show one on a page
+
+This one waits ten seconds on the pricing page, for people you know nothing about yet:
+
+```ts title="lib/helpdesk.ts"
+export const helpdesk = buildHelpdesk({
+  // ...
+  automatedMessages: [
+    {
+      id: 'pricing-greeting',
+      on: { page: { path: '/pricing', afterSeconds: 10 } },
+      once: 'person',
+      who: ['anonymous'],
+      inboxes: ['sales'],
+      text: {
+        en: 'Not sure which plan fits? Tell us how many people will use it.',
+        de: 'Nicht sicher, welcher Plan passt? Schreiben Sie uns, wie viele Personen ihn nutzen.',
+      },
+    },
+  ],
+});
+```
+
+`path` is the whole path of the page, with or without a slash at the end, or a regular expression such as `/^\/docs\//`. Leave it out for every page the widget is on. `afterSeconds` counts only while the page is in the foreground, and starts again when your router moves to another page.
+
+The message waits while the person is typing in a field or has a dialog of your page open, and while an answer from your team is unread. At most one shows on a page this way, the first in the list that fits. Two widgets on one page count for themselves, so give their rules different `inboxes`. It leaves with the page it belongs to.
+
+Whoever answers does it with **Reply** or by clicking the launcher. The conversation then starts with the text they saw. The server signed that text for that person and that inbox, so a page cannot put other words in your team's mouth: a text it did not offer is left out, and the customer's message arrives all the same.
+
+## Show one when something happens
+
+Name an event instead of a page, and report it from your own code:
+
+```ts title="lib/helpdesk.ts"
+{
+  id: 'export-failed',
+  on: { event: 'export-failed' },
+  once: { days: 7 },
+  text: { en: 'Did the export not work? Tell us which one, and we will look at it.' },
+},
+```
+
+```ts
+document.querySelector('helpdesk-widget')?.report('export-failed');
+```
+
+With the React wrapper, call [`report`](/docs/widget/reference#element-methods) on its `ref`. The event stays in the browser and is forgotten when the person moves to another page.
+
+## Answer what a customer writes
+
+`on: 'message'` follows a message a customer wrote in the widget, the first or a later one:
+
+```ts title="lib/helpdesk.ts"
+{
+  id: 'free-plan-answer-time',
+  on: 'message',
+  once: 'conversation',
+  tiers: ['free'],
+  text: { en: 'Thank you. On the free plan we answer within a day.' },
+},
+```
+
+The conversation stays as it is. Its status, the time the customer waits, its deadlines and its unread mark do not change, it counts as no answer in Statistics, and nobody gets an email about it. A customer who writes by email gets none. When several rules fit, each sends its message, in the order of the list.
+
+## Choose who gets it
+
+Every condition a rule names has to hold:
+
+| Option | Holds for |
+| --- | --- |
+| `who` | `anonymous`: nobody we have an address of. `email`: a visitor who typed an address. `confirmed`: a visitor who proved it [with a code](/docs/inbox/setup#let-visitors-confirm-their-address). `signed-in`: a user of your app. |
+| `tiers` | One of these tiers, for people who are `signed-in` or `confirmed`. On a page it is what `resolveTier` answers for the person, in a conversation the conversation's own. Someone without a tier is in none. |
+| `inboxes` | One of these inboxes. |
+| `written` | `{ min, max }`: how many messages the person has written so far, all their conversations together. With `on: 'message'`, the one just written counts. |
+
+A text for one tier says that its reader is a customer, and which kind. Anyone can type a stranger's address, so `tiers` holds for nobody who only typed theirs, and the config is refused when such a rule names `anonymous` or `email` in `who`. `on: 'message'` takes no `anonymous`, since nobody can write to you without an address.
+
+With a `tiers` rule for pages, the widget has `resolveTier` called for each signed-in or confirmed person whenever it loads its session, so keep the answer at hand if it is slow to find.
+
+Agents never get one on a page. An inbox that is not `public` shows them to signed-in users alone.
+
+## Limit how often
+
+`once` is required, so that no rule can nag:
+
+| `once` | On a page or event | After a message |
+| --- | --- | --- |
+| `'visit'` | Once in a browser tab's life | |
+| `'conversation'` | | Once in each conversation |
+| `'person'` | Once in a browser, and never to someone who answered it | Once to each person |
+| `{ days: 30 }` | At most every 30 days in a browser, or since they answered it | At most every 30 days to each person |
+
+After a message, the limit goes by who wrote it: someone you added to a colleague's conversation and that colleague each have their own.
+
+What someone saw and did not answer is known to their browser alone: the widget keeps it in the page's local and session storage, and another browser shows the message again.
+
+## What agents see
+
+The text stands on the team's side of the conversation, marked **Automated message** with the rule's `id`, which says what to change in the config. In the database, the message has the author type `system` and the rule in [`automation`](/docs/database/tables#message). Neither the inbox search nor the [duplicate suggestions](/docs/ai/suggestions) look at these texts, or everyone who answered the same one would look alike. A change to a rule changes no message that was sent.
+
+Every option is in the [configuration reference](/docs/reference/configuration#automatedmessage).

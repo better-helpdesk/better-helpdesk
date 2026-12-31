@@ -97,6 +97,18 @@ button, input, textarea, select { font: inherit; color: inherit; }
   display: flex; flex-direction: column; overflow: hidden;
   animation: panel-in var(--s-base) var(--s-ease);
 }
+.prompt {
+  position: absolute; bottom: 72px; right: 0; width: min(320px, calc(100vw - 40px));
+  max-height: calc(100dvh - 100px - var(--s-offset)); overflow-y: auto;
+  display: grid; gap: 8px; justify-items: start; padding: 14px 16px;
+  background: var(--s-bg); border: 1px solid var(--s-border);
+  border-radius: var(--s-r-dialog); box-shadow: var(--s-shadow-pop);
+  overflow-wrap: anywhere; animation: panel-in var(--s-base) var(--s-ease);
+}
+.prompt > .fine { margin: 0; padding-right: 32px; }
+.prompt > .secondary { margin-top: 4px; }
+.prompt > .icon-btn { position: absolute; top: 2px; right: 2px; color: var(--s-muted); }
+.prompt > .icon-btn:focus-visible { outline-offset: -8px; }
 @keyframes panel-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
 @keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
 .panel > .body, .panel > .form { animation: fade-in var(--s-fast) linear; }
@@ -423,7 +435,7 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--s-focus); o
 
 @media (prefers-reduced-motion: reduce) {
   :host { --s-fast: 0ms; --s-base: 0ms; }
-  .panel { animation: fade-in 120ms linear; }
+  .panel, .prompt { animation: fade-in 120ms linear; }
   .agent-dot::after { animation: none; opacity: 0; }
 }
 

@@ -1,6 +1,7 @@
 import { createRoot, type Root } from 'react-dom/client';
 
 import { toLocale } from '../ui/i18n';
+import type { Reported } from './prompt';
 import { inlineCss, widgetCss } from './styles';
 import { type OpenRequest, Widget, type WidgetEvent } from './widget';
 
@@ -17,6 +18,11 @@ export interface HelpdeskWidgetElement extends HTMLElement {
    * unless the host names another form.
    */
   open(options?: OpenRequest): void;
+  /**
+   * Says that something happened on the page, for the automated messages that
+   * wait for it, such as `'export-failed'`. It stays in the browser.
+   */
+  report(event: string): void;
 }
 
 declare global {
@@ -32,8 +38,9 @@ declare global {
  * `inbox`, `locale`, `types` (comma list), `org`, `identity-token`,
  * `app-version`, `label`, and
  * `theme="auto"` to follow the OS dark mode. The `context` property carries
- * host context for new reports, and `open({ type, subject, message })` opens the panel from
- * the host's own code. Emits `helpdesk:open` and `helpdesk:message-sent`.
+ * host context for new reports, `open({ type, subject, message })` opens the
+ * panel from the host's own code, and `report(event)` brings up the automated
+ * message that waits for it. Emits `helpdesk:open` and `helpdesk:message-sent`.
  */
 export function defineHelpdeskWidget(
   tag = 'helpdesk-widget',
@@ -59,6 +66,7 @@ export function defineHelpdeskWidget(
     #context: Record<string, string> = {};
     #errors: string[] = [];
     #openRequest: OpenRequest | undefined;
+    #reported: Reported = new Map();
 
     #onError = (event: ErrorEvent) => this.#record(event.message);
     #onRejection = (event: PromiseRejectionEvent) =>
@@ -109,6 +117,11 @@ export function defineHelpdeskWidget(
       this.#render();
     }
 
+    /** Says that something happened on the page; see `automatedMessages` in the configuration. */
+    report(event: string) {
+      this.#reported.set(event, location.pathname);
+    }
+
     get context() {
       return this.#context;
     }
@@ -139,6 +152,7 @@ export function defineHelpdeskWidget(
     disconnectedCallback() {
       // A request belongs to the moment it was made, not to the next mount.
       this.#openRequest = undefined;
+      this.#reported.clear();
       for (const type of ['keydown', 'keyup', 'keypress'] as const) {
         this.removeEventListener(type, this.#onKey);
       }
@@ -172,6 +186,7 @@ export function defineHelpdeskWidget(
           label={this.getAttribute('label') ?? undefined}
           inline={inline}
           openRequest={this.#openRequest}
+          reported={this.#reported}
           errors={() => this.#errors}
           onEvent={this.#emit}
         />

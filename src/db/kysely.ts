@@ -240,7 +240,8 @@ function build(
           'internal',
           '=',
           family === 'sqlite' || family === 'mssql' ? 0 : false
-        );
+        )
+        .where('automation', 'is', null);
       const rows = await db
         .selectFrom(ranked.as('ranked'))
         .selectAll()
@@ -331,7 +332,7 @@ function build(
         const q = sql`websearch_to_tsquery('simple', ${query})`;
         return {
           // `exists`, not `in`: past work_mem the planner scans an `in` list anew for every conversation.
-          native: sql<SqlBool>`(conversation.search @@ ${q} or exists (select 1 from helpdesk.message m where m.conversation_id = conversation.id and m.search @@ ${q}))`,
+          native: sql<SqlBool>`(conversation.search @@ ${q} or exists (select 1 from helpdesk.message m where m.conversation_id = conversation.id and m.automation is null and m.search @@ ${q}))`,
         };
       },
       async duplicateCandidates(exceptId, words) {
@@ -344,7 +345,7 @@ function build(
         }>`
           select c.id, c.number, c.code, c.subject, c.title, max(ts_rank(m.search, q)) as rank
           from helpdesk.conversation c
-          join helpdesk.message m on m.conversation_id = c.id and not m.internal,
+          join helpdesk.message m on m.conversation_id = c.id and not m.internal and m.automation is null,
             to_tsquery('simple', ${words.join(' | ')}) q
           where c.id <> ${exceptId}::uuid and (m.search @@ q or c.search @@ q)
           group by c.id

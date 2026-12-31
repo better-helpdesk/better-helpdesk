@@ -445,6 +445,8 @@ export type HelpdeskConfig = {
   resolveTier?(input: TierInput): string | null | Promise<string | null>;
   /** Response and resolution targets per tier and priority, tracked by the jobs run. */
   sla?: SlaConfig;
+  /** Messages your team wrote once, sent when a page opens, reports an event, or a customer writes. */
+  automatedMessages?: AutomatedMessage[];
   /** What agents and customers see instead of `low`, `normal`, `high` and `urgent`, such as P3 to P1. */
   priorityLabels?: Partial<Record<Priority, Translated>>;
   /** Customers rate a resolved conversation good or bad, or from 1 to 5. */
@@ -543,6 +545,47 @@ export const DEFAULT_DEAL_STAGES = [
 export const FEATURES = ['deals', 'canned', 'overview'] as const;
 export type Feature = (typeof FEATURES)[number];
 
+/**
+ * What the helpdesk knows of someone: nothing, an address they typed, one they
+ * confirmed with a code, or the host's word for who they are.
+ */
+export type Audience = 'anonymous' | 'email' | 'confirmed' | 'signed-in';
+
+/** Those who are who they say. */
+export const PROVEN: Audience[] = ['confirmed', 'signed-in'];
+
+/** A message the team wrote once, sent when something happens. */
+export type AutomatedMessage = {
+  /** Kept on every message it sends and shown to agents, such as `pricing-greeting`. */
+  id: string;
+  /** Who it is for; everyone unless set. */
+  who?: Audience[];
+  /** Only for people who are signed in or confirmed their address. */
+  tiers?: string[];
+  inboxes?: string[];
+  /** How many messages the person has written, the one that triggered it included. */
+  written?: { min?: number; max?: number };
+  text: Translated;
+} & (
+  | {
+      /**
+       * Shows beside the launcher: some seconds after a page was opened, or
+       * once the page calls `report(event)` on the widget. `path` is the whole
+       * path, or a regular expression the visitor's browser runs on it.
+       */
+      on:
+        | { page: { path?: string | RegExp; afterSeconds?: number } }
+        | { event: string };
+      /** How often one browser shows it. */
+      once: 'visit' | 'person' | { days: number };
+    }
+  | {
+      /** Follows a message the customer wrote in the widget, in the conversation. Nobody can write there without an address. */
+      on: 'message';
+      once: 'conversation' | 'person' | { days: number };
+    }
+);
+
 export type ResolvedConfig = HelpdeskConfig & {
   store: HelpdeskStore;
   basePath: string;
@@ -550,6 +593,7 @@ export type ResolvedConfig = HelpdeskConfig & {
   priorities: string[];
   defaultPriority: string;
   tiers: string[];
+  automatedMessages: AutomatedMessage[];
   ratingScale: 2 | 5;
   slaClock: SlaClockFor;
   /** The least wait of a conversation's policy, in milliseconds; 0 for none. */
@@ -646,6 +690,23 @@ export function resolveConfig(config: HelpdeskConfig): ResolvedConfig {
     known(`sla policy ${tier}`, Object.keys(policy.targets));
   }
   const tiers = config.tiers ?? Object.keys(config.sla?.tiers ?? {});
+  const automated = automatedMessages.safeParse(config.automatedMessages ?? []);
+  if (!automated.success) {
+    throw new Error(
+      `Invalid automatedMessages: ${z.prettifyError(automated.error)}`
+    );
+  }
+  for (const rule of automated.data) {
+    const unknown = [
+      ...(rule.inboxes ?? []).filter(k => !Object.hasOwn(config.inboxes, k)),
+      ...(rule.tiers ?? []).filter(tier => !tiers.includes(tier)),
+    ];
+    if (unknown.length > 0) {
+      throw new Error(
+        `Automated message ${rule.id} names an inbox or a tier that is not in the config: ${unknown.join(', ')}`
+      );
+    }
+  }
   const resolved: ResolvedConfig = {
     ...config,
     store: undefined as unknown as HelpdeskStore,
@@ -656,6 +717,7 @@ export function resolveConfig(config: HelpdeskConfig): ResolvedConfig {
       ? 'normal'
       : (priorities[0] as string),
     tiers,
+    automatedMessages: automated.data,
     ratingScale: config.ratingScale ?? 2,
     slaClock: () => null,
     minimumWait: minimumWaitFor(config),
@@ -695,6 +757,77 @@ export function resolveConfig(config: HelpdeskConfig): ResolvedConfig {
   });
   return resolved;
 }
+
+const days = z.strictObject({ days: z.int().min(1).max(3650) });
+const audience = z.enum(['anonymous', 'email', 'confirmed', 'signed-in']);
+const promptText = z.string().trim().min(1).max(280);
+const automatedMessage = z.strictObject({
+  id: z.string().regex(/^[a-z\d][a-z\d-]{0,63}$/i),
+  who: z.array(audience).min(1).optional(),
+  tiers: z.array(z.string()).min(1).optional(),
+  inboxes: z.array(z.string()).min(1).optional(),
+  written: z
+    .strictObject({
+      min: z.int().min(0).optional(),
+      max: z.int().min(0).optional(),
+    })
+    .refine(({ min = 0, max = min }) => min <= max, {
+      message: 'min is more than max',
+    })
+    .optional(),
+  text: z.strictObject({
+    en: promptText,
+    de: promptText.optional(),
+    fr: promptText.optional(),
+    it: promptText.optional(),
+  }),
+});
+const automatedMessages = z
+  .array(
+    z.union([
+      automatedMessage.extend({
+        on: z.union([
+          z.strictObject({
+            page: z.strictObject({
+              path: z
+                .union([
+                  z.string().startsWith('/'),
+                  // Either flag makes a match depend on the one before it.
+                  z.instanceof(RegExp).refine(r => !/[gy]/.test(r.flags), {
+                    message: 'path takes no g or y flag',
+                  }),
+                ])
+                .optional(),
+              afterSeconds: z.int().min(0).max(3600).optional(),
+            }),
+          }),
+          z.strictObject({ event: z.string().min(1).max(100) }),
+        ]),
+        once: z.union([z.enum(['visit', 'person']), days]),
+      }),
+      automatedMessage.extend({
+        on: z.literal('message'),
+        who: z
+          .array(audience.exclude(['anonymous']))
+          .min(1)
+          .optional(),
+        once: z.union([z.enum(['conversation', 'person']), days]),
+      }),
+    ])
+  )
+  .refine(rules => new Set(rules.map(r => r.id)).size === rules.length, {
+    message: 'Every automated message needs an id of its own',
+  })
+  .refine(
+    rules =>
+      rules.every(
+        r => !r.tiers || (r.who ?? []).every(w => PROVEN.includes(w))
+      ),
+    {
+      message:
+        'tiers is for people who are signed in or confirmed their address, not for who: anonymous or email',
+    }
+  );
 
 const priorityList = z
   .array(z.string().trim().min(1).max(50))

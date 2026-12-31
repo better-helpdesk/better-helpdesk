@@ -65,6 +65,10 @@ A **rating** is the customer's verdict on a resolved conversation, `good` or `ba
 
 A **scheduled reply** is an agent's reply that waits for its customer's **minimum response time**, the `minResponseMinutes` of an SLA policy. Agents see it at once with the time it arrives; the customer learns nothing of it until then. The code and the columns call it **held** (`heldUntil`, `heldStatus`, `deliverAt`), and what happens when its time comes **delivery**. Nobody picks the time: it follows from when the customer began to wait.
 
+## Automated messages
+
+An **automated message** is a text from `automatedMessages` in your config, sent under the team's name and marked as automated. While it stands beside the launcher and nobody answered it, the code calls it a **prompt**; it is no message yet, and only the browser knows it was shown. Once answered, or after a customer's message, it is a message in the conversation by the `system`, with the rule's id in `automation`. It is never an answer: the customer waits on as before.
+
 ## Service levels
 
 A **service level** is the `sla` policy: per tier and priority, a **response target**, the hours until the first public reply, and a **resolution target**, the hours until the conversation is resolved, each counted in business hours or round the clock. A conversation under a target carries a **deadline** for each (`respondBy`, `resolveBy`). The **clock** runs while the status is `open` and pauses while the customer has the ball; a snooze does not pause it. The jobs run sends a **warning** once a share of a target has passed and records a **breach** once the deadline has, each once per target, on the timeline and as an event.

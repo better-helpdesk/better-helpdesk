@@ -129,6 +129,8 @@ type Detail = {
   messages: {
     id: string;
     authorType: 'contact' | 'agent' | 'system';
+    /** The rule that sent it, for an automated message. */
+    automation: string | null;
     body: string;
     internal: boolean;
     verified: boolean | null;
@@ -1024,10 +1026,18 @@ export function ConversationView({
                   className="sa-msg"
                   tabIndex={-1}
                   data-message={m.id}
-                  data-author={m.authorType}
+                  // On the team's side: on the other it reads as the customer's words.
+                  data-author={m.automation ? 'agent' : m.authorType}
+                  data-automated={m.automation ? '' : undefined}
                   data-held={m.deliverAt ? '' : undefined}
                   data-internal={note}>
-                  <Avatar name={name} agent={m.authorType === 'agent'} />
+                  {m.automation ? (
+                    <span className="sa-avatar">
+                      <Svg d={paths.bolt} />
+                    </span>
+                  ) : (
+                    <Avatar name={name} agent={m.authorType === 'agent'} />
+                  )}
                   {m.deliverAt ? (
                     <ScheduledReply
                       name={name}
@@ -1054,7 +1064,10 @@ export function ConversationView({
                   ) : (
                     <div>
                       <header>
-                        <strong>{name}</strong>
+                        <strong>
+                          {m.automation ? t('thread.automated') : name}
+                        </strong>
+                        {m.automation && ` · ${m.automation}`}
                         {m.authorType === 'contact' &&
                           m.verified === false &&
                           ` · ${t('admin.unverified')}`}

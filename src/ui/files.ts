@@ -4,15 +4,17 @@ import { type Api, uploadToStorage } from './api';
 
 /**
  * Files grouped by the message they belong to. A file uploaded from the
- * widget carries no message id: it came with the opening message.
+ * widget carries no message id: it came with the opening message, which an
+ * automated one may stand above.
  */
 export function filesByMessage<T extends { messageId: string | null }>(
-  messages: { id: string }[],
+  messages: { id: string; automated?: boolean; automation?: string | null }[],
   files: T[]
 ): Map<string, T[]> {
+  const opening = messages.find(m => !m.automated && !m.automation);
   const grouped = new Map<string, T[]>();
   for (const file of files) {
-    const key = file.messageId ?? messages[0]?.id ?? '';
+    const key = file.messageId ?? opening?.id ?? '';
     grouped.set(key, [...(grouped.get(key) ?? []), file]);
   }
   return grouped;

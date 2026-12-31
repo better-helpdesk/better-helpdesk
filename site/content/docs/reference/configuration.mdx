@@ -140,6 +140,11 @@ export const helpdesk = buildHelpdesk({
       type: 'SlaConfig',
       description: <>Response and resolution targets per tier and priority. With it set, every conversation that falls under a target carries deadlines, the jobs run sends a warning and a breach notice per target, the inbox sorts by the nearest deadline, and Statistics reports attainment. See <a href="#slaconfig">SlaConfig</a> and <a href="/docs/inbox/sla">Set service levels</a>.</>,
     },
+    automatedMessages: {
+      type: 'AutomatedMessage[]',
+      default: 'none',
+      description: <>Texts shown beside the launcher when someone opens a page or the page reports an event, or added to a conversation after a customer wrote. See <a href="#automatedmessage">AutomatedMessage</a> and <a href="/docs/widget/automated-messages">Write first</a>.</>,
+    },
     priorityLabels: {
       type: 'Partial<Record<Priority, Translated>>',
       description: <>What agents and customers see instead of a priority's own word, for example <code>{"{ urgent: { en: 'P1' }, high: { en: 'P2' }, normal: { en: 'P3' } }"}</code>. The stored values do not change; to change those, set <code>priorities</code>.</>,
@@ -279,6 +284,7 @@ Fixed limits that are not configurable are listed under [HTTP routes](/docs/refe
 - An inbox's `hours` fails validation; the message names the inbox. The rules are on [Inboxes](/docs/inbox/inboxes#businesshours).
 - An inbox's `widgetUrl` is not an absolute `http` or `https` URL.
 - `sla` fails validation: a target without `respond`, `resolve` or `reply`, a target that is not a positive number of hours, `warnAt` outside 0 to 1, hours that break the rules above, or a `minResponseMinutes` that is out of range or longer than a target of the same policy, where a target in days counts 24 hours a day.
+- `automatedMessages` repeats an `id`, or an entry has an `id` that is not up to 64 letters, digits and hyphens, no English text, a text over 280 characters, a `path` that does not start with `/`, a regular expression with the `g` or `y` flag, a `once` or a `who` its trigger does not have, `tiers` for people who only typed an address, a `written.min` above its `max`, an option that does not exist, or an inbox or tier that is not in the config.
 - `referenceFormat` is longer than 32 characters, has no `#` or `X`, or holds anything but `#`, capital letters, digits and single hyphens between them.
 - `priorities` is empty, repeats a word, or has one longer than 50 characters; or an inbox's `defaultPriority` or `priorities.options`, `priorityLabels` or an SLA target names a priority that is not in the list.
 
@@ -353,6 +359,23 @@ What `identify` returns. `Identity`, `HelpdeskUser` and `HelpdeskOrg` are export
   type={{
     id: { type: 'string', required: true, description: "The host's organization id, stored as a company's external_org_id." },
     name: { type: 'string', description: <>Display name. When absent, <code>orgNames</code> is asked.</> },
+  }}
+/>
+
+## AutomatedMessage
+
+An entry of `automatedMessages`. `AutomatedMessage` and `Audience` are exported as types; [Write first](/docs/widget/automated-messages) has examples.
+
+<TypeTable
+  type={{
+    id: { type: 'string', required: true, description: <>Names the rule, such as <code>pricing-greeting</code>. Kept on each message it sends, where agents see it. Give a new text that should reach people again a new id.</> },
+    on: { type: "{ page: { path?: string | RegExp; afterSeconds?: number } } | { event: string } | 'message'", required: true, description: <>What sets it off: a page that was open for <code>afterSeconds</code> (0 unless set), an event the page passed to <code>report()</code> on the widget, or a message the customer wrote in the widget. The customer's browser runs the regular expression on the page's path.</> },
+    once: { type: "'visit' | 'conversation' | 'person' | { days: number }", required: true, description: <>How often at most. <code>'visit'</code> is for pages and events, <code>'conversation'</code> for messages.</> },
+    text: { type: 'Translated', required: true, description: <>What it says, in the message format, up to 280 characters a language. <code>en</code> is required and stands in for a language left out.</> },
+    who: { type: 'Audience[]', default: 'everyone', description: <><code>anonymous</code>, <code>email</code> for a visitor who typed an address, <code>confirmed</code> for one who proved it with a code, <code>signed-in</code> for a user of your app. A rule for messages takes no <code>anonymous</code>, and one with <code>tiers</code> neither that nor <code>email</code>.</> },
+    tiers: { type: 'string[]', default: 'any, or none', description: <>Only people, or conversations, of one of these tiers, and only for someone who is signed in or confirmed their address. See <a href="/docs/widget/automated-messages#choose-who-gets-it">Choose who gets it</a>.</> },
+    inboxes: { type: 'string[]', default: 'all', description: 'Only on these inboxes.' },
+    written: { type: '{ min?: number; max?: number }', description: 'How many messages the person has written, the one that sets it off included.' },
   }}
 />
 

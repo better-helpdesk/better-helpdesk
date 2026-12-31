@@ -51,6 +51,8 @@ export type ExportedConversation = {
     internal: boolean;
     createdAt: string;
     emailMessageId: string | null;
+    /** The id of the rule that sent it, for an automated message. */
+    automation?: string;
   }[];
   attachments: {
     filename: string;
@@ -137,15 +139,14 @@ export async function* exportConversations(
           name: m.agentName ?? m.contactName,
           email:
             (m.message.agentId && agents.get(m.message.agentId)) ||
-            (m.message.authorType === 'contact' &&
-              m.message.contactId &&
-              contacts.get(m.message.contactId)) ||
+            (m.message.contactId && contacts.get(m.message.contactId)) ||
             null,
           ...indexOf(m.message.contactId),
           body: m.message.body,
           internal: m.message.internal,
           createdAt: m.message.createdAt.toISOString(),
           emailMessageId: m.message.emailMessageId,
+          ...(m.message.automation && { automation: m.message.automation }),
         })),
         attachments: attachments.map(a => ({
           filename: a.filename,
@@ -211,16 +212,21 @@ const line = z.object({
     .optional(),
   messages: z
     .array(
-      z.object({
-        author: z.enum(['contact', 'agent', 'system']),
-        name: z.string().max(200).nullable().optional(),
-        email: z.email().max(254).nullable().optional(),
-        participantIndex: z.number().int().min(0).optional(),
-        body: z.string().min(1).max(20_000),
-        internal: z.boolean().optional(),
-        createdAt: dateString,
-        emailMessageId: z.string().max(255).nullable().optional(),
-      })
+      z
+        .object({
+          author: z.enum(['contact', 'agent', 'system']),
+          name: z.string().max(200).nullable().optional(),
+          email: z.email().max(254).nullable().optional(),
+          participantIndex: z.number().int().min(0).optional(),
+          body: z.string().min(1).max(20_000),
+          internal: z.boolean().optional(),
+          createdAt: dateString,
+          emailMessageId: z.string().max(255).nullable().optional(),
+          automation: z.string().max(100).nullable().optional(),
+        })
+        .refine(m => !m.automation || m.author === 'system', {
+          message: 'automation is for messages of the author system',
+        })
     )
     .min(1),
 });
@@ -382,10 +388,13 @@ export async function importConversations(
         )
       );
       const status = c.status ?? (c.resolvedAt ? 'resolved' : 'open');
-      const lastPublic = [...c.messages].reverse().find(m => !m.internal);
+      const lastPublic = c.messages
+        .filter(m => !m.internal && !m.automation)
+        .at(-1);
       const firstAgent = c.messages.find(
         m => m.author === 'agent' && !m.internal
       );
+      const firstContact = contacts[first.participantIndex ?? -1] ?? contact;
       const firstAgentId =
         first.author === 'agent'
           ? agentByEmail.get(first.email?.toLowerCase() ?? '')
@@ -434,8 +443,7 @@ export async function importConversations(
           ...(first.author === 'agent'
             ? { agentId: firstAgentId ?? undefined }
             : {
-                contactId: (contacts[first.participantIndex ?? -1] ?? contact)
-                  .id,
+                contactId: firstContact.id,
                 verified: false,
               }),
         },
@@ -449,15 +457,18 @@ export async function importConversations(
           {
             authorType: first.author,
             agentId: null,
-            contactId: null,
+            // Whom an automated message was said to, which its limit goes by.
+            contactId: first.automation ? firstContact.id : null,
             internal: first.internal ?? false,
+            automation: first.automation || null,
+            createdAt: new Date(first.createdAt),
           }
         );
       }
       for (const m of rest) {
         const email = m.email?.toLowerCase();
         const author =
-          m.author === 'contact'
+          m.author === 'contact' || m.automation
             ? (contacts[m.participantIndex ?? -1] ??
               (email && email !== contact.email
                 ? await contactFor(db, { name: m.name, email })
@@ -478,6 +489,7 @@ export async function importConversations(
           internal: m.internal ?? false,
           verified: m.author === 'contact' ? false : null,
           emailMessageId: m.emailMessageId || null,
+          automation: m.automation || null,
           createdAt: new Date(m.createdAt),
         });
       }

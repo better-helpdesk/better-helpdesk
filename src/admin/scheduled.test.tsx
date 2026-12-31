@@ -22,7 +22,8 @@ const clockTime = (minutes: number) => formatDelivery(at(minutes), 'en');
 
 type Message = {
   id: string;
-  authorType: 'contact' | 'agent';
+  authorType: 'contact' | 'agent' | 'system';
+  automation?: string;
   agentId?: string;
   body: string;
   internal: boolean;
@@ -631,6 +632,25 @@ describe('the inbox', () => {
     fireEvent.input(box);
     fireEvent.click(within(dialog).getByRole('button', { name: 'Send' }));
     await said('Replies sent: 1. Scheduled: 1.');
+  });
+});
+
+describe('an automated message', () => {
+  it('stands on the team’s side, named as what it is and by the rule that sent it', async () => {
+    server.messages.push({
+      ...asked('m9', 'We answer within a day.', -1),
+      authorType: 'system',
+      automation: 'first-reply',
+      contactName: null,
+    });
+    await show();
+    const sent = article('We answer within a day.');
+    expect(sent.dataset).toMatchObject({ author: 'agent', automated: '' });
+    expect(sent.querySelector('strong')?.textContent).toBe('Automated message');
+    expect(sent.textContent).toContain(' · first-reply · ');
+    // No initials, which would read as a person's.
+    expect(sent.querySelector('.sa-avatar')?.textContent).toBe('');
+    expect(sent.dataset.internal).toBe('false');
   });
 });
 

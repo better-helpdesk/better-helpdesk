@@ -77,7 +77,7 @@ export type Capabilities = {
       title: string | null;
     }[]
   >;
-  /** The newest message per conversation, leaving out internal notes. */
+  /** The newest message per conversation that is neither `internal` nor has an `automation`. */
   lastMessages?(conversationIds: string[]): Promise<Data[]>;
   /** The most used conversation tags. */
   topTags?(limit: number): Promise<string[]>;

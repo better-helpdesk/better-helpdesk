@@ -19,14 +19,16 @@ Next.js app, so what it leaves out matters as much as what it adds.
   can POST a message, and the widget lives in your product. A WhatsApp poller
   would be a service running next to your app, for you to host and patch.
 - **An AI that answers your customers.** AI triages and drafts for an agent;
-  every reply a customer reads was sent by a person with a name.
+  every reply a customer reads was sent by a person with a name. The one
+  other thing they read is a text your team wrote into the config, marked as
+  an automated message, and it never counts as an answer.
 - **Per-seat pricing or a gated feature.** It is MIT, all of it. You add the
   tenth agent the way you added the first: `isAgent: true`, and a `role`
   when a supervisor or a read-only seat is wanted.
 - **A rule builder.** Your rules are code in your repository, reviewed in a
-  pull request: the SLA policy is a value in your config, and what happens
-  on a breach is a handler on the events hook. There is no dropdown of
-  conditions and no automation editor.
+  pull request: the SLA policy and the automated messages are values in your
+  config, and what happens on a breach is a handler on the events hook. There
+  is no dropdown of conditions and no automation editor.
 - **A hosted help centre.** Your docs already live in your app. The widget
   searches them through the help adapter and keeps no second copy.
 - **API tokens or a public REST API.** Your app calls the helpdesk as a

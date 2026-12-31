@@ -285,6 +285,7 @@ export const helpdeskModel = {
       id: f.id(),
       conversationId: f.uuid().ref('conversation', 'cascade'),
       authorType: f.string<AuthorType>(),
+      /** Who wrote it; for an automated message, whom it was said to. */
       contactId: f.uuid().orNull().ref('contact', 'set null'),
       agentId: f.uuid().orNull().ref('agent', 'set null'),
       body: f.text(),
@@ -300,6 +301,8 @@ export const helpdeskModel = {
        * whatever reads only public messages cannot show it early; null once delivered.
        */
       deliverAt: f.date().orNull(),
+      /** The id of the rule that sent it, for a message nobody typed. */
+      automation: f.string().orNull(),
       createdAt: f.createdAt(),
     },
     { unique: [{ fields: ['emailMessageId'] }] }

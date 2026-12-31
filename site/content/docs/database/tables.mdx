@@ -163,13 +163,14 @@ The primary key is the pair. The conversation's own contact needs no row; one wi
 | `id` | `uuid` | no | random | |
 | `conversation_id` | `uuid` | no | | Deleted with the conversation. |
 | `author_type` | `text` | no | | `contact`, `agent` or `system`. |
-| `contact_id` | `uuid` | yes | | The author, for a contact's message; set to `null` when the contact is deleted. |
+| `contact_id` | `uuid` | yes | | The author, for a contact's message; whom it was said to, for an automated one. Set to `null` when the contact is deleted. |
 | `agent_id` | `uuid` | yes | | The author, for an agent's message; set to `null` when the agent row is deleted. |
 | `body` | `text` | no | | The text, with Markdown formatting. |
 | `internal` | `boolean` | no | `false` | A note only agents see, or a reply the customer does not have yet; see `deliver_at`. |
 | `verified` | `boolean` | yes | | A customer message whose author proved who they are: a host user with a verified email, or mail their domain signed. `null` on messages stored before the column existed. |
 | `email_message_id` | `text` | yes | | Message-ID of the email it came from. Unique. |
 | `deliver_at` | `timestamptz` | yes | | Set on a reply held for a [minimum response time](/docs/inbox/sla#set-a-minimum-response-time): when it reaches the customer. On delivery `internal` becomes `false`, `created_at` becomes the time it arrived, and this `null`. |
+| `automation` | `text` | yes | | The `id` of the [automated message](/docs/widget/automated-messages) it is; its `author_type` is `system`. |
 | `created_at` | `timestamptz` | no | `now()` | |
 | `search` | `tsvector` | | generated | From `body`, with the `simple` configuration. |
 
