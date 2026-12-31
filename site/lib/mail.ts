@@ -44,6 +44,16 @@ function render(message: HelpdeskEmail): {
         subject: `${message.code} is your code`,
         text: `Enter ${message.code} in the chat to confirm your address. It works for ten minutes.\n\nIf you did not write to us, ignore this email, and never give the code to anyone.`,
       };
+    case 'customer-added':
+      return {
+        subject: `You were added to a conversation (${message.reference})`,
+        text: `${message.teamName ?? 'Better Helpdesk'} added you to a conversation. Read it and answer here:\n\n${message.url}${
+          message.needsAccount
+            ? '\n\nSign in with this email address to open it.'
+            : ''
+        }\n\nIf this means nothing to you, ignore this email.`,
+        replyTo: message.replyTo,
+      };
     case 'agent-new':
     case 'agent-reminder':
     case 'agent-mention':
