@@ -246,9 +246,10 @@ describe('a contact that is merged while something is written to a conversation'
       () => true,
       () => false
     );
-    // Which of the two is refused, if any, is up to the database.
+    expect(opening).toBeDefined();
     const opened = await opening;
-    expect(merged || opened !== null).toBe(true);
+    // Which of the two is refused, if any, is up to the database.
+    expect(merged || Boolean(opened)).toBe(true);
     expect((await h.find('conversation')).map(c => c.id)).toEqual(
       opened ? [opened] : []
     );
