@@ -718,6 +718,59 @@ export function createStore(
   }
 
   /**
+   * Runs `work` with the contacts locked, and before them the conversations
+   * they are on: whoever writes in one holds it while the message waits for
+   * its contact, so the other way round the two deadlock. They still can over
+   * a conversation opened in between; then one of them fails whole. `within`
+   * is the transaction of a `work` that is running already.
+   */
+  async function withLockedContacts<T>(
+    ids: string[],
+    work: (contacts: Row<'contact'>[], tx: DatabaseAdapter) => Promise<T>,
+    within?: DatabaseAdapter
+  ): Promise<T> {
+    const contacts = (tx: DatabaseAdapter) =>
+      tx.findMany<Row<'contact'>>('contact', {
+        where: oneOf('id', ids),
+        orderBy: [{ field: 'id' }],
+        forUpdate: true,
+      });
+    if (within) return work(await contacts(within), within);
+    // Read before the transaction: MySQL would show the rest of it the
+    // database as of this read, not as of the locks.
+    const conversations = await adapter.findMany<{ id: string }>(
+      'conversation',
+      {
+        where: or(
+          oneOf('contactId', ids),
+          inSelect(
+            'id',
+            'participant',
+            'conversationId',
+            oneOf('contactId', ids)
+          )
+        ),
+        orderBy: [{ field: 'id' }],
+        select: ['id'],
+      }
+    );
+    return adapter.transaction(async tx => {
+      for (const part of chunks(conversations)) {
+        await tx.findMany('conversation', {
+          where: oneOf(
+            'id',
+            part.map(c => c.id)
+          ),
+          orderBy: [{ field: 'id' }],
+          select: ['id'],
+          forUpdate: true,
+        });
+      }
+      return work(await contacts(tx), tx);
+    });
+  }
+
+  /**
    * Makes the removal of a contact hold for one more address. A row names one,
    * so the next goes on the row of a new contact: one that is here already may
    * be someone else, whom an agent merged with whoever had the address.
@@ -1151,26 +1204,33 @@ export function createStore(
      * Moves everything `sourceId` owns onto `targetId`, then deletes the source.
      * The target keeps its own fields and takes the source's where it has none.
      */
-    async mergeContacts(targetId: string, sourceId: string, db = adapter) {
+    async mergeContacts(
+      targetId: string,
+      sourceId: string,
+      within?: DatabaseAdapter
+    ) {
       if (targetId === sourceId) return;
-      await db.transaction(async tx => {
-        const locked = await tx.findMany<Row<'contact'>>('contact', {
-          where: oneOf('id', [sourceId, targetId]),
-          orderBy: [{ field: 'id' }],
-          forUpdate: true,
-        });
+      const ids = [sourceId, targetId];
+      const merge = async (locked: Row<'contact'>[], tx: DatabaseAdapter) => {
         const source = locked.find(r => r.id === sourceId);
         const target = locked.find(r => r.id === targetId);
+        // SQL Server lets a new row point at a contact that is locked and not
+        // written, and the purge below would delete a conversation opened now.
+        await tx.updateMany('contact', eq('id', sourceId), {
+          lastSeenAt: clock(),
+        });
         const [ofSource, ofTarget] = [
           await idsOf('conversation', eq('contactId', sourceId), tx),
           await idsOf('conversation', eq('contactId', targetId), tx),
         ];
-        for (const model of [
-          'conversation',
-          'message',
-          'activity',
-          'deal',
-        ] as const) {
+        // By id: to find them by their contact, SQL Server may go through the
+        // whole table and wait for conversations that are nothing to do with it.
+        for (const part of chunks(ofSource)) {
+          await tx.updateMany('conversation', oneOf('id', part), {
+            contactId: targetId,
+          });
+        }
+        for (const model of ['message', 'activity', 'deal'] as const) {
           await tx.updateMany(model, eq('contactId', sourceId), {
             contactId: targetId,
           });
@@ -1314,7 +1374,8 @@ export function createStore(
           }
         }
         await nameRemovals(targetId, tx);
-      });
+      };
+      await withLockedContacts(ids, merge, within);
     },
 
     /**
@@ -1339,13 +1400,8 @@ export function createStore(
         });
         return true;
       }
-      return adapter.transaction(async tx => {
-        const ids = [contactId, owner.contactId];
-        const contacts = await tx.findMany<Row<'contact'>>('contact', {
-          where: oneOf('id', ids),
-          orderBy: [{ field: 'id' }],
-          forUpdate: true,
-        });
+      const ids = [contactId, owner.contactId];
+      return withLockedContacts(ids, async (contacts, tx) => {
         // Read again under the lock: a code may have moved them to another
         // address since, and then their conversations are not this account's.
         const held = await tx.findMany<Row<'identity'>>('identity', {
@@ -1387,14 +1443,9 @@ export function createStore(
         ),
       });
       const ids = [...new Set([contactId, ...proven.map(i => i.contactId)])];
-      return adapter.transaction(async tx => {
-        // Locked before the identities are read, so a sign-up that turns one of
-        // them into a host contact is either seen here or waits for this.
-        const contacts = await tx.findMany<Row<'contact'>>('contact', {
-          where: oneOf('id', ids),
-          orderBy: [{ field: 'id' }],
-          forUpdate: true,
-        });
+      // Locked before the identities are read, so a sign-up that turns one of
+      // them into a host contact is either seen here or waits for this.
+      return withLockedContacts(ids, async (contacts, tx) => {
         const held = await tx.findMany<Row<'identity'>>('identity', {
           where: oneOf('contactId', ids),
           forUpdate: true,
